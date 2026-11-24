@@ -1,0 +1,55 @@
+# ProcesalIA
+
+## Propósito
+
+ProcesalIA es una plataforma web en la nube, multi-organización, que vigila los procesos judiciales de cada organización en las fuentes públicas de la Rama Judicial, guarda cada actuación y publicación de forma estructurada, avisa por correo y webhook, y expone una API para que cada organización conecte sus propios sistemas. Se cobra por caso. Reemplaza al "Monitor de Estados" anterior (Python/WhatsApp), que perdía autos, mezclaba estados de otros días y mezclaba instancias. Éxito = un abogado nunca se entera tarde de un auto, ninguna providencia del día se pierde y ningún estado de otro día aparece como nuevo.
+
+## Stack
+
+- Laravel 12, PHP 8.2 (producción: 8.2.36), Blade + Tailwind (Laravel Breeze), Vite.
+- MySQL 8 en producción; pruebas locales con SQLite en memoria; CI con MySQL.
+
+## Cómo correr
+
+```bash
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate
+npm ci && npm run build
+php artisan serve
+```
+
+## Cómo probar
+
+```bash
+php artisan test
+php artisan test --filter=NombreDeLaPrueba
+```
+
+Las pruebas usan SQLite en memoria (`phpunit.xml`). El CI corre la suite contra MySQL 8.0 para detectar diferencias entre motores.
+
+## Estructura
+
+- `app/Dominio/`: lógica pura de dominio, sin I/O (sin base de datos, HTTP ni archivos).
+- `app/Models/`: modelos Eloquent.
+- `app/Policies/`: autorización.
+- `app/Importacion/`: importación de casos desde archivos.
+
+## Convenciones
+
+- El código debe correr en PHP 8.2: no usar sintaxis ni funciones exclusivas de 8.3+ (p. ej. constantes tipadas en clases, `json_validate`).
+- Secretos solo en `.env` (ignorado por git); `.env.example` no lleva valores reales.
+- Las fechas se guardan en UTC (`app.timezone`) y se muestran en `America/Bogota` (`app.display_timezone`).
+- Vocabulario: **Organización** = cliente de ProcesalIA (tenant). **Despacho judicial / juzgado** = autoridad que conoce el proceso. No usar "despacho" para el tenant.
+- Radicado completo = exactamente 23 dígitos. **Caso** = `radicado_base` (21 primeros dígitos). **Instancia** = radicado completo + `cod_despacho`.
+- Nunca subir al repositorio el listado de casos del dueño ni datos reales de clientes.
+- No agregar dependencias nuevas sin justificarlo en el commit y avisar al dueño.
+- Commits pequeños con prefijo `feat:`, `fix:`, `refactor:`, `test:`, `docs:` o `chore:`; una rama por tarea derivada de `main`.
+- Roles (valores exactos): `superadmin`, `finanzas_plataforma`, `admin_organizacion`, `abogado`, `asistente`, `analista`, `finanzas`.
+- Estados de organización: `pendiente_aprobacion`, `activa`, `suspendida`, `rechazada`.
+
+## Documentación
+
+- Diseño: [docs/superpowers/specs/2026-11-24-procesalia-design.md](docs/superpowers/specs/2026-11-24-procesalia-design.md)
+- Planes: [docs/superpowers/plans/](docs/superpowers/plans/)

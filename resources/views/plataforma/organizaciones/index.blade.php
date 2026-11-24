@@ -1,0 +1,48 @@
+<x-app-layout>
+    <x-slot name="header">
+        <h2 class="font-semibold text-xl text-gray-800 leading-tight">Organizaciones</h2>
+    </x-slot>
+
+    <div class="py-12">
+        <div class="max-w-7xl mx-auto sm:px-6 lg:px-8">
+            @if (session('status'))
+                <p class="mb-4 text-sm text-green-700">{{ session('status') }}</p>
+            @endif
+            <x-input-error :messages="$errors->get('estado')" class="mb-4" />
+
+            <a href="{{ route('plataforma.organizaciones.create') }}" class="underline text-sm">Crear organización</a>
+
+            <div class="mt-4 bg-white shadow-sm sm:rounded-lg overflow-x-auto">
+                <table class="min-w-full text-sm text-left">
+                    <thead>
+                        <tr class="border-b">
+                            <th class="p-3">Nombre</th>
+                            <th class="p-3">Origen</th>
+                            <th class="p-3">Estado</th>
+                            <th class="p-3">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($organizaciones as $org)
+                            <tr class="border-b">
+                                <td class="p-3">{{ $org->nombre }}</td>
+                                <td class="p-3">{{ $org->origen }}</td>
+                                <td class="p-3">{{ $org->estado->value }}</td>
+                                <td class="p-3 flex gap-2">
+                                    @foreach (['aprobar' => ['pendiente_aprobacion', 'suspendida'], 'rechazar' => ['pendiente_aprobacion'], 'suspender' => ['activa']] as $accion => $desde)
+                                        @if (in_array($org->estado->value, $desde, true))
+                                            <form method="POST" action="{{ route('plataforma.organizaciones.'.$accion, $org) }}">
+                                                @csrf
+                                                <button type="submit" class="underline">{{ ucfirst($accion) }}</button>
+                                            </form>
+                                        @endif
+                                    @endforeach
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</x-app-layout>

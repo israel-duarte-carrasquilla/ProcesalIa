@@ -1,0 +1,126 @@
+# Runbook de despliegue: ProcesalIA en Spaceship (cPanel)
+
+Dominio: `solutiontech.lat` (único dominio del hosting). Aplicación: `https://procesalia.solutiontech.lat`.
+Carpeta de la aplicación en el servidor: `~/procesalia` (el clon es solo de despliegue).
+
+Servidor: git, ssh-keygen, PHP 8.2 (`/usr/local/bin/php`, el binario PHP 8.2 verificado en el servidor; úselo siempre en lugar de `php` a secas, que puede apuntar a otra versión), Node/npm. No hay Composer (el script lo instala en `~/bin/composer.phar`).
+
+## 1. Subdominio
+
+En cPanel (Spaceship) use "Agregar subdominio": `procesalia.solutiontech.lat` con **document root** `procesalia/public` (es decir `~/procesalia/public`). Si la carpeta aún no existe, cree el subdominio después del primer clon o corrija el document root luego.
+
+## 2. Puerto saliente 448
+
+Advanced → Outgoing port management: debe existir la regla de **puerto saliente 448 TCP** (la requiere la recolección del Plan 2). Verifíquela antes de activar el recolector.
+
+## 3. Base de datos MySQL
+
+En cPanel → MySQL Databases: cree la base de datos, un usuario con contraseña robusta y asócielo con **todos los privilegios** sobre esa base. Anote los nombres completos (cPanel antepone el prefijo de la cuenta). Esos valores van solo en el `.env` del servidor.
+
+## 4. Llave de despliegue (repositorio privado)
+
+El repositorio es privado: el servidor clona por SSH con una llave de despliegue de solo lectura.
+
+```bash
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/procesalia_deploy -N ""
+ssh-keyscan github.com >> ~/.ssh/known_hosts
+cat ~/.ssh/procesalia_deploy.pub    # copiar esta línea
+cat >> ~/.ssh/config <<'CFG'
+Host github-procesalia
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/procesalia_deploy
+  IdentitiesOnly yes
+CFG
+chmod 600 ~/.ssh/config ~/.ssh/procesalia_deploy
+```
+
+En GitHub: repositorio → Settings → Deploy keys → Add deploy key, pegue la clave pública y **deje desmarcado** "Allow write access".
+
+## 5. Primera instalación
+
+```bash
+cd ~
+git clone git@github-procesalia:israel-duarte-carrasquilla/procesalia.git procesalia
+cd procesalia
+cp .env.example .env
+# editar .env con los valores de producción (sección 6); APP_KEY puede quedar vacío
+bash scripts/desplegar.sh main --solo-dependencias   # instala Composer y vendor, sin tocar la app
+/usr/local/bin/php artisan key:generate --force
+bash scripts/desplegar.sh main                       # despliegue completo (assets, migraciones, cachés)
+```
+
+Luego, desde la Terminal de cPanel:
+
+```bash
+/usr/local/bin/php artisan procesalia:crear-superadmin correo@dominio.com
+```
+
+Importar el listado inicial: suba el archivo **fuera del repositorio** (por ejemplo `~/listado.md`), ejecute y borre el archivo después:
+
+```bash
+/usr/local/bin/php artisan procesalia:importar-listado ~/listado.md --por=correo@dominio.com
+rm ~/listado.md
+```
+
+## 6. Variables del `.env` de producción (solo nombres)
+
+- `APP_NAME`
+- `APP_ENV` = `production`
+- `APP_KEY` (se genera con `/usr/local/bin/php artisan key:generate`)
+- `APP_DEBUG` = `false`
+- `APP_URL` = `https://procesalia.solutiontech.lat`
+- `APP_DISPLAY_TIMEZONE`
+- `DB_CONNECTION` = `mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`
+- `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` (y `MAIL_SCHEME` si aplica)
+- `QUEUE_CONNECTION` = `database`
+- `SESSION_DRIVER` = `database`, `SESSION_SECURE_COOKIE` = `true`
+- `LOG_LEVEL` = `warning`
+
+Nunca registre valores de estas variables en el repositorio, tickets ni chats. El `.env` no se versiona.
+
+## 7. Despliegues posteriores
+
+```bash
+bash ~/procesalia/scripts/desplegar.sh          # rama main
+```
+
+El script (idempotente): se niega a correr sin `.env`; hace `git fetch` + `git reset --hard` (**descarta cualquier cambio local en el servidor**); instala Composer verificando su firma SHA-384 si falta; `composer install --no-dev`; `npm ci && npm run build`; pone la app en mantenimiento **al inicio** (antes de cambiar vendor y assets), limpia la caché de configuración, migra, cachea config/rutas/vistas y la levanta. Un bloqueo evita despliegues simultáneos.
+
+Si falla **antes de iniciar** las migraciones, la app se levanta de nuevo. Si falla una vez iniciadas (incluso a medias), queda en mantenimiento a propósito: corrija y vuelva a ejecutar.
+
+Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPTIONS=--max-old-space-size=512`, ajustable), compile los assets en otro equipo o CI y suba `public/build` al servidor.
+
+## 8. Crons (cPanel → Cron Jobs, cada minuto)
+
+```
+* * * * * /usr/local/bin/php ~/procesalia/artisan schedule:run >> /dev/null 2>&1
+* * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --stop-when-empty --max-time=50 >> /dev/null 2>&1
+15 3 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
+```
+
+La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según `APP_DISPLAY_TIMEZONE`. Cree antes `~/backups` (`mkdir -p ~/backups`).
+
+## 9. Respaldos y restauración
+
+`scripts/respaldar-bd.sh` lee las credenciales de `.env` (sin imprimirlas), vuelca la base con `mysqldump` a `~/backups/procesalia-AAAAMMDD-HHMMSS.sql.gz` y borra respaldos de más de 14 días (`RETENCION_DIAS`). Descargue copias periódicas fuera del servidor.
+
+Restaurar (reemplaza el contenido actual; ponga la app en mantenimiento):
+
+```bash
+cd ~/procesalia && /usr/local/bin/php artisan down
+gunzip -c ~/backups/procesalia-FECHA.sql.gz | mysql -u USUARIO -p BASE   # pedirá la contraseña
+/usr/local/bin/php artisan up
+```
+
+## 10. Revertir un despliegue
+
+1. Identifique el commit anterior bueno: `git -C ~/procesalia log --oneline -10` (el clon es superficial, 50 commits).
+2. Redespliegue ese commit: `bash ~/procesalia/scripts/desplegar.sh <sha-anterior>` (el script hace `fetch` y `reset --hard` a esa referencia).
+3. Migraciones: el script **no** revierte la base. Si el despliegue malo añadió migraciones, antes de volver al código anterior ejecute `/usr/local/bin/php artisan migrate:rollback --step=N` con el código nuevo todavía presente, o restaure el respaldo de la sección 9. Un `migrate:rollback` que elimine columnas o tablas **destruye datos**; ante duda, restaure el respaldo.
+4. Para volver a `main` después: `bash ~/procesalia/scripts/desplegar.sh main`.
+
+## 11. Verificación
+
+`curl -s -o /dev/null -w "%{http_code}" https://procesalia.solutiontech.lat/up` debe devolver `200`.

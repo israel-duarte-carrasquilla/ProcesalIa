@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Http\Controllers\Auth;
+
+use App\Http\Controllers\Controller;
+use App\Enums\Rol;
+use App\Models\Organizacion;
+use App\Models\User;
+use Illuminate\Auth\Events\Registered;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rules;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+
+class RegisteredUserController extends Controller
+{
+    /**
+     * Display the registration view.
+     */
+    public function create(): View
+    {
+        return view('auth.register');
+    }
+
+    /**
+     * Handle an incoming registration request.
+     *
+     * @throws ValidationException
+     */
+    public function store(Request $request): RedirectResponse
+    {
+        $request->validate([
+            'organizacion' => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
+            'password' => ['required', 'confirmed', Rules\Password::defaults()],
+            'acepta_terminos' => ['accepted'],
+        ], [
+            'acepta_terminos.accepted' => 'Debes aceptar los términos y condiciones.',
+        ]);
+
+        $user = DB::transaction(function () use ($request) {
+            $organizacion = Organizacion::create([
+                'nombre' => $request->organizacion,
+                'origen' => 'registro',
+                'terminos_version_aceptada' => config('procesalia.terminos_version'),
+                'terminos_aceptados_at' => now(),
+            ]);
+
+            $user = new User([
+                'name' => $request->name,
+                'email' => $request->email,
+                'password' => Hash::make($request->password),
+            ]);
+            $user->rol = Rol::AdminOrganizacion;
+            $user->organizacion_id = $organizacion->id;
+            $user->save();
+
+            return $user;
+        });
+
+        event(new Registered($user));
+
+        Auth::login($user);
+
+        return redirect(route('cuenta.estado', absolute: false));
+    }
+}
