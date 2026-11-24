@@ -5,9 +5,25 @@ Carpeta de la aplicación en el servidor: `~/procesalia` (el clon es solo de des
 
 Servidor: git, ssh-keygen, PHP 8.2 (`/usr/local/bin/php`, el binario PHP 8.2 verificado en el servidor; úselo siempre en lugar de `php` a secas, que puede apuntar a otra versión), Node/npm. No hay Composer (el script lo instala en `~/bin/composer.phar`).
 
+### Datos verificados en el primer despliegue (2026-11-24)
+
+- Usuario/home: `/home/oroillznoi`. Las ejecuciones remotas por la herramienta MCP de Spaceship corren **sin `HOME` definido**: anteponga siempre `export HOME=/home/oroillznoi;`.
+- Node/npm **no** están en el PATH por defecto: use `export PATH=/opt/alt/alt-nodejs22/root/usr/bin:$PATH` antes de `desplegar.sh`.
+- La base de datos es **MariaDB** (no MySQL); `mysqldump` funciona pero avisa que está obsoleto (usar `mariadb-dump` en el futuro). Base y usuario: `oroillznoi_pcia` (la contraseña solo está en `~/procesalia/.env`).
+- El subdominio se creó como dominio adicional con document root `~/procesalia.solutiontech.lat`; esa carpeta es un **enlace simbólico** a `~/procesalia/public`.
+- Crons creados con la herramienta de cron de Spaceship (no en cPanel → Cron Jobs): `procesalia-schedule` y `procesalia-queue` (cada minuto) y `procesalia-respaldo-bd` (08:30 UTC = 03:30 Bogotá).
+- Correo: `MAIL_MAILER=log` (aún sin SMTP). Configurarlo antes de usar restablecimiento de contraseña o avisos.
+
+Comando de despliegue usado:
+
+```bash
+export HOME=/home/oroillznoi PATH=/opt/alt/alt-nodejs22/root/usr/bin:$PATH
+cd ~/procesalia && bash scripts/desplegar.sh main
+```
+
 ## 1. Subdominio
 
-En cPanel (Spaceship) use "Agregar subdominio": `procesalia.solutiontech.lat` con **document root** `procesalia/public` (es decir `~/procesalia/public`). Si la carpeta aún no existe, cree el subdominio después del primer clon o corrija el document root luego.
+En cPanel (Spaceship) use "Agregar subdominio": `procesalia.solutiontech.lat` con **document root** `procesalia/public` (es decir `~/procesalia/public`). Si Spaceship no permite elegir la carpeta, cree el subdominio y reemplace su carpeta vacía por un enlace simbólico: `rmdir ~/procesalia.solutiontech.lat && ln -s ~/procesalia/public ~/procesalia.solutiontech.lat`.
 
 ## 2. Puerto saliente 448
 
