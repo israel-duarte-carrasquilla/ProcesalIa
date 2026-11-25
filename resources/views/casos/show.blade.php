@@ -23,7 +23,13 @@
             @forelse ($instancias as $instancia)
                 @include('casos.partials.instancia', ['instancia' => $instancia])
             @empty
-                <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm text-gray-600">Aún sin información de instancias.</div>
+                @if ($soloPortal)
+                    <div class="bg-amber-50 border border-amber-200 sm:rounded-lg p-6 text-sm text-amber-900" data-aviso="solo-portal">
+                        No encontrado en Consulta de Procesos (CPNU); se vigila solo en Publicaciones Procesales.
+                    </div>
+                @else
+                    <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm text-gray-600">Aún sin información de instancias.</div>
+                @endif
             @endforelse
 
             @if ($sinAsignar->isNotEmpty())

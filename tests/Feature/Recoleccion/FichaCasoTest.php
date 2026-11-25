@@ -37,6 +37,36 @@ class FichaCasoTest extends TestCase
             ->assertDontSee(self::NO_SEGUIDO);
     }
 
+    public function test_caso_solo_portal_sin_instancias_muestra_aviso_y_publicaciones_sin_asignar(): void
+    {
+        Instancia::query()->delete();
+        $this->seg->caso->forceFill(['solo_portal' => true])->save();
+        $this->publicacion(null, 'Estado del portal sin instancia');
+
+        $this->ver()->assertOk()
+            ->assertSee('No encontrado en Consulta de Procesos (CPNU); se vigila solo en Publicaciones Procesales')
+            ->assertSee('Estado del portal sin instancia')
+            ->assertDontSee('Aún sin información de instancias.');
+    }
+
+    public function test_caso_sin_instancias_que_no_es_solo_portal_no_muestra_el_aviso(): void
+    {
+        Instancia::query()->delete();
+
+        $this->ver()->assertOk()
+            ->assertSee('Aún sin información de instancias.')
+            ->assertDontSee('No encontrado en Consulta de Procesos');
+    }
+
+    public function test_caso_solo_portal_con_instancias_seguidas_no_muestra_el_aviso(): void
+    {
+        $this->seg->caso->forceFill(['solo_portal' => true])->save();
+
+        $this->ver()->assertOk()
+            ->assertSee('JUZGADO PRIMERO CIVIL DEL CIRCUITO DE PRUEBA')
+            ->assertDontSee('No encontrado en Consulta de Procesos');
+    }
+
     public function test_publicaciones_ajenas_no_se_muestran(): void
     {
         $otroCaso = Caso::create(['radicado_base' => '050013103002202400009']);

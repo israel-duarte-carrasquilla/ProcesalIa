@@ -28,7 +28,10 @@ final class LectorFicha
     public const PUBLICACIONES_POR_PAGINA = 50;
 
     /**
-     * @return array{instancias: Collection<int, Instancia>, sinAsignar: Collection, sinAsignarTotal: int, revisiones: array<string, Carbon>}
+     * soloPortal: casos.solo_portal y ninguna instancia seguida (CPNU no conoce el caso; se
+     * vigila solo en el portal y sus publicaciones quedan sin asignar).
+     *
+     * @return array{instancias: Collection<int, Instancia>, sinAsignar: Collection, sinAsignarTotal: int, revisiones: array<string, Carbon>, soloPortal: bool}
      */
     public function ficha(Seguimiento $seguimiento): array
     {
@@ -58,6 +61,7 @@ final class LectorFicha
             // Siempre una consulta (no condicional): el número de consultas no depende de los datos.
             'sinAsignarTotal' => $this->sinAsignarQuery($seguimiento)->count(),
             'revisiones' => $this->ultimasRevisiones($casoId),
+            'soloPortal' => $instancias->isEmpty() && (bool) $seguimiento->caso->solo_portal,
         ];
     }
 
