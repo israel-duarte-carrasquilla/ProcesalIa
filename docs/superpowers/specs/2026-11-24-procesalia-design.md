@@ -473,12 +473,16 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
   - **Cobro:** el caso se cobra hasta que se **elimina**.
   - **Conservar:** si el cliente lo pide, el caso se conserva **1 año**.
   - **Archivar:** el abogado puede archivar un caso aunque esté abierto: deja de vigilarse y su
-    información se guarda 1 año; desde el **mes 9** se trata como cerrado (empiezan los avisos de
-    cierre y la autoeliminación).
+    información se guarda 1 año; el protocolo de eliminación empieza el día 275 (≈ mes 9) y se
+    elimina el día 366.
   - **Últimos avisos:** un aviso diario los días **88, 89 y 90**; el **día 91** se elimina.
-  - **Al vencer el año de "conservar":** se avisa (88, 89 y 90) y el día 91 se elimina
-    (interpretación del asistente, pendiente de confirmar: el año cuenta como el plazo y los avisos
-    diarios son sus últimos 3 días).
+  - **Toda eliminación pasa por el protocolo de 90 días** (aviso inicial, recordatorio cada 30 días,
+    a los 60 días también al administrador, avisos diarios los días 88-90, eliminación el día 91).
+  - **Archivados y conservados (1 año):** la eliminación ocurre el **día 366**; por eso el protocolo
+    de 90 días empieza **91 días antes** (día 275), de modo que su día 91 coincida con el 366.
+  - **Contenido obligatorio de todo correo de eliminación:** el estado actual del caso
+    (archivado, cerrado, conservado, etc.) y la **última actuación o estado** emitido por el
+    juzgado (fecha, despacho y texto).
   - **Sentencia:** actuaciones cuyo texto contenga "Sentencia" o "Fallo" (incluye "Sentencia de
     primera instancia"); la lista exacta se ajusta con casos reales.
 
