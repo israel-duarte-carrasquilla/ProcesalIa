@@ -2,6 +2,7 @@
 
 namespace App\Recoleccion;
 
+use App\Dominio\Despachos\ComparadorDespachos;
 use App\Dominio\Fijacion\ActuacionDatos;
 use App\Dominio\Fijacion\CalculadoraFijacion;
 use App\Dominio\Fijacion\PublicacionDatos;
@@ -26,6 +27,7 @@ use App\Models\Publicacion;
 use App\Models\Revision;
 use App\Models\Seguimiento;
 use App\Models\Sujeto;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -598,20 +600,37 @@ class ReconciliadorCaso
                     : Publicacion::where('portal_file_entry_id', $fileEntryId)->firstOrFail();
 
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
-                $insertada = DB::table('caso_publicacion')->insertOrIgnore([
-                    'publicacion_id' => $pub->id,
-                    'caso_id' => $caso->id,
-                    'instancia_id' => $instancia?->id,
-                    'asignacion' => $instancia === null ? 'por_revisar' : 'automatica',
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-                if ($insertada === 1) {
+                if ($this->vincularConCaso($pub->id, $caso->id, $instancia)) {
                     $r->nuevasPublicaciones++;
                     $this->encolar(new PublicacionNueva($pub->id, $caso->id));
                 }
             }
         });
+    }
+
+    /**
+     * Fila de caso_publicacion. Solo se tolera el duplicado (otra corrida concurrente ya la
+     * creó); cualquier otro error (llave foránea, largo) se propaga.
+     */
+    private function vincularConCaso(int $publicacionId, int $casoId, ?Instancia $instancia): bool
+    {
+        if (DB::table('caso_publicacion')->where('publicacion_id', $publicacionId)->where('caso_id', $casoId)->exists()) {
+            return false;
+        }
+        try {
+            DB::table('caso_publicacion')->insert([
+                'publicacion_id' => $publicacionId,
+                'caso_id' => $casoId,
+                'instancia_id' => $instancia?->id,
+                'asignacion' => $instancia === null ? 'por_revisar' : 'automatica',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return false;
+        }
+
+        return true;
     }
 
     /** Hechos del PDF (globales: no dependen del caso). */
@@ -692,9 +711,8 @@ class ReconciliadorCaso
      */
     public function asignarInstancia(string $texto, Collection $instancias): ?Instancia
     {
-        $normal = ' '.self::nombreDespacho($texto).' ';
 
-        $candidatas = $instancias->filter(function (Instancia $i) use ($texto, $normal) {
+        $candidatas = $instancias->filter(function (Instancia $i) use ($texto) {
             $rad = Radicado::desdeTexto($i->radicado);
             // Dígitos con separadores opcionales ("05001-31-03-001-2024-00001-00"), sin unir radicados vecinos.
             $completo = preg_match('/(?<!\d)'.implode('[\s.\-]?', str_split($rad->completo())).'(?!\d)/u', $texto) === 1;
@@ -702,25 +720,14 @@ class ReconciliadorCaso
             if (! $completo && ! $corto) {
                 return false;
             }
-            $despacho = $i->despacho_nombre === null ? '' : self::nombreDespacho($i->despacho_nombre);
-            if ($despacho !== '') {
-                return str_contains($normal, ' '.$despacho.' ');
+            if (trim((string) $i->despacho_nombre) !== '') {
+                return ComparadorDespachos::coincide($i->despacho_nombre, $texto);
             }
 
             return $completo;
         });
 
         return $candidatas->count() === 1 ? $candidatas->first() : null;
-    }
-
-    /** Nombre de despacho comparable: sin tildes ni signos, sin ceros a la izquierda ni artículos. */
-    public static function nombreDespacho(string $texto): string
-    {
-        $t = VinculadorPublicaciones::normalizar($texto);
-        $t = (string) preg_replace('/\b0+(\d)/', '$1', $t);
-        $t = (string) preg_replace('/\b(de|del|la|el|los|las|y)\b/', ' ', $t);
-
-        return trim((string) preg_replace('/\s+/', ' ', $t));
     }
 
     // ------------------------------------------------------------------ fijación
@@ -733,6 +740,8 @@ class ReconciliadorCaso
             return;
         }
 
+        $inicio = now();
+        $t0 = hrtime(true);
         $completo = true;
         foreach (Instancia::where('caso_id', $caso->id)->orderBy('id')->get() as $instancia) {
             try {
@@ -754,7 +763,21 @@ class ReconciliadorCaso
 
         if ($completo) {
             $caso->forceFill(['fijacion_recalculada_at' => now()])->save();
+
+            return;
         }
+
+        // Solo se registran los errores (fuente 'fijacion', columna de texto libre). No es una
+        // fuente externa: la tarea 7 no debe contarla para la disponibilidad.
+        Revision::create([
+            'fuente' => 'fijacion',
+            'caso_id' => $caso->id,
+            'inicio' => $inicio,
+            'duracion_ms' => (int) round((hrtime(true) - $t0) / 1e6),
+            'resultado' => 'error',
+            'error_tipo' => 'interno',
+            'error_mensaje' => implode(' | ', array_column($r->errores['fijacion'] ?? [], 'mensaje')),
+        ]);
     }
 
     private function recalcularInstancia(Instancia $instancia): void
@@ -816,8 +839,8 @@ class ReconciliadorCaso
     /**
      * fecha_fijacion de las publicaciones del caso (asignadas o no, incluidas las de casos
      * solo portal). Es un hecho global del PDF: la providencia hereda la fecha del estado de su
-     * lote (misma subida exacta), así que se calcula con el lote completo, no por instancia, para
-     * que dos casos nunca escriban valores distintos.
+     * lote (mismo minuto y mismo autor, ver lote()), así que se calcula con el lote completo de
+     * todo el sistema, no por instancia, para que dos casos nunca escriban valores distintos.
      */
     private function recalcularFechasPublicaciones(Caso $caso): void
     {
@@ -842,6 +865,22 @@ class ReconciliadorCaso
         });
     }
 
+    /**
+     * Clave de lote para la calculadora (que solo compara igualdad): minuto de subida en Bogotá +
+     * autor normalizado. El portal solo da el minuto, así que dos juzgados que suben en el mismo
+     * minuto serían un solo lote si no se distingue el autor. Sin autor no hay lote (null): el
+     * paso 2 y la herencia de fecha no aplican.
+     */
+    public static function lote(Publicacion $p): ?string
+    {
+        $autor = trim((string) preg_replace('/\s+/', ' ', Str::upper(Str::ascii((string) $p->subida_por))));
+        if ($p->subida_at === null || $autor === '') {
+            return null;
+        }
+
+        return $p->subida_at->copy()->setTimezone(config('app.display_timezone'))->format('Y-m-d H:i').'|'.$autor;
+    }
+
     /** @return list<PublicacionDatos> */
     private function datosPublicaciones(Collection $publicaciones): array
     {
@@ -850,7 +889,7 @@ class ReconciliadorCaso
             $p->tipo,
             $p->titulo,
             $p->extracto,
-            $p->subida_at?->copy()->setTimezone(config('app.display_timezone'))->format('Y-m-d H:i'),
+            self::lote($p),
             // Para estados, la fecha de su nombre: se recalcula del título para no depender de lo guardado.
             $p->tipo === PublicacionDatos::ESTADO ? $this->parser->fechaFijacionDeEstado($p->titulo) : null,
             $p->numero_estado,

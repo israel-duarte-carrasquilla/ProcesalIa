@@ -783,4 +783,88 @@ class ReconciliadorCasoTest extends TestCase
         $this->correr($caso);
         $this->assertSame('2026-05-19', Actuacion::where('cpnu_id_reg_actuacion', 1)->first()->fecha_fijacion?->format('Y-m-d'));
     }
+
+    public function test_lote_es_por_minuto_y_autor_cada_providencia_toma_solo_la_fecha_de_su_juzgado(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(701, 'ESTADO 047 juzgado A_19-05-2026.pdf', '2026-05-18 09:17', self::R00, 'Juan Pérez'),
+            PortalFalso::resultado(702, 'AutoA.pdf', '2026-05-18 09:17', self::R00, ' JUAN  PEREZ '),
+            PortalFalso::resultado(703, 'ESTADO 012 juzgado B_20-05-2026.pdf', '2026-05-18 09:17', self::R00, 'María Gómez'),
+            PortalFalso::resultado(704, 'AutoB.pdf', '2026-05-18 09:17', self::R00, 'María Gómez'),
+        ];
+
+        $this->correr($caso);
+
+        $fecha = fn (int $id) => Publicacion::where('portal_file_entry_id', $id)->first()->fecha_fijacion?->format('Y-m-d');
+        $this->assertSame('2026-05-19', $fecha(702));
+        $this->assertSame('2026-05-20', $fecha(704));
+    }
+
+    public function test_providencia_sin_su_estado_no_toma_la_fecha_de_otro_juzgado_del_mismo_minuto(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(711, 'AutoA.pdf', '2026-05-18 09:17', self::R00, 'Juan Pérez'),
+            PortalFalso::resultado(712, 'ESTADO 012 juzgado B_20-05-2026.pdf', '2026-05-18 09:17', self::R00, 'María Gómez'),
+            PortalFalso::resultado(713, 'AutoSinAutor.pdf', '2026-05-18 09:17', self::R00, ''),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertNull(Publicacion::where('portal_file_entry_id', 711)->first()->fecha_fijacion);
+        $this->assertNull(Publicacion::where('portal_file_entry_id', 713)->first()->fecha_fijacion);
+    }
+
+    public function test_paso_portal_de_una_actuacion_usa_el_lote_de_su_autor(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, 'Auto Requiere', '2026-06-01', '2026-06-02', null, null, true)];
+        $this->cpnu->documentos[11] = [new DocumentoCpnu(9001, 'AutoRequiere.pdf', null, 'PDF', null)];
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(721, 'ESTADO 050 juzgado 001_04-06-2026.pdf', '2026-06-03 08:05', self::JUZGADO.' '.self::R00, 'Otro Funcionario'),
+            PortalFalso::resultado(722, 'AutoRequiere.pdf', '2026-06-03 08:05', self::JUZGADO.' '.self::R00, 'Funcionario'),
+        ];
+
+        $this->correr($caso);
+
+        $act = Actuacion::firstOrFail();
+        $this->assertNull($act->fecha_fijacion);
+        $this->assertSame('por_confirmar', $act->fecha_fijacion_origen);
+    }
+
+    public function test_despacho_con_ordinal_y_oralidad_asigna_la_instancia(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(731, 'Auto.pdf', '2026-05-18 09:17', 'JUZGADO PRIMERO CIVIL DEL CIRCUITO DE ORALIDAD DE MEDELLÍN Rad. 2024-00001-00'),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertSame(Instancia::where('radicado', self::R00)->value('id'), $this->pivote(731, $caso)->instancia_id);
+    }
+
+    public function test_error_en_la_fijacion_queda_en_una_revision_de_fijacion(): void
+    {
+        Exceptions::fake();
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->actuaciones[1] = [
+            CpnuFalso::nuevaActuacion(1, 'Auto Ordena', '2026-05-14', '2026-05-16'),
+            CpnuFalso::nuevaActuacion(3, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ];
+        Actuacion::updating(fn () => throw new RuntimeException('fallo al guardar la fijación'));
+
+        $r = $this->correr($caso);
+
+        $this->assertSame('interno', $r->errores['fijacion'][0]['tipo']);
+        $rev = $this->ultimaRevision('fijacion');
+        $this->assertSame('error', $rev->resultado);
+        $this->assertSame('interno', $rev->error_tipo);
+        $this->assertStringContainsString('fallo al guardar', $rev->error_mensaje);
+        $this->assertNull($caso->fresh()->fijacion_recalculada_at);
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'fallo al guardar la fijación');
+    }
 }

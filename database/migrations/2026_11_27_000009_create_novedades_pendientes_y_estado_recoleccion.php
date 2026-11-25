@@ -16,6 +16,8 @@ return new class extends Migration
             $table->json('payload');
             $table->dateTime('created_at')->nullable();
             $table->dateTime('despachada_at')->nullable();
+            // Reclamo de un despachador; si muere sin marcar, otro la retoma pasado el plazo.
+            $table->dateTime('reclamada_at')->nullable();
             $table->unsignedInteger('intentos')->default(0);
             $table->text('ultimo_error')->nullable();
 

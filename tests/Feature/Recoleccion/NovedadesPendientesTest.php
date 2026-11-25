@@ -98,4 +98,69 @@ class NovedadesPendientesTest extends TestCase
         Event::assertDispatchedTimes(InstanciaNueva::class, 3);
         $this->assertStringContainsString('no permitido', DB::table('novedades_pendientes')->where('tipo', 'App\\Models\\User')->value('ultimo_error'));
     }
+
+    public function test_listener_que_falla_deja_intentos_y_error_y_se_reintenta_en_la_siguiente_llamada(): void
+    {
+        Exceptions::fake();
+        $id = DespachadorNovedades::encolar(new InstanciaNueva(7));
+        $llamadas = 0;
+        $falla = true;
+        Event::listen(InstanciaNueva::class, function () use (&$llamadas, &$falla) {
+            $llamadas++;
+            if ($falla) {
+                throw new RuntimeException('caído');
+            }
+        });
+        $despachador = app(DespachadorNovedades::class);
+
+        $this->assertSame(0, $despachador->despacharPendientes(10));
+        $fila = DB::table('novedades_pendientes')->find($id);
+        $this->assertSame(1, (int) $fila->intentos);
+        $this->assertStringContainsString('caído', $fila->ultimo_error);
+        $this->assertNull($fila->despachada_at);
+        $this->assertNull($fila->reclamada_at);
+
+        $falla = false;
+        $this->assertSame(1, $despachador->despacharPendientes(10));
+        $this->assertSame(2, $llamadas);
+        $this->assertSame(2, (int) DB::table('novedades_pendientes')->where('id', $id)->value('intentos'));
+        $this->assertNotNull(DB::table('novedades_pendientes')->where('id', $id)->value('despachada_at'));
+    }
+
+    public function test_tras_10_intentos_no_se_reintenta(): void
+    {
+        Exceptions::fake();
+        $id = DespachadorNovedades::encolar(new InstanciaNueva(7));
+        $llamadas = 0;
+        Event::listen(InstanciaNueva::class, function () use (&$llamadas) {
+            $llamadas++;
+            throw new RuntimeException('siempre');
+        });
+        $despachador = app(DespachadorNovedades::class);
+
+        for ($i = 0; $i < 12; $i++) {
+            $despachador->despacharPendientes(10);
+        }
+
+        $this->assertSame(10, $llamadas);
+        $this->assertSame(10, (int) DB::table('novedades_pendientes')->where('id', $id)->value('intentos'));
+        $this->assertSame(0, $despachador->despacharIds([$id]));
+        $this->assertSame(10, $llamadas);
+    }
+
+    public function test_reclamo_abandonado_se_puede_volver_a_reclamar_a_los_10_minutos(): void
+    {
+        Event::fake([InstanciaNueva::class]);
+        $id = DespachadorNovedades::encolar(new InstanciaNueva(7));
+        // Un proceso la reclamó y murió antes de marcarla.
+        DB::table('novedades_pendientes')->where('id', $id)->update(['reclamada_at' => now()->subMinutes(2), 'intentos' => 1]);
+        $despachador = app(DespachadorNovedades::class);
+
+        $this->assertSame(0, $despachador->despacharPendientes(10));
+        Event::assertNothingDispatched();
+
+        $this->travel(9)->minutes();
+        $this->assertSame(1, $despachador->despacharPendientes(10));
+        Event::assertDispatchedTimes(InstanciaNueva::class, 1);
+    }
 }

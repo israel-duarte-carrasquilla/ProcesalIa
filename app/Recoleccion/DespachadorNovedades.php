@@ -16,7 +16,7 @@ use Throwable;
  * El reconciliador llama a encolar() dentro de la misma transacción que crea la fila nueva y,
  * al confirmar, despacharIds() con ese lote. despacharPendientes() recoge lo que quedó sin
  * despachar (falla de un listener, caída del proceso); la programa la tarea 7.
- * Entrega "al menos una vez": se emite y luego se marca; los listeners deben tolerar repetidos.
+ * Entrega "al menos una vez" (ver despacharUna): los listeners deben ser idempotentes.
  */
 class DespachadorNovedades
 {
@@ -29,6 +29,8 @@ class DespachadorNovedades
     ];
 
     public const MAX_INTENTOS = 10;
+
+    public const PLAZO_RECLAMO_MINUTOS = 10;
 
     /** Guarda el evento; llamar dentro de la transacción que crea la fila. Devuelve el id. */
     public static function encolar(object $evento): int
@@ -51,6 +53,7 @@ class DespachadorNovedades
         $ids = DB::table('novedades_pendientes')
             ->whereNull('despachada_at')
             ->where('intentos', '<', self::MAX_INTENTOS)
+            ->where(fn ($q) => $q->whereNull('reclamada_at')->orWhere('reclamada_at', '<=', now()->subMinutes(self::PLAZO_RECLAMO_MINUTOS)))
             ->orderBy('id')
             ->limit(max(0, $limite))
             ->pluck('id')
@@ -72,34 +75,42 @@ class DespachadorNovedades
         return $emitidas;
     }
 
+    /**
+     * 1. Reclamar (un UPDATE atómico: solo un proceso gana; cuenta el intento).
+     * 2. Emitir fuera de toda transacción (los listeners no alargan bloqueos).
+     * 3. Marcar despachada, o liberar el reclamo y guardar el error para reintentar.
+     * Si el proceso muere entre 1 y 3, la fila se retoma pasado PLAZO_RECLAMO_MINUTOS y puede
+     * emitirse otra vez: entrega al menos una vez; los listeners deben ser idempotentes.
+     */
     private function despacharUna(int $id): bool
     {
-        return DB::transaction(function () use ($id) {
-            // El bloqueo evita que dos procesos emitan la misma fila a la vez.
-            $fila = DB::table('novedades_pendientes')->where('id', $id)->whereNull('despachada_at')->lockForUpdate()->first();
-            if ($fila === null) {
-                return false;
-            }
+        $ahora = now();
+        $reclamada = DB::table('novedades_pendientes')
+            ->where('id', $id)
+            ->whereNull('despachada_at')
+            ->where('intentos', '<', self::MAX_INTENTOS)
+            ->where(fn ($q) => $q->whereNull('reclamada_at')->orWhere('reclamada_at', '<=', $ahora->copy()->subMinutes(self::PLAZO_RECLAMO_MINUTOS)))
+            ->update(['reclamada_at' => $ahora, 'intentos' => DB::raw('intentos + 1')]);
+        if ($reclamada !== 1) {
+            return false;
+        }
+        $fila = DB::table('novedades_pendientes')->where('id', $id)->first();
 
-            try {
-                event($this->construir($fila->tipo, (string) $fila->payload));
-            } catch (Throwable $e) {
-                report($e);
-                DB::table('novedades_pendientes')->where('id', $id)->update([
-                    'intentos' => (int) $fila->intentos + 1,
-                    'ultimo_error' => mb_substr($e::class.': '.$e->getMessage(), 0, 2000),
-                ]);
-
-                return false;
-            }
-
+        try {
+            event($this->construir($fila->tipo, (string) $fila->payload));
+        } catch (Throwable $e) {
+            report($e);
             DB::table('novedades_pendientes')->where('id', $id)->update([
-                'despachada_at' => now(),
-                'intentos' => (int) $fila->intentos + 1,
+                'reclamada_at' => null,
+                'ultimo_error' => mb_substr($e::class.': '.$e->getMessage(), 0, 2000),
             ]);
 
-            return true;
-        });
+            return false;
+        }
+
+        DB::table('novedades_pendientes')->where('id', $id)->update(['despachada_at' => now(), 'reclamada_at' => null]);
+
+        return true;
     }
 
     private function construir(string $tipo, string $payload): object
