@@ -6,7 +6,8 @@ namespace App\Dominio\Fijacion;
 
 /**
  * Actuación de CPNU de una sola instancia, tal como la necesita la regla de fijación.
- * Las fechas son 'Y-m-d' (se acepta también 'Y-m-d\TH:i:s'; solo cuenta el día).
+ * Las fechas son días calendario de Bogotá 'Y-m-d' (tal como los da CPNU). No pasar
+ * fechas-hora UTC: solo se toman los 10 primeros caracteres.
  */
 final readonly class ActuacionDatos
 {

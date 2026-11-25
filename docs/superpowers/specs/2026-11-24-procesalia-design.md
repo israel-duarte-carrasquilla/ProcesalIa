@@ -297,6 +297,15 @@ día en que se avisó; en ese caso se envía una sola corrección.
 solo por el portal, se marcan "solo portal" en el panel y la API, y se cobran igual (el servicio
 de vigilancia se presta). Cada día se reintenta CPNU.
 
+**Paso 2 se alcanza a través de los documentos de CPNU** *(Plan 2, tarea 5)*: el vinculador solo
+propone vínculos para actuaciones que ya tienen fecha por el paso 1, así que una actuación sin
+"Fijacion Estado" solo llega al paso 2 si su documento de CPNU corresponde a una providencia del
+portal (mapa actuación → publicaciones que recibe la calculadora). Reglas de prudencia: si las
+fijaciones candidatas dan fechas distintas, se toma la más temprana marcada `ambigua` y todos sus
+vínculos quedan `por_revisar`; se descartan fijaciones anteriores a la `fechaActuacion` del auto;
+una "Fijacion Estado" sin `fechaInicial` no se propaga; un lote con estados de fechas distintas no
+da fecha (`por_confirmar`). Las fechas son días calendario de Bogotá.
+
 ### 6.6 Audiencias
 
 Detección por patrones sobre `anotacion` (fechas en números y en letras, hora AM/PM). El resultado

@@ -132,14 +132,73 @@ class FijacionTest extends TestCase
         $this->assertNull($r[6]->terminoInicial);
     }
 
-    public function test_fijacion_estado_sin_fecha_inicial_usa_fecha_actuacion(): void
+    public function test_fijacion_estado_sin_fecha_inicial_usa_fecha_actuacion_solo_para_si_misma(): void
     {
         $r = (new CalculadoraFijacion())->calcular([
             $this->act(1, '  FIJACIÓN   estado ', '2026-05-19', '2026-05-16'),
+            $this->act(2, 'Auto Ordena', '2026-05-14', '2026-05-16'),
         ], [])->resultados;
 
         $this->assertSame('2026-05-19', $r[1]->fecha);
         $this->assertSame(ResultadoFijacion::ORIGEN_PROPIA, $r[1]->origen);
+        // El respaldo fechaActuacion no se propaga en el paso 1.
+        $this->assertNull($r[2]->fecha);
+        $this->assertSame(ResultadoFijacion::ORIGEN_POR_CONFIRMAR, $r[2]->origen);
+    }
+
+    public function test_fijacion_anterior_al_auto_se_descarta(): void
+    {
+        $r = (new CalculadoraFijacion())->calcular([
+            $this->act(1, 'Auto Ordena', '2026-05-16', '2026-05-16'),
+            $this->act(2, 'Fijacion Estado', '2026-05-15', '2026-05-16', '2026-05-15', '2026-05-15'),
+        ], [])->resultados;
+
+        $this->assertNotSame('2026-05-15', $r[1]->fecha);
+        $this->assertNull($r[1]->fecha);
+        $this->assertSame(ResultadoFijacion::ORIGEN_POR_CONFIRMAR, $r[1]->origen);
+    }
+
+    public function test_fijacion_anterior_al_auto_se_descarta_y_queda_la_posterior(): void
+    {
+        $r = (new CalculadoraFijacion())->calcular([
+            $this->act(1, 'Auto Ordena', '2026-05-16', '2026-05-16'),
+            $this->act(2, 'Fijacion Estado', '2026-05-15', '2026-05-16', '2026-05-15', '2026-05-15'),
+            $this->act(3, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ], [])->resultados;
+
+        $this->assertSame('2026-05-19', $r[1]->fecha);
+        $this->assertFalse($r[1]->ambigua);
+    }
+
+    public function test_ambigua_no_toma_como_termino_una_fecha_de_fijacion_candidata(): void
+    {
+        $r = (new CalculadoraFijacion())->calcular([
+            $this->act(1, 'Auto Fija Fecha', '2026-05-06', '2026-05-16', '2026-05-19', '2026-05-19'),
+            $this->act(2, 'Fijacion Estado', '2026-05-17', '2026-05-16', '2026-05-17', '2026-05-17'),
+            $this->act(3, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ], [])->resultados;
+
+        $this->assertSame('2026-05-17', $r[1]->fecha);
+        $this->assertTrue($r[1]->ambigua);
+        $this->assertNull($r[1]->terminoInicial);
+        $this->assertNull($r[1]->terminoFinal);
+    }
+
+    public function test_portal_con_lote_de_dos_estados_con_fechas_distintas_queda_por_confirmar(): void
+    {
+        $calculo = (new CalculadoraFijacion())->calcular(
+            [$this->act(1, 'Auto Requiere', '2026-06-01', '2026-06-02', null, null, true, true)],
+            [
+                $this->pub(201, 'estado', 'ESTADO 050_04-06-2026.pdf', '2026-06-03 08:05', '2026-06-04', '050'),
+                $this->pub(202, 'estado', 'ESTADO 051_05-06-2026.pdf', '2026-06-03 08:05', '2026-06-05', '051'),
+                $this->pub(203, 'providencia', 'AutoRequiere.pdf', '2026-06-03 08:05'),
+            ],
+            [1 => [203]],
+        );
+
+        $this->assertNull($calculo->resultados[1]->fecha);
+        $this->assertSame(ResultadoFijacion::ORIGEN_POR_CONFIRMAR, $calculo->resultados[1]->origen);
+        $this->assertNull($calculo->fechasPublicaciones[203]);
     }
 
     public function test_memorial_sin_fijacion_ni_estado_queda_por_confirmar(): void
@@ -326,6 +385,21 @@ class FijacionTest extends TestCase
         foreach ($vinculos as $v) {
             $this->assertSame(VinculadorPublicaciones::POR_REVISAR, $v[2]);
         }
+    }
+
+    public function test_vinculo_de_actuacion_con_fecha_ambigua_es_por_revisar(): void
+    {
+        $calculo = (new CalculadoraFijacion())->calcular([
+            $this->act(1, 'Auto Ordena', '2026-05-14', '2026-05-16'),
+            $this->act(2, 'Fijacion Estado', '2026-05-17', '2026-05-16', '2026-05-17', '2026-05-17'),
+            $this->act(3, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ], [
+            $this->pub(801, 'estado', 'ESTADO 046_17-05-2026.pdf', '2026-05-16 10:00', '2026-05-17', '046'),
+            $this->pub(802, 'providencia', 'AutoOrdena.pdf', '2026-05-16 10:00'),
+        ]);
+
+        $this->assertTrue($calculo->resultados[1]->ambigua);
+        $this->assertSame([[1, 802, VinculadorPublicaciones::POR_REVISAR]], $calculo->vinculos);
     }
 
     public function test_vinculador_omite_actuaciones_con_documento_cpnu(): void

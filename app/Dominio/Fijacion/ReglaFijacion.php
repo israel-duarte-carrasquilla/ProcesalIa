@@ -19,6 +19,9 @@ namespace App\Dominio\Fijacion;
  * por estado, pero NO tienen caso especial: pasan por las mismas reglas y normalmente
  * terminan en por_confirmar (no comparten fechaRegistro con una fijación).
  *
+ * Fechas: días calendario de Bogotá ('Y-m-d'). Quien llama NO debe pasar fechas-hora UTC
+ * (un instante UTC puede caer en otro día en Bogotá); solo se toman los 10 primeros caracteres.
+ *
  * La orquestación (paso 1 → vinculador → paso 2) está en CalculadoraFijacion.
  */
 final class ReglaFijacion
@@ -52,6 +55,13 @@ final class ReglaFijacion
     /**
      * Paso 1. Devuelve null si no hay "Fijacion Estado" con la misma fechaRegistro.
      *
+     * - Solo propaga fijaciones con fechaInicial: el respaldo fechaActuacion de una "Fijacion
+     *   Estado" sirve solo para su propio resultado (no está verificado que sea el día de
+     *   fijación, así que no se extiende a otras actuaciones).
+     * - Se descartan fijaciones anteriores a la fechaActuacion del auto (un auto no puede
+     *   notificarse antes de dictarse). Si no queda ninguna, se sigue al paso 2/3.
+     * - Varias fechas distintas restantes → la más temprana con ambigua=true.
+     *
      * @param  ActuacionDatos[]  $actuaciones
      * @param  PublicacionDatos[]  $publicaciones
      */
@@ -67,16 +77,21 @@ final class ReglaFijacion
             if ($otra->id !== $actuacion->id
                 && self::esFijacionEstado($otra)
                 && self::dia($otra->fechaRegistro) === $registro
-                && ($f = self::fechaDeFijacion($otra)) !== null) {
+                && ($f = self::dia($otra->fechaInicial)) !== null) {
                 $fechas[$f] = true;
             }
         }
+
+        $dictado = self::dia($actuacion->fechaActuacion);
+        $fechas = array_values(array_filter(
+            array_map('strval', array_keys($fechas)),
+            fn (string $f) => $dictado === null || $f >= $dictado,
+        ));
 
         if ($fechas === []) {
             return null;
         }
 
-        $fechas = array_keys($fechas);
         sort($fechas);
         $fecha = $fechas[0];
 
@@ -85,12 +100,15 @@ final class ReglaFijacion
             ResultadoFijacion::ORIGEN_CPNU,
             $this->numeroEstado($fecha, $publicaciones),
             count($fechas) > 1,
-            ...$this->termino($actuacion, $fecha),
+            ...$this->termino($actuacion, $fechas),
         );
     }
 
     /**
      * Paso 2. Estado del mismo lote (subidaAt exacta) que alguna providencia vinculada.
+     * Si algún lote tiene estados con fechas distintas, el lote es contradictorio y no se da
+     * fecha (por_confirmar), igual que la fecha heredada por la providencia. Si lotes distintos
+     * dan fechas distintas → la más temprana con ambigua=true.
      *
      * @param  int[]  $publicacionesVinculadas
      * @param  PublicacionDatos[]  $publicaciones
@@ -108,13 +126,19 @@ final class ReglaFijacion
             if ($prov === null || $prov->tipo !== PublicacionDatos::PROVIDENCIA || $prov->subidaAt === null) {
                 continue;
             }
+            $delLote = [];
             foreach ($publicaciones as $p) {
                 if ($p->tipo === PublicacionDatos::ESTADO
                     && $p->subidaAt === $prov->subidaAt
                     && self::dia($p->fechaFijacionEstado) !== null) {
-                    $estados[$p->id] = $p;
+                    $delLote[$p->id] = $p;
                 }
             }
+            $fechasLote = array_unique(array_map(fn (PublicacionDatos $e) => self::dia($e->fechaFijacionEstado), $delLote));
+            if (count($fechasLote) > 1) {
+                return null; // lote contradictorio
+            }
+            $estados += $delLote;
         }
 
         if ($estados === []) {
@@ -137,14 +161,14 @@ final class ReglaFijacion
             ResultadoFijacion::ORIGEN_PORTAL,
             count($numeros) === 1 ? array_values($numeros)[0] : null,
             count($fechas) > 1,
-            ...$this->termino($actuacion, $fecha),
+            ...$this->termino($actuacion, $fechas),
         );
     }
 
     /** Paso 3. */
     public function porConfirmar(ActuacionDatos $actuacion): ResultadoFijacion
     {
-        return new ResultadoFijacion(null, ResultadoFijacion::ORIGEN_POR_CONFIRMAR, null, false, ...$this->termino($actuacion, null));
+        return new ResultadoFijacion(null, ResultadoFijacion::ORIGEN_POR_CONFIRMAR, null, false, ...$this->termino($actuacion, []));
     }
 
     /**
@@ -202,12 +226,14 @@ final class ReglaFijacion
     /**
      * fechaInicial/fechaFinal como término solo si no son la marca de la fijación:
      * - ambas presentes y distintas → término;
-     * - iguales y distintas de la fecha de fijación conocida → término de un día;
-     * - iguales y fecha de fijación desconocida → no se puede saber: sin término.
+     * - iguales y distintas de TODAS las fechas de fijación candidatas → término de un día
+     *   (si el resultado es ambiguo, coincidir con cualquiera de ellas basta para no ser término);
+     * - iguales y sin fecha de fijación candidata → no se puede saber: sin término.
      *
+     * @param  string[]  $fechasCandidatas
      * @return array{0:?string,1:?string}
      */
-    private function termino(ActuacionDatos $actuacion, ?string $fechaFijacion): array
+    private function termino(ActuacionDatos $actuacion, array $fechasCandidatas): array
     {
         $inicial = self::dia($actuacion->fechaInicial);
         $final = self::dia($actuacion->fechaFinal);
@@ -215,7 +241,7 @@ final class ReglaFijacion
         if ($inicial === null || $final === null) {
             return [null, null];
         }
-        if ($inicial !== $final || ($fechaFijacion !== null && $inicial !== $fechaFijacion)) {
+        if ($inicial !== $final || ($fechasCandidatas !== [] && ! in_array($inicial, $fechasCandidatas, true))) {
             return [$inicial, $final];
         }
 

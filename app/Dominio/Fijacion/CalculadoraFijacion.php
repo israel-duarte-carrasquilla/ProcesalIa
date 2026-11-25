@@ -32,7 +32,8 @@ final class CalculadoraFijacion
         }
 
         $fechas = array_map(fn (?ResultadoFijacion $r) => $r?->fecha, $resultados);
-        $vinculos = (new VinculadorPublicaciones())->vincular($actuaciones, $publicaciones, $fechas);
+        $ambiguas = array_map(fn (?ResultadoFijacion $r) => $r?->ambigua ?? false, $resultados);
+        $vinculos = (new VinculadorPublicaciones())->vincular($actuaciones, $publicaciones, $fechas, $ambiguas);
 
         $vinculadas = $documentosCpnu;
         foreach ($vinculos as [$actuacionId, $publicacionId]) {

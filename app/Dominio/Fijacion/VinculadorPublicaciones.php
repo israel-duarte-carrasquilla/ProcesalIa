@@ -15,6 +15,9 @@ namespace App\Dominio\Fijacion;
  *   sola candidata y esa candidata con una sola actuación) → alta.
  * - En cualquier otro caso, todas las candidatas como por_revisar.
  *
+ * Si la fecha de la actuación es ambigua (varias fijaciones posibles), todos sus vínculos
+ * son por_revisar: una fecha dudosa no puede producir un vínculo seguro.
+ *
  * Las actuaciones con documento de CPNU (vínculo seguro) no reciben vínculos, pero sí
  * cuentan al decidir si una providencia es única o la reclaman varias actuaciones.
  */
@@ -28,9 +31,10 @@ final class VinculadorPublicaciones
      * @param  ActuacionDatos[]  $actuaciones
      * @param  PublicacionDatos[]  $publicaciones
      * @param  array<int, ?string>  $fechasPorActuacion  actuacionId => fecha de fijación calculada
+     * @param  array<int, bool>  $ambiguasPorActuacion  actuacionId => la fecha es ambigua
      * @return list<array{0:int,1:int,2:string}>  [actuacionId, publicacionId, confianza]
      */
-    public function vincular(array $actuaciones, array $publicaciones, array $fechasPorActuacion): array
+    public function vincular(array $actuaciones, array $publicaciones, array $fechasPorActuacion, array $ambiguasPorActuacion = []): array
     {
         $fechasPub = (new ReglaFijacion())->fechasPublicaciones($publicaciones);
 
@@ -57,8 +61,9 @@ final class VinculadorPublicaciones
             }
 
             if (count($grupo) === 1 && count($candidatas) === 1) {
-                if (! $grupo[0]->tieneDocumentoCpnu) {
-                    $vinculos[] = [$grupo[0]->id, $candidatas[0]->id, self::ALTA];
+                $a = $grupo[0];
+                if (! $a->tieneDocumentoCpnu) {
+                    $vinculos[] = [$a->id, $candidatas[0]->id, ($ambiguasPorActuacion[$a->id] ?? false) ? self::POR_REVISAR : self::ALTA];
                 }
 
                 continue;
@@ -81,7 +86,8 @@ final class VinculadorPublicaciones
                 if ($a->tieneDocumentoCpnu) {
                     continue;
                 }
-                if (count($encajes[$a->id]) === 1 && $reclamos[$encajes[$a->id][0]] === 1) {
+                if (! ($ambiguasPorActuacion[$a->id] ?? false)
+                    && count($encajes[$a->id]) === 1 && $reclamos[$encajes[$a->id][0]] === 1) {
                     $vinculos[] = [$a->id, $encajes[$a->id][0], self::ALTA];
 
                     continue;
