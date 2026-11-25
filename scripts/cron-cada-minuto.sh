@@ -7,7 +7,7 @@ set -u
 PHP=${PHP:-/usr/local/bin/php}
 APP="$(cd "$(dirname "$0")/.." && pwd)"
 
-exec 9>"$APP/storage/framework/cron-cada-minuto.lock"
+exec 9>"$APP/storage/framework/cache/cron-cada-minuto.lock"
 flock -n 9 || exit 0
 
 for i in 1 2 3 4 5; do

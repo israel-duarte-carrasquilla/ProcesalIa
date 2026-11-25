@@ -165,8 +165,8 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 
 ```
 procesalia-schedule      */5 * * * * bash ~/procesalia/scripts/cron-cada-minuto.sh
-procesalia-queue         */5 * * * * flock -n ~/procesalia/storage/queue-default.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --max-time=290 >> /dev/null 2>&1
-procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --max-time=290 --timeout=300 >> /dev/null 2>&1
+procesalia-queue         */5 * * * * flock -n ~/procesalia/storage/framework/cache/queue-default.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --max-time=290 >> /dev/null 2>&1
+procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/framework/cache/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
 
