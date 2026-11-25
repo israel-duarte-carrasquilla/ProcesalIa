@@ -10,6 +10,9 @@ final class EnlaceRama
 {
     private const DOMINIO = '.ramajudicial.gov.co';
 
+    /** Etiqueta DNS válida: sin vacías (".."), sin guion al inicio o al final. */
+    private const ETIQUETA = '/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/';
+
     public static function seguro(?string $url): ?string
     {
         if ($url === null || $url === '' || $url !== trim($url) || preg_match('/[\s\x00-\x1F\x7F]/', $url)) {
@@ -26,10 +29,15 @@ final class EnlaceRama
         }
 
         $host = strtolower($partes['host']);
+        if (! str_ends_with($host, self::DOMINIO) || strlen($host) <= strlen(self::DOMINIO)) {
+            return null;
+        }
+        foreach (explode('.', $host) as $etiqueta) {
+            if (preg_match(self::ETIQUETA, $etiqueta) !== 1) {
+                return null;
+            }
+        }
 
-        return str_ends_with($host, self::DOMINIO) && strlen($host) > strlen(self::DOMINIO)
-            && preg_match('/^[a-z0-9.-]+$/', $host) === 1
-            ? $url
-            : null;
+        return $url;
     }
 }

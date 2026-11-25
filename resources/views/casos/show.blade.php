@@ -31,6 +31,9 @@
                     <h3 class="font-semibold text-gray-800">Publicaciones sin asignar</h3>
                     <p class="text-sm text-gray-600">Publicaciones del portal que mencionan este caso pero no se pudieron asignar con certeza a una instancia. Por revisar.</p>
                     @include('casos.partials.publicaciones', ['publicaciones' => $sinAsignar])
+                    @if ($sinAsignarTotal > $sinAsignar->count())
+                        <a href="{{ route('casos.publicaciones.sin-asignar', $seguimiento) }}" class="mt-2 inline-block text-sm underline text-indigo-700">Ver todas ({{ $sinAsignarTotal }})</a>
+                    @endif
                 </section>
             @endif
 

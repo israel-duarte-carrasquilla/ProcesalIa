@@ -2,7 +2,7 @@
 @php($zona = config('app.display_timezone'))
 <ul class="mt-1 text-sm divide-y divide-gray-100">
     @foreach ($publicaciones as $pub)
-        <li class="py-1.5">
+        <li class="py-1.5" data-publicacion="{{ $pub->id }}">
             <x-enlace-rama :url="$pub->url_pdf ?? $pub->url_vista">{{ $pub->titulo }}</x-enlace-rama>
             <span class="text-gray-500">
                 @if ($pub->numero_estado) · Estado n.º {{ $pub->numero_estado }} @endif

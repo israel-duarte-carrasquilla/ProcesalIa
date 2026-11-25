@@ -19,5 +19,8 @@
     @if ($instancia->publicaciones->isNotEmpty())
         <h4 class="mt-6 font-semibold text-gray-800">Publicaciones del portal</h4>
         @include('casos.partials.publicaciones', ['publicaciones' => $instancia->publicaciones])
+        @if ($instancia->publicaciones_count > $instancia->publicaciones->count())
+            <a href="{{ route('casos.instancias.show', [$seguimiento, $instancia]) }}#publicaciones" class="mt-2 inline-block text-sm underline text-indigo-700">Ver todas ({{ $instancia->publicaciones_count }})</a>
+        @endif
     @endif
 </section>

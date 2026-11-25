@@ -80,7 +80,16 @@ class CasosController extends Controller
         ] + $lector->ficha($seguimiento));
     }
 
-    /** Todas las actuaciones de una instancia seguida, paginadas. Instancia no seguida => 404. */
+    /** Publicaciones del caso sin instancia asignada (por revisar), paginadas. */
+    public function sinAsignar(Request $request, Seguimiento $seguimiento, LectorFicha $lector): View
+    {
+        $this->autorizarVista($request, $seguimiento);
+        $seguimiento->load('caso');
+
+        return view('casos.sin-asignar', ['seguimiento' => $seguimiento, 'publicaciones' => $lector->sinAsignar($seguimiento)]);
+    }
+
+    /** Todas las actuaciones y publicaciones de una instancia seguida, paginadas. Instancia no seguida => 404. */
     public function instancia(Request $request, Seguimiento $seguimiento, string $instancia, LectorFicha $lector): View
     {
         $this->autorizarVista($request, $seguimiento);

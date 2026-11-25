@@ -12,6 +12,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
 
@@ -41,17 +42,27 @@ class EstadoRecolectorTest extends TestCase
         return $this->actingAs($this->superadmin())->get('/plataforma/recolector');
     }
 
-    public function test_solo_superadmin(): void
+    /** @return array<string, array{Rol}> */
+    public static function rolesNoSuperadmin(): array
     {
-        $org = $this->organizacionActiva();
-        foreach ([Rol::AdminOrganizacion, Rol::Abogado, Rol::Analista] as $rol) {
-            $this->actingAs($this->usuarioDe($org, $rol))->get('/plataforma/recolector')->assertForbidden();
-        }
-        $plataforma = User::factory()->create();
-        $plataforma->forceFill(['rol' => Rol::FinanzasPlataforma, 'organizacion_id' => null])->save();
-        $this->actingAs($plataforma)->get('/plataforma/recolector')->assertForbidden();
+        $roles = array_filter(Rol::cases(), fn (Rol $r) => $r !== Rol::Superadmin);
 
-        auth()->logout();
+        return array_combine(array_map(fn (Rol $r) => $r->value, $roles), array_map(fn (Rol $r) => [$r], $roles));
+    }
+
+    #[DataProvider('rolesNoSuperadmin')]
+    public function test_otros_roles_reciben_403(Rol $rol): void
+    {
+        $u = $rol->esDePlataforma() ? User::factory()->create() : $this->usuarioDe($this->organizacionActiva(), $rol);
+        if ($rol->esDePlataforma()) {
+            $u->forceFill(['rol' => $rol, 'organizacion_id' => null])->save();
+        }
+
+        $this->actingAs($u->refresh())->get('/plataforma/recolector')->assertForbidden();
+    }
+
+    public function test_invitado_va_al_login(): void
+    {
         $this->get('/plataforma/recolector')->assertRedirect('/login');
     }
 

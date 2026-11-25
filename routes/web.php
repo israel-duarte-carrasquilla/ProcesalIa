@@ -34,6 +34,7 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('casos')->name('casos
     // {seguimiento} se resuelve con la consulta con alcance (OrganizacionScope): otro tenant => 404.
     Route::get('/{seguimiento}', [CasosController::class, 'show'])->name('show');
     // {instancia} debe estar en Seguimiento::instancias() (terminación seguida); si no, 404.
+    Route::get('/{seguimiento}/publicaciones-sin-asignar', [CasosController::class, 'sinAsignar'])->name('publicaciones.sin-asignar');
     Route::get('/{seguimiento}/instancias/{instancia}', [CasosController::class, 'instancia'])->whereNumber('instancia')->name('instancias.show');
     Route::post('/{seguimiento}/asignaciones', [CasosController::class, 'asignar'])->name('asignaciones.store');
 });

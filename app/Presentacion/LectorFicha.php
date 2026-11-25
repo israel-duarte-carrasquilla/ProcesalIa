@@ -8,6 +8,7 @@ use App\Models\Seguimiento;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Carbon;
 
@@ -24,8 +25,10 @@ final class LectorFicha
 
     public const ACTUACIONES_POR_PAGINA = 100;
 
+    public const PUBLICACIONES_POR_PAGINA = 50;
+
     /**
-     * @return array{instancias: Collection<int, Instancia>, sinAsignar: Collection, revisiones: array<string, Carbon>}
+     * @return array{instancias: Collection<int, Instancia>, sinAsignar: Collection, sinAsignarTotal: int, revisiones: array<string, Carbon>}
      */
     public function ficha(Seguimiento $seguimiento): array
     {
@@ -36,31 +39,50 @@ final class LectorFicha
                 'sujetos' => fn ($q) => $q->orderBy('id'),
                 'actuaciones' => fn ($q) => $this->conDetalle($this->ordenar($q))->limit(self::ACTUACIONES_EN_FICHA),
                 // Solo filas de caso_publicacion de este caso asignadas a una instancia seguida.
-                'publicaciones' => fn ($q) => $q->wherePivot('caso_id', $casoId)
-                    ->orderByDesc('subida_at')->orderByDesc('publicaciones.id')
+                'publicaciones' => fn ($q) => $this->ordenarPublicaciones($q->wherePivot('caso_id', $casoId))
                     ->limit(self::PUBLICACIONES_EN_FICHA),
             ])
-            ->withCount('actuaciones')
+            ->withCount([
+                'actuaciones',
+                'publicaciones' => fn ($q) => $q->where('caso_publicacion.caso_id', $casoId),
+            ])
             ->get();
 
-        // instancia_id null = sin asignar / por revisar (nunca una instancia no seguida).
-        $sinAsignar = $seguimiento->caso->publicaciones()
-            ->wherePivotNull('instancia_id')
-            ->orderByDesc('subida_at')->orderByDesc('publicaciones.id')
+        $sinAsignar = $this->ordenarPublicaciones($this->sinAsignarQuery($seguimiento))
             ->limit(self::PUBLICACIONES_EN_FICHA)
             ->get();
 
         return [
             'instancias' => $instancias,
             'sinAsignar' => $sinAsignar,
+            // Siempre una consulta (no condicional): el número de consultas no depende de los datos.
+            'sinAsignarTotal' => $this->sinAsignarQuery($seguimiento)->count(),
             'revisiones' => $this->ultimasRevisiones($casoId),
         ];
+    }
+
+    /** Publicaciones del caso sin instancia asignada (caso_publicacion.instancia_id null), de a 50. */
+    public function sinAsignar(Seguimiento $seguimiento): LengthAwarePaginator
+    {
+        return $this->ordenarPublicaciones($this->sinAsignarQuery($seguimiento))
+            ->paginate(self::PUBLICACIONES_POR_PAGINA);
+    }
+
+    /** instancia_id null = sin asignar / por revisar (nunca una instancia no seguida). */
+    private function sinAsignarQuery(Seguimiento $seguimiento): BelongsToMany
+    {
+        return $seguimiento->caso->publicaciones()->wherePivotNull('instancia_id');
+    }
+
+    private function ordenarPublicaciones(Builder|Relation $q): Builder|Relation
+    {
+        return $q->orderByDesc('subida_at')->orderByDesc('publicaciones.id');
     }
 
     /**
      * Una instancia seguida con todas sus actuaciones, de a 100. 404 si no es de Seguimiento::instancias().
      *
-     * @return array{instancia: Instancia, actuaciones: LengthAwarePaginator, revisiones: array<string, Carbon>}
+     * @return array{instancia: Instancia, actuaciones: LengthAwarePaginator, publicaciones: LengthAwarePaginator, revisiones: array<string, Carbon>}
      */
     public function instancia(Seguimiento $seguimiento, int $instanciaId): array
     {
@@ -72,7 +94,10 @@ final class LectorFicha
 
         return [
             'instancia' => $instancia,
-            'actuaciones' => $this->conDetalle($this->ordenar($instancia->actuaciones()))->paginate(self::ACTUACIONES_POR_PAGINA),
+            'actuaciones' => $this->conDetalle($this->ordenar($instancia->actuaciones()))
+                ->paginate(self::ACTUACIONES_POR_PAGINA)->withQueryString(),
+            'publicaciones' => $this->ordenarPublicaciones($instancia->publicaciones()->wherePivot('caso_id', $seguimiento->caso_id))
+                ->paginate(self::PUBLICACIONES_POR_PAGINA, ['*'], 'pub_page')->withQueryString(),
             'revisiones' => $this->ultimasRevisiones($seguimiento->caso_id),
         ];
     }

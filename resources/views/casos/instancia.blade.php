@@ -20,6 +20,16 @@
                 </ol>
                 <div class="mt-4">{{ $actuaciones->links() }}</div>
             </section>
+
+            <section id="publicaciones" class="bg-white shadow-sm sm:rounded-lg p-6">
+                <h4 class="font-semibold text-gray-800">Publicaciones del portal ({{ $publicaciones->total() }})</h4>
+                @if ($publicaciones->isEmpty())
+                    <p class="mt-1 text-sm text-gray-500">Sin publicaciones asignadas a esta instancia.</p>
+                @else
+                    @include('casos.partials.publicaciones', ['publicaciones' => $publicaciones])
+                    <div class="mt-4">{{ $publicaciones->fragment('publicaciones')->links() }}</div>
+                @endif
+            </section>
         </div>
     </div>
 </x-app-layout>

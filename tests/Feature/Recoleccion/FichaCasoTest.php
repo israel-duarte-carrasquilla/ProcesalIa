@@ -3,16 +3,11 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
-use App\Models\Actuacion;
 use App\Models\Caso;
 use App\Models\Documento;
 use App\Models\Instancia;
-use App\Models\Organizacion;
-use App\Models\Publicacion;
 use App\Models\Revision;
-use App\Models\Seguimiento;
 use App\Models\Sujeto;
-use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\Concerns\CreaEscenarios;
@@ -21,74 +16,12 @@ use Tests\TestCase;
 /** Datos sintéticos: ningún radicado ni nombre es real. */
 class FichaCasoTest extends TestCase
 {
-    use RefreshDatabase, CreaEscenarios;
-
-    private const SEGUIDO = '05001310300120240000100';
-
-    private const NO_SEGUIDO = '05001310300120240000101';
-
-    private int $siguienteId = 1000;
-
-    private Organizacion $org;
-
-    private User $admin;
-
-    private Seguimiento $seg;
-
-    private Instancia $propia;
-
-    private Instancia $ajena;
+    use CreaEscenarios, EscenarioFicha, RefreshDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->org = $this->organizacionActiva();
-        $this->admin = $this->usuarioDe($this->org, Rol::AdminOrganizacion);
-        $this->seg = $this->seguir($this->org, $this->admin, self::SEGUIDO);
-        $this->propia = $this->instancia(self::SEGUIDO, '050013103001', 'JUZGADO PRIMERO CIVIL DEL CIRCUITO DE PRUEBA');
-        $this->ajena = $this->instancia(self::NO_SEGUIDO, '050012203000', 'TRIBUNAL DE PRUEBA SALA AJENA');
-    }
-
-    private function instancia(string $radicado, string $cod, string $despacho, array $extra = []): Instancia
-    {
-        return Instancia::create(array_merge([
-            'caso_id' => $this->seg->caso_id,
-            'radicado' => $radicado,
-            'cod_despacho' => $cod,
-            'despacho_nombre' => $despacho,
-        ], $extra));
-    }
-
-    private function actuacion(Instancia $i, array $datos = []): Actuacion
-    {
-        return Actuacion::create(array_merge([
-            'instancia_id' => $i->id,
-            'cpnu_id_reg_actuacion' => $this->siguienteId++,
-            'fecha_actuacion' => '2026-05-18',
-            'nombre' => 'Auto De Prueba',
-            'fecha_fijacion_origen' => 'por_confirmar',
-        ], $datos));
-    }
-
-    private function publicacion(?Instancia $i, string $titulo, array $datos = [], ?int $casoId = null): Publicacion
-    {
-        $p = Publicacion::create(array_merge([
-            'portal_file_entry_id' => $this->siguienteId++,
-            'titulo' => $titulo,
-            'tipo' => 'providencia',
-            'subida_at' => '2026-05-18 14:17:00',
-        ], $datos));
-        $p->casos()->attach($casoId ?? $this->seg->caso_id, [
-            'instancia_id' => $i?->id,
-            'asignacion' => $i === null ? 'por_revisar' : 'automatica',
-        ]);
-
-        return $p;
-    }
-
-    private function ver(?User $u = null)
-    {
-        return $this->actingAs($u ?? $this->admin)->get('/casos/'.$this->seg->id);
+        $this->prepararFicha();
     }
 
     public function test_no_muestra_instancias_de_terminaciones_no_seguidas(): void
@@ -298,18 +231,19 @@ class FichaCasoTest extends TestCase
         $this->actingAs($this->admin)->get("/casos/{$this->seg->id}/instancias/abc")->assertNotFound();
     }
 
-    public function test_consultas_no_crecen_con_las_actuaciones(): void
+    public function test_consultas_no_crecen_con_actuaciones_ni_instancias(): void
     {
         $this->ver()->assertOk(); // calienta cachés (franja de fuentes)
 
-        $sembrar = function (int $cuantas) {
+        $sembrar = function (Instancia $inst, int $cuantas) {
             for ($n = 0; $n < $cuantas; $n++) {
-                $a = $this->actuacion($this->propia, ['con_documentos' => true]);
+                $a = $this->actuacion($inst, ['con_documentos' => true]);
                 Documento::create(['actuacion_id' => $a->id, 'cpnu_id_reg_documento' => $this->siguienteId++, 'nombre' => 'doc.pdf']);
-                $p = $this->publicacion($this->propia, 'PDF '.$n);
+                $p = $this->publicacion($inst, 'PDF '.$n);
                 $a->publicaciones()->attach($p->id, ['confianza' => 'alta']);
+                $this->publicacion(null, 'PDF sin asignar '.$n);
                 Sujeto::create([
-                    'instancia_id' => $this->propia->id, 'cpnu_id_reg_sujeto' => $this->siguienteId++,
+                    'instancia_id' => $inst->id, 'cpnu_id_reg_sujeto' => $this->siguienteId++,
                     'nombre' => 'PARTE '.$n, 'nombre_normalizado' => 'PARTE '.$n,
                 ]);
             }
@@ -323,14 +257,25 @@ class FichaCasoTest extends TestCase
 
             return $n;
         };
-        $ficha = '/casos/'.$this->seg->id;
-        $todas = "/casos/{$this->seg->id}/instancias/{$this->propia->id}";
+        $urls = [
+            '/casos/'.$this->seg->id,
+            "/casos/{$this->seg->id}/instancias/{$this->propia->id}",
+            "/casos/{$this->seg->id}/publicaciones-sin-asignar",
+        ];
 
-        $sembrar(5);
-        $con5 = [$contar($ficha), $contar($todas)];
-        $sembrar(35);
-        $con40 = [$contar($ficha), $contar($todas)];
+        // 1 instancia, 5 actuaciones.
+        $sembrar($this->propia, 5);
+        $pequeno = array_map($contar, $urls);
 
-        $this->assertSame($con5, $con40);
+        // 3 instancias seguidas, 40 actuaciones cada una.
+        $sembrar($this->propia, 35);
+        foreach (['05001310300120240000102' => '050012203001', '05001310300120240000103' => '050012203002'] as $rad => $cod) {
+            $this->seguir($this->org, $this->admin, $rad);
+            $sembrar($this->instancia($rad, $cod, 'DESPACHO '.$cod), 40);
+        }
+        $grande = array_map($contar, $urls);
+
+        $this->assertSame(3, $this->seg->instancias()->count());
+        $this->assertSame($pequeno, $grande);
     }
 }
