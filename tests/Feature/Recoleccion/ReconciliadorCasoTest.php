@@ -22,6 +22,9 @@ use App\Recoleccion\ResultadoRecoleccion;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
 
@@ -33,6 +36,12 @@ class ReconciliadorCasoTest extends TestCase
 
     private const R03 = '05001310300120240000103';
 
+    private const JUZGADO = 'JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN';
+
+    private const TRIBUNAL = 'TRIBUNAL SUPERIOR DE MEDELLIN SALA CIVIL';
+
+    private const EVENTOS = [InstanciaNueva::class, ActuacionNueva::class, PublicacionNueva::class, ActuacionActualizada::class];
+
     private CpnuFalso $cpnu;
 
     private PortalFalso $portal;
@@ -40,7 +49,7 @@ class ReconciliadorCasoTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Event::fake([InstanciaNueva::class, ActuacionNueva::class, PublicacionNueva::class, ActuacionActualizada::class]);
+        Event::fake(self::EVENTOS);
         $this->cpnu = new CpnuFalso;
         $this->portal = new PortalFalso;
     }
@@ -53,7 +62,7 @@ class ReconciliadorCasoTest extends TestCase
             $this->seguir($org, $admin, $r);
         }
 
-        return Caso::firstOrFail();
+        return Caso::where('radicado_base', substr(($radicados ?: [self::R00])[0], 0, 21))->firstOrFail();
     }
 
     private function correr(Caso $caso, array $fuentes = ['cpnu', 'portal']): ResultadoRecoleccion
@@ -61,17 +70,43 @@ class ReconciliadorCasoTest extends TestCase
         return app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $this->portal, $fuentes);
     }
 
-    /** Un proceso en el juzgado 001 para R00. */
-    private function procesoSimple(int $id = 1, string $radicado = self::R00, string $cod = '050013103001', ?string $fechaUltima = '2026-05-16'): void
+    private function procesoSimple(int $id = 1, string $radicado = self::R00, string $cod = '050013103001', ?string $fechaUltima = '2026-05-16', string $despacho = self::JUZGADO): void
     {
         $this->cpnu->procesos[$radicado][] = CpnuFalso::nuevoProceso($id, $radicado, $fechaUltima);
-        $this->cpnu->detalles[$id] = CpnuFalso::nuevoDetalle($id, $radicado, $cod);
+        $this->cpnu->detalles[$id] = CpnuFalso::nuevoDetalle($id, $radicado, $cod, $despacho);
+    }
+
+    /** Juzgado para R00 y tribunal para R03. */
+    private function dosInstancias(): Caso
+    {
+        $caso = $this->caso(self::R00, self::R03);
+        $this->procesoSimple(1, self::R00, '050013103001');
+        $this->procesoSimple(2, self::R03, '050012203000', '2026-05-16', self::TRIBUNAL);
+
+        return $caso;
     }
 
     private function viejaRevision(): void
     {
         Instancia::query()->update(['ultima_revision_at' => now()->subHours(25), 'detalle_revisado_at' => now()->subHours(25)]);
     }
+
+    private function pivote(int $fileEntryId, ?Caso $caso = null): object
+    {
+        $q = DB::table('caso_publicacion')->where('publicacion_id', Publicacion::where('portal_file_entry_id', $fileEntryId)->value('id'));
+        if ($caso !== null) {
+            $q->where('caso_id', $caso->id);
+        }
+
+        return $q->first() ?? $this->fail("Sin caso_publicacion para {$fileEntryId}");
+    }
+
+    private function ultimaRevision(string $fuente): Revision
+    {
+        return Revision::where('fuente', $fuente)->latest('id')->firstOrFail();
+    }
+
+    // ------------------------------------------------------------------ CPNU
 
     public function test_radicado_con_dos_procesos_crea_dos_instancias(): void
     {
@@ -104,7 +139,19 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame(2, $r->nuevasActuaciones);
         $this->assertSame(2, Actuacion::count());
         Event::assertDispatchedTimes(ActuacionNueva::class, 2);
+        Event::assertDispatched(ActuacionNueva::class, fn ($e) => $e->esFijacionEstado === false);
         $this->assertNotNull(Actuacion::first()->vista_primera_vez_at);
+    }
+
+    public function test_actuacion_nueva_indica_si_es_fijacion_estado(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(12, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19')];
+
+        $this->correr($caso);
+
+        Event::assertDispatched(ActuacionNueva::class, fn ($e) => $e->esFijacionEstado === true);
     }
 
     public function test_segunda_corrida_identica_no_crea_ni_emite_nada(): void
@@ -116,23 +163,52 @@ class ReconciliadorCasoTest extends TestCase
             CpnuFalso::nuevaActuacion(12, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
         ];
         $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(101, 'ESTADO 047 juzgado 001_19-05-2026.pdf', '2026-05-18 09:17', 'Proceso '.self::R00),
+            PortalFalso::resultado(101, 'ESTADO 047 juzgado 001_19-05-2026.pdf', '2026-05-18 09:17', self::JUZGADO.' Proceso '.self::R00),
         ];
         $this->correr($caso);
-        Event::fake([InstanciaNueva::class, ActuacionNueva::class, PublicacionNueva::class, ActuacionActualizada::class]);
+        Event::fake(self::EVENTOS);
 
         $r = $this->correr($caso);
 
         Event::assertNothingDispatched();
-        $this->assertSame(0, $r->nuevasActuaciones + $r->nuevasPublicaciones + $r->nuevasInstancias + $r->nuevosDocumentos);
+        $this->assertSame(0, $r->totalNuevos());
         $this->assertSame(1, Instancia::count());
         $this->assertSame(2, Actuacion::count());
         $this->assertSame(1, Publicacion::count());
-        // Sin cambio de fechaUltimaActuacion y revisión reciente: no se piden actuaciones ni detalle otra vez.
+        $this->assertSame(1, DB::table('caso_publicacion')->count());
         $this->assertCount(1, $this->cpnu->llamadasDe('actuaciones'));
         $this->assertCount(1, $this->cpnu->llamadasDe('detalle'));
-        $this->assertSame('sin_cambios', Revision::where('fuente', 'cpnu')->latest('id')->value('resultado'));
-        $this->assertSame('sin_cambios', Revision::where('fuente', 'portal')->latest('id')->value('resultado'));
+        $this->assertSame('sin_cambios', $this->ultimaRevision('cpnu')->resultado);
+        $this->assertSame('sin_cambios', $this->ultimaRevision('portal')->resultado);
+        $this->assertSame(0, DB::table('novedades_pendientes')->whereNull('despachada_at')->count());
+    }
+
+    public function test_segunda_corrida_por_el_camino_de_24_horas_y_del_portal_no_duplica_eventos(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->sujetos[1] = [new SujetoCpnu(501, 'Demandante', false, null, 'Ana')];
+        $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, 'Auto Ordena', '2026-05-14', '2026-05-16', null, null, true)];
+        $this->cpnu->documentos[11] = [new DocumentoCpnu(9001, 'AutoOrdena.pdf', null, 'PDF', '2026-05-16')];
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(101, 'ESTADO 047 juzgado 001_19-05-2026.pdf', '2026-05-18 09:17', self::JUZGADO.' '.self::R00),
+            PortalFalso::resultado(102, 'AutoOrdena.pdf', '2026-05-18 09:17', self::JUZGADO.' '.self::R00),
+        ];
+        $this->correr($caso);
+        $novedades = DB::table('novedades_pendientes')->count();
+        Event::fake(self::EVENTOS);
+
+        $this->travel(25)->hours();
+        $this->correr($caso);
+
+        $this->assertCount(2, $this->cpnu->llamadasDe('actuaciones'));
+        $this->assertCount(2, $this->cpnu->llamadasDe('sujetos'));
+        $this->assertCount(2, $this->portal->llamadasDe('buscar'));
+        Event::assertNothingDispatched();
+        $this->assertSame($novedades, DB::table('novedades_pendientes')->count());
+        $this->assertSame(1, Sujeto::count());
+        $this->assertSame(1, Documento::count());
+        $this->assertSame(2, Publicacion::count());
     }
 
     public function test_pide_actuaciones_otra_vez_si_cambia_la_fecha_o_pasaron_24_horas(): void
@@ -173,73 +249,10 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame(2, Actuacion::count());
         $this->assertSame(1, $r->nuevasActuaciones);
         $this->assertNotEmpty($r->avisos['cpnu'] ?? []);
-        $this->assertStringContainsString('conocida', (string) Revision::where('fuente', 'cpnu')->latest('id')->value('error_mensaje'));
+        $this->assertStringContainsString('conocida', (string) $this->ultimaRevision('cpnu')->error_mensaje);
     }
 
-    public function test_pdf_con_forma_corta_de_otra_terminacion_se_asigna_a_esa_instancia(): void
-    {
-        $caso = $this->caso(self::R00, self::R03);
-        $this->procesoSimple(1, self::R00, '050013103001');
-        $this->procesoSimple(2, self::R03, '050012203000');
-        $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(201, 'AutoResuelveRecurso.pdf', '2026-05-18 09:17', 'TRIBUNAL SUPERIOR Rad. 2024-00001-03 resuelve'),
-        ];
-
-        $this->correr($caso);
-
-        $p = Publicacion::where('portal_file_entry_id', 201)->firstOrFail();
-        $this->assertSame(Instancia::where('radicado', self::R03)->value('id'), $p->instancia_id);
-        $this->assertSame('automatica', $p->asignacion);
-        $this->assertSame('providencia', $p->tipo);
-        $this->assertSame('https://portal.test/documents/1/2/201.pdf', $p->url_pdf);
-        $this->assertSame($caso->id, $p->caso_id);
-        Event::assertDispatchedTimes(PublicacionNueva::class, 1);
-    }
-
-    public function test_radicado_completo_en_el_titulo_asigna_la_instancia(): void
-    {
-        $caso = $this->caso(self::R00, self::R03);
-        $this->procesoSimple(1, self::R00, '050013103001');
-        $this->procesoSimple(2, self::R03, '050012203000');
-        $this->portal->resultados[self::R03] = [
-            PortalFalso::resultado(202, '05001-31-03-001-2024-00001-00 Auto.pdf', '2026-05-18 09:17'),
-        ];
-
-        $this->correr($caso);
-
-        $this->assertSame(Instancia::where('radicado', self::R00)->value('id'), Publicacion::first()->instancia_id);
-    }
-
-    public function test_pdf_sin_radicado_identificable_queda_por_revisar(): void
-    {
-        $caso = $this->caso();
-        $this->procesoSimple();
-        $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(203, 'AutoOrdenaOficiar.pdf', '2026-05-18 09:17', 'Se ordena oficiar 2024-00001'),
-        ];
-
-        $this->correr($caso);
-
-        $p = Publicacion::firstOrFail();
-        $this->assertNull($p->instancia_id);
-        $this->assertSame('por_revisar', $p->asignacion);
-    }
-
-    public function test_pdf_que_menciona_dos_terminaciones_queda_por_revisar(): void
-    {
-        $caso = $this->caso(self::R00, self::R03);
-        $this->procesoSimple(1, self::R00, '050013103001');
-        $this->procesoSimple(2, self::R03, '050012203000');
-        $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(204, 'Auto.pdf', '2026-05-18 09:17', '2024-00001-00 y 2024-00001-03'),
-        ];
-
-        $this->correr($caso);
-
-        $this->assertNull(Publicacion::first()->instancia_id);
-    }
-
-    public function test_cpnu_vacio_es_solo_portal(): void
+    public function test_cpnu_vacio_marca_solo_portal_el_caso_sin_crear_instancia(): void
     {
         $caso = $this->caso();
         $this->portal->resultados[self::R00] = [
@@ -249,10 +262,16 @@ class ReconciliadorCasoTest extends TestCase
         $r = $this->correr($caso);
 
         $this->assertSame([self::R00], $r->soloPortal);
+        $this->assertTrue($caso->fresh()->solo_portal);
         $this->assertSame(0, Instancia::count());
-        $p = Publicacion::firstOrFail();
-        $this->assertNull($p->instancia_id);
-        $this->assertSame('por_revisar', $p->asignacion);
+        $piv = $this->pivote(205, $caso);
+        $this->assertNull($piv->instancia_id);
+        $this->assertSame('por_revisar', $piv->asignacion);
+
+        $this->procesoSimple();
+        $this->correr($caso);
+        $this->assertFalse($caso->fresh()->solo_portal);
+        $this->assertSame(1, Instancia::count());
     }
 
     public function test_cpnu_vacio_marca_solo_portal_la_instancia_existente_y_se_desmarca_al_volver(): void
@@ -270,6 +289,20 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertFalse(Instancia::first()->solo_portal);
     }
 
+    public function test_caso_solo_portal_hereda_la_fecha_del_estado_del_mismo_lote(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(601, 'ESTADO 047 juzgado 001_19-05-2026.pdf', '2026-05-18 09:17', self::R00),
+            PortalFalso::resultado(602, 'AutoOrdena.pdf', '2026-05-18 09:17', 'Rad '.self::R00),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertSame('2026-05-19', Publicacion::where('portal_file_entry_id', 602)->first()->fecha_fijacion?->format('Y-m-d'));
+        $this->assertNotNull($caso->fresh()->fijacion_recalculada_at);
+    }
+
     public function test_error_de_cpnu_guarda_lo_del_portal_y_registra_la_revision(): void
     {
         $caso = $this->caso();
@@ -283,6 +316,7 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame(1, Publicacion::count());
         $this->assertNotEmpty($r->errores['cpnu']);
         $this->assertSame([], $r->soloPortal);
+        $this->assertFalse($caso->fresh()->solo_portal);
         $rev = Revision::where('fuente', 'cpnu')->firstOrFail();
         $this->assertSame('error', $rev->resultado);
         $this->assertSame('red', $rev->error_tipo);
@@ -309,6 +343,26 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame('ok', Revision::where('fuente', 'cpnu')->value('resultado'));
     }
 
+    public function test_excepcion_inesperada_se_reporta_como_interno_y_sigue_con_lo_demas(): void
+    {
+        Exceptions::fake();
+        $caso = $this->caso(self::R00, self::R03);
+        $this->cpnu->procesos[self::R00] = new RuntimeException('fallo raro');
+        $this->procesoSimple(2, self::R03, '050012203000', '2026-05-16', self::TRIBUNAL);
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(207, 'Auto.pdf', '2026-05-18 09:17')];
+
+        $r = $this->correr($caso);
+
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'fallo raro');
+        $this->assertSame(1, Instancia::count()); // R03 sí se procesó
+        $this->assertSame(1, Publicacion::count()); // el portal también
+        $rev = $this->ultimaRevision('cpnu');
+        $this->assertSame('error', $rev->resultado);
+        $this->assertSame('interno', $rev->error_tipo);
+        $this->assertSame('interno', $r->errores['cpnu'][0]['tipo']);
+        Event::assertDispatchedTimes(InstanciaNueva::class, 1);
+    }
+
     public function test_solo_las_fuentes_pedidas(): void
     {
         $caso = $this->caso();
@@ -321,7 +375,7 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame(1, Revision::where('fuente', 'portal')->count());
     }
 
-    public function test_detalle_sin_cod_despacho_no_crea_instancia_y_registra_error_formato(): void
+    public function test_detalle_sin_cod_despacho_no_crea_instancia_y_es_falla_secundaria(): void
     {
         $caso = $this->caso();
         $this->procesoSimple();
@@ -330,8 +384,12 @@ class ReconciliadorCasoTest extends TestCase
         $r = $this->correr($caso);
 
         $this->assertSame(0, Instancia::count());
-        $this->assertSame('formato', $r->errores['cpnu'][0]['tipo']);
-        $this->assertSame('formato', Revision::where('fuente', 'cpnu')->value('error_tipo'));
+        $this->assertSame('formato', $r->secundarios['cpnu'][0]['tipo']);
+        $this->assertSame([], $r->errores['cpnu'] ?? []);
+        $rev = $this->ultimaRevision('cpnu');
+        $this->assertSame('sin_cambios', $rev->resultado);
+        $this->assertSame('secundario', $rev->error_tipo);
+        $this->assertStringContainsString('codDespachoCompleto', $rev->error_mensaje);
     }
 
     public function test_proceso_privado_no_pide_sujetos_ni_actuaciones(): void
@@ -349,6 +407,33 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame(0, Actuacion::count());
     }
 
+    public function test_textos_largos_de_las_fuentes_se_truncan_al_largo_de_la_columna(): void
+    {
+        $caso = $this->caso();
+        $largo = str_repeat('Ñ', 400);
+        $this->cpnu->procesos[self::R00] = [CpnuFalso::nuevoProceso(1, self::R00)];
+        $this->cpnu->detalles[1] = CpnuFalso::nuevoDetalle(1, self::R00, '050013103001', $largo);
+        $this->cpnu->sujetos[1] = [new SujetoCpnu(501, $largo, false, $largo, $largo)];
+        $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, $largo, '2026-05-14', '2026-05-16', null, null, true)];
+        $this->cpnu->documentos[11] = [new DocumentoCpnu(9001, $largo, $largo, $largo, null)];
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(208, $largo, '2026-05-18 09:17', null, $largo)];
+
+        $this->correr($caso);
+
+        $this->assertSame(255, mb_strlen(Actuacion::first()->nombre));
+        $this->assertSame(255, mb_strlen(Sujeto::first()->nombre));
+        $this->assertSame(255, mb_strlen(Sujeto::first()->tipo_sujeto));
+        $this->assertSame(255, mb_strlen(Sujeto::first()->identificacion_fuente));
+        $this->assertSame(255, mb_strlen(Documento::first()->nombre));
+        $this->assertSame(255, mb_strlen(Documento::first()->descripcion));
+        $this->assertSame(255, mb_strlen(Documento::first()->tipo));
+        $this->assertSame(255, mb_strlen(Instancia::first()->despacho_nombre));
+        $this->assertSame(255, mb_strlen(Publicacion::first()->subida_por));
+        $this->assertSame(255, mb_strlen(Publicacion::first()->titulo));
+    }
+
+    // ------------------------------------------------------------------ documentos
+
     public function test_documentos_de_cpnu_se_guardan_y_vinculan_con_la_providencia_del_portal(): void
     {
         $caso = $this->caso();
@@ -356,8 +441,8 @@ class ReconciliadorCasoTest extends TestCase
         $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, 'Auto Requiere', '2026-06-01', '2026-06-02', null, null, true)];
         $this->cpnu->documentos[11] = [new DocumentoCpnu(9001, 'Auto_Requiere.PDF', 'Auto', 'PDF', '2026-06-02')];
         $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(301, 'ESTADO 050 juzgado 001_04-06-2026.pdf', '2026-06-03 08:05', 'Estado '.self::R00),
-            PortalFalso::resultado(302, 'Auto  Requiere.pdf', '2026-06-03 08:05', 'Rad. '.self::R00),
+            PortalFalso::resultado(301, 'ESTADO 050 juzgado 001_04-06-2026.pdf', '2026-06-03 08:05', self::JUZGADO.' Estado '.self::R00),
+            PortalFalso::resultado(302, 'Auto  Requiere.pdf', '2026-06-03 08:05', self::JUZGADO.' Rad. '.self::R00),
         ];
 
         $r = $this->correr($caso);
@@ -374,11 +459,10 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertCount(1, $pivot);
         $this->assertSame(Publicacion::where('portal_file_entry_id', 302)->value('id'), (int) $pivot[0]->publicacion_id);
         $this->assertSame('alta', $pivot[0]->confianza);
-        // La providencia hereda la fecha del estado de su lote.
         $this->assertSame('2026-06-04', Publicacion::where('portal_file_entry_id', 302)->first()->fecha_fijacion->format('Y-m-d'));
     }
 
-    public function test_falla_de_documentos_no_aborta_el_caso(): void
+    public function test_falla_de_documentos_es_secundaria_y_se_reintenta_cada_6_horas(): void
     {
         $caso = $this->caso();
         $this->procesoSimple();
@@ -388,8 +472,230 @@ class ReconciliadorCasoTest extends TestCase
         $r = $this->correr($caso);
 
         $this->assertSame(1, Actuacion::count());
-        $this->assertNotEmpty($r->errores['cpnu']);
+        $this->assertNotEmpty($r->secundarios['cpnu']);
+        $this->assertSame('ok', $this->ultimaRevision('cpnu')->resultado);
+        $this->assertSame('secundario', $this->ultimaRevision('cpnu')->error_tipo);
+        $this->assertSame(1, Actuacion::first()->documentos_intentos);
+
+        $this->correr($caso);
+        $this->assertCount(1, $this->cpnu->llamadasDe('documentos'));
+
+        $this->cpnu->documentos[11] = [new DocumentoCpnu(9001, 'AutoRequiere.pdf', null, 'PDF', null)];
+        $this->travel(7)->hours();
+        $r = $this->correr($caso);
+        $this->assertCount(2, $this->cpnu->llamadasDe('documentos'));
+        $this->assertSame(1, $r->nuevosDocumentos);
+        $this->assertSame(1, Documento::count());
+
+        $this->travel(7)->hours();
+        $this->correr($caso);
+        $this->assertCount(2, $this->cpnu->llamadasDe('documentos'));
     }
+
+    public function test_documentos_vacios_se_dejan_de_pedir_tras_3_intentos(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, 'Auto Requiere', '2026-06-01', '2026-06-02', null, null, true)];
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->correr($caso);
+            $this->travel(7)->hours();
+        }
+
+        $this->assertCount(3, $this->cpnu->llamadasDe('documentos'));
+        $this->assertSame(3, Actuacion::first()->documentos_intentos);
+    }
+
+    // ------------------------------------------------------------------ portal
+
+    public function test_pdf_con_forma_corta_de_otra_terminacion_y_su_despacho_se_asigna_a_esa_instancia(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(201, 'AutoResuelveRecurso.pdf', '2026-05-18 09:17', 'Tribunal Superior de Medellín - Sala Civil. Rad. 2024-00001-03 resuelve'),
+        ];
+
+        $this->correr($caso);
+
+        $p = Publicacion::where('portal_file_entry_id', 201)->firstOrFail();
+        $piv = $this->pivote(201, $caso);
+        $this->assertSame(Instancia::where('radicado', self::R03)->value('id'), $piv->instancia_id);
+        $this->assertSame('automatica', $piv->asignacion);
+        $this->assertSame('providencia', $p->tipo);
+        $this->assertSame('https://portal.test/documents/1/2/201.pdf', $p->url_pdf);
+        Event::assertDispatchedTimes(PublicacionNueva::class, 1);
+        Event::assertDispatched(PublicacionNueva::class, fn ($e) => $e->publicacionId === $p->id && $e->casoId === $caso->id);
+    }
+
+    public function test_forma_corta_con_otro_despacho_queda_por_revisar(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(209, 'Auto.pdf', '2026-05-18 09:17', self::JUZGADO.' Rad. 2024-00001-03'),
+        ];
+
+        $this->correr($caso);
+
+        $piv = $this->pivote(209, $caso);
+        $this->assertNull($piv->instancia_id);
+        $this->assertSame('por_revisar', $piv->asignacion);
+    }
+
+    public function test_forma_corta_sin_despacho_queda_por_revisar(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(210, 'Auto.pdf', '2026-05-18 09:17', 'Rad. 2024-00001-03')];
+
+        $this->correr($caso);
+
+        $this->assertSame('por_revisar', $this->pivote(210, $caso)->asignacion);
+    }
+
+    public function test_radicado_completo_con_su_despacho_asigna_la_instancia(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R03] = [
+            PortalFalso::resultado(202, '05001-31-03-001-2024-00001-00 Auto.pdf', '2026-05-18 09:17', 'Juzgado 1 Civil del Circuito de Medellín'),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertSame(Instancia::where('radicado', self::R00)->value('id'), $this->pivote(202, $caso)->instancia_id);
+    }
+
+    public function test_radicado_completo_de_la_instancia_de_otro_despacho_queda_por_revisar(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(211, 'Auto.pdf', '2026-05-18 09:17', self::TRIBUNAL.' radicado '.self::R00),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertNull($this->pivote(211, $caso)->instancia_id);
+    }
+
+    public function test_pdf_sin_radicado_identificable_queda_por_revisar(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(203, 'AutoOrdenaOficiar.pdf', '2026-05-18 09:17', self::JUZGADO.' Se ordena oficiar 2024-00001'),
+        ];
+
+        $this->correr($caso);
+
+        $piv = $this->pivote(203, $caso);
+        $this->assertNull($piv->instancia_id);
+        $this->assertSame('por_revisar', $piv->asignacion);
+    }
+
+    public function test_pdf_que_menciona_dos_terminaciones_sin_despacho_queda_por_revisar(): void
+    {
+        $caso = $this->dosInstancias();
+        $this->portal->resultados[self::R00] = [
+            PortalFalso::resultado(204, 'Auto.pdf', '2026-05-18 09:17', '2024-00001-00 y 2024-00001-03'),
+        ];
+
+        $this->correr($caso);
+
+        $this->assertNull($this->pivote(204, $caso)->instancia_id);
+    }
+
+    public function test_url_pdf_fallida_se_reintenta_cada_6_horas_hasta_5_veces(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(212, 'Auto.pdf', '2026-05-18 09:17')];
+        $this->portal->pdfFalla[212] = true;
+
+        $r = $this->correr($caso);
+        $this->assertNotEmpty($r->secundarios['portal']);
+        $this->assertSame('ok', $this->ultimaRevision('portal')->resultado);
+        $this->assertSame('secundario', $this->ultimaRevision('portal')->error_tipo);
+        $this->assertSame(1, Publicacion::first()->url_pdf_intentos);
+
+        $this->correr($caso);
+        $this->assertCount(1, $this->portal->llamadasDe('pdf'));
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->travel(7)->hours();
+            $this->correr($caso);
+        }
+        $this->assertCount(5, $this->portal->llamadasDe('pdf'));
+        $this->assertSame(5, Publicacion::first()->url_pdf_intentos);
+        $this->assertNull(Publicacion::first()->url_pdf);
+    }
+
+    public function test_url_pdf_reintentada_con_exito_se_guarda(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(213, 'Auto.pdf', '2026-05-18 09:17')];
+        $this->portal->pdfFalla[213] = true;
+        $this->correr($caso);
+
+        unset($this->portal->pdfFalla[213]);
+        $this->travel(7)->hours();
+        $this->correr($caso);
+
+        $this->assertSame('https://portal.test/documents/1/2/213.pdf', Publicacion::first()->url_pdf);
+        $this->assertSame(2, Publicacion::first()->url_pdf_intentos);
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function ordenes(): array
+    {
+        return ['A primero' => [true], 'B primero' => [false]];
+    }
+
+    #[DataProvider('ordenes')]
+    public function test_estado_que_lista_dos_casos_seguidos_queda_en_ambos(bool $aPrimero): void
+    {
+        $org = $this->organizacionActiva();
+        $admin = $this->usuarioDe($org, Rol::AdminOrganizacion);
+        $radA = self::R00;
+        $radB = '05001310300120240000200';
+        $this->seguir($org, $admin, $radA);
+        $this->seguir($org, $admin, $radB);
+        $casoA = Caso::where('radicado_base', substr($radA, 0, 21))->firstOrFail();
+        $casoB = Caso::where('radicado_base', substr($radB, 0, 21))->firstOrFail();
+        $this->procesoSimple(1, $radA, '050013103001');
+        $this->procesoSimple(2, $radB, '050013103001');
+        $estado = PortalFalso::resultado(401, 'ESTADO 047 juzgado 001_19-05-2026.pdf', '2026-05-18 09:17', self::JUZGADO." {$radA} {$radB}");
+        $this->portal->resultados[$radA] = [$estado];
+        $this->portal->resultados[$radB] = [$estado];
+
+        foreach ($aPrimero ? [$casoA, $casoB] : [$casoB, $casoA] as $caso) {
+            $this->correr($caso);
+        }
+
+        $this->assertSame(1, Publicacion::count());
+        $this->assertSame(Instancia::where('radicado', $radA)->value('id'), $this->pivote(401, $casoA)->instancia_id);
+        $this->assertSame(Instancia::where('radicado', $radB)->value('id'), $this->pivote(401, $casoB)->instancia_id);
+        $pubId = Publicacion::first()->id;
+        Event::assertDispatchedTimes(PublicacionNueva::class, 2);
+        Event::assertDispatched(PublicacionNueva::class, fn ($e) => $e->publicacionId === $pubId && $e->casoId === $casoA->id);
+        Event::assertDispatched(PublicacionNueva::class, fn ($e) => $e->publicacionId === $pubId && $e->casoId === $casoB->id);
+        $this->assertCount(1, $this->portal->llamadasDe('pdf'));
+        $this->assertSame('047', Instancia::where('radicado', $radB)->first()->publicaciones->first()->numero_estado);
+    }
+
+    public function test_publicacion_por_revisar_se_asigna_cuando_aparece_la_instancia(): void
+    {
+        $caso = $this->caso();
+        $this->portal->resultados[self::R00] = [PortalFalso::resultado(214, 'Auto.pdf', '2026-05-18 09:17', self::JUZGADO.' '.self::R00)];
+        $this->correr($caso);
+        $this->assertNull($this->pivote(214, $caso)->instancia_id);
+
+        $this->procesoSimple();
+        $this->correr($caso);
+
+        $piv = $this->pivote(214, $caso);
+        $this->assertSame(Instancia::first()->id, $piv->instancia_id);
+        $this->assertSame('automatica', $piv->asignacion);
+    }
+
+    // ------------------------------------------------------------------ fijación
 
     public function test_fecha_de_fijacion_del_ejemplo_del_spec_y_vinculo_por_portal(): void
     {
@@ -404,9 +710,9 @@ class ReconciliadorCasoTest extends TestCase
             CpnuFalso::nuevaActuacion(8, 'Agregar Memorial', '2026-03-02', '2026-03-02'),
         ];
         $this->portal->resultados[self::R00] = [
-            PortalFalso::resultado(101, 'ESTADO 047 juzgado de prueba 001 ciudad_19-05-2026.pdf', '2026-05-18 09:17', self::R00),
-            PortalFalso::resultado(104, 'ESTADO 045 juzgado de prueba 001 ciudad_11-05-2026.pdf', '2026-05-10 12:45', self::R00),
-            PortalFalso::resultado(105, 'AutoFijaFecha.pdf', '2026-05-10 12:45', 'Rad '.self::R00),
+            PortalFalso::resultado(101, 'ESTADO 047 juzgado de prueba 001 ciudad_19-05-2026.pdf', '2026-05-18 09:17', self::JUZGADO.' '.self::R00),
+            PortalFalso::resultado(104, 'ESTADO 045 juzgado de prueba 001 ciudad_11-05-2026.pdf', '2026-05-10 12:45', self::JUZGADO.' '.self::R00),
+            PortalFalso::resultado(105, 'AutoFijaFecha.pdf', '2026-05-10 12:45', self::JUZGADO.' Rad '.self::R00),
         ];
 
         $this->correr($caso);
@@ -422,7 +728,6 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame('por_confirmar', $a(8)->fecha_fijacion_origen);
         $this->assertTrue($a(3)->es_fijacion_estado);
         $this->assertFalse($a(1)->fecha_fijacion_ambigua);
-        // Vínculo del vinculador: una actuación y una providencia en el estado del 11-may → alta.
         $this->assertSame('alta', DB::table('actuacion_publicacion')
             ->where('actuacion_id', $a(5)->id)
             ->where('publicacion_id', Publicacion::where('portal_file_entry_id', 105)->value('id'))
@@ -451,10 +756,31 @@ class ReconciliadorCasoTest extends TestCase
             && $e->fechaAnterior === null && $e->fechaNueva === '2026-05-19');
         Event::assertDispatchedTimes(ActuacionNueva::class, 1);
 
-        // Tercera corrida: nada nuevo.
         Event::fake([ActuacionNueva::class, ActuacionActualizada::class]);
         $this->viejaRevision();
         $this->correr($caso);
         Event::assertNothingDispatched();
+    }
+
+    public function test_fijacion_solo_se_recalcula_con_novedades_o_cada_24_horas(): void
+    {
+        $caso = $this->caso();
+        $this->procesoSimple();
+        $this->cpnu->actuaciones[1] = [
+            CpnuFalso::nuevaActuacion(1, 'Auto Ordena', '2026-05-14', '2026-05-16'),
+            CpnuFalso::nuevaActuacion(3, 'Fijacion Estado', '2026-05-19', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ];
+        $this->correr($caso);
+        $primera = $caso->fresh()->fijacion_recalculada_at;
+        Actuacion::where('cpnu_id_reg_actuacion', 1)->update(['fecha_fijacion' => null]);
+
+        $this->travel(1)->hours();
+        $this->correr($caso);
+        $this->assertNull(Actuacion::where('cpnu_id_reg_actuacion', 1)->first()->fecha_fijacion);
+        $this->assertEquals($primera, $caso->fresh()->fijacion_recalculada_at);
+
+        $this->travel(24)->hours();
+        $this->correr($caso);
+        $this->assertSame('2026-05-19', Actuacion::where('cpnu_id_reg_actuacion', 1)->first()->fecha_fijacion?->format('Y-m-d'));
     }
 }

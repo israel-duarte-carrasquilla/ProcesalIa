@@ -30,6 +30,8 @@ class Actuacion extends Model
         'termino_inicio',
         'termino_fin',
         'numero_estado',
+        'documentos_revisados_at',
+        'documentos_intentos',
         'vista_primera_vez_at',
         'actualizada_at',
     ];
@@ -49,6 +51,7 @@ class Actuacion extends Model
             'es_fijacion_estado' => 'boolean',
             'vista_primera_vez_at' => 'datetime',
             'actualizada_at' => 'datetime',
+            'documentos_revisados_at' => 'datetime',
         ];
     }
 

@@ -4,7 +4,7 @@ namespace App\Events;
 
 use Illuminate\Foundation\Events\Dispatchable;
 
-/** Se creó una instancia nueva (p. ej. el caso llegó a otro despacho judicial). Se emite después de confirmar la transacción. */
+/** Se creó una instancia nueva (p. ej. el caso llegó a otro despacho judicial). Sale por la bandeja novedades_pendientes después de confirmar. */
 final class InstanciaNueva
 {
     use Dispatchable;

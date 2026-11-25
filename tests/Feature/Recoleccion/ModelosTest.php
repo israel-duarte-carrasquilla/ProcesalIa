@@ -33,10 +33,12 @@ class ModelosTest extends TestCase
 
     private function publicacion(Instancia $i, int $id = 1): Publicacion
     {
-        return Publicacion::create([
-            'caso_id' => $i->caso_id, 'instancia_id' => $i->id, 'portal_file_entry_id' => $id,
-            'titulo' => 'Estado', 'tipo' => 'estado', 'subida_at' => now(), 'asignacion' => 'automatica',
+        $p = Publicacion::create([
+            'portal_file_entry_id' => $id, 'titulo' => 'Estado', 'tipo' => 'estado', 'subida_at' => now(),
         ]);
+        $p->casos()->attach($i->caso_id, ['instancia_id' => $i->id, 'asignacion' => 'automatica']);
+
+        return $p;
     }
 
     public function test_instancia_sin_cod_despacho_lanza_excepcion(): void
@@ -75,10 +77,7 @@ class ModelosTest extends TestCase
         $this->publicacion($i, 7);
         $this->expectException(QueryException::class);
         $this->expectExceptionMessageMatches('/portal_file_entry_id/');
-        Publicacion::create([
-            'caso_id' => $i->caso_id, 'portal_file_entry_id' => 7, 'titulo' => 'Otro', 'tipo' => 'otro',
-            'subida_at' => now(), 'asignacion' => 'por_revisar',
-        ]);
+        Publicacion::create(['portal_file_entry_id' => 7, 'titulo' => 'Otro', 'tipo' => 'otro', 'subida_at' => now()]);
     }
 
     public function test_id_de_sujeto_cpnu_es_unico(): void
@@ -185,7 +184,18 @@ class ModelosTest extends TestCase
 
         $this->assertTrue($i->caso->publicaciones->first()->is($p));
         $this->assertTrue($i->caso->revisiones->first()->is($r));
-        $this->assertTrue($p->caso->is($i->caso));
+        $this->assertTrue($p->casos->first()->is($i->caso));
+        $this->assertTrue($i->publicaciones->first()->is($p));
+        $this->assertSame('automatica', $p->casos->first()->pivot->asignacion);
+    }
+
+    public function test_caso_publicacion_es_unico_por_publicacion_y_caso(): void
+    {
+        $i = $this->instancia();
+        $p = $this->publicacion($i);
+
+        $this->expectException(QueryException::class);
+        $p->casos()->attach($i->caso_id, ['asignacion' => 'por_revisar']);
     }
 
     public function test_sujeto_pertenece_a_instancia(): void

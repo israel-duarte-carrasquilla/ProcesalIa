@@ -17,11 +17,14 @@ class PortalFalso extends ClientePortal
     /** @var list<string> */
     public array $llamadas = [];
 
+    /** @var array<int, true> fileEntryId cuyo PDF falla */
+    public array $pdfFalla = [];
+
     public function buscar(string $radicado23): array
     {
         $this->llamadas[] = "buscar:{$radicado23}";
         $r = $this->resultados[$radicado23] ?? [];
-        if ($r instanceof ErrorFuente) {
+        if ($r instanceof \Throwable) {
             throw $r;
         }
 
@@ -31,16 +34,25 @@ class PortalFalso extends ClientePortal
     public function urlPdf(ResultadoPortal $r): ?string
     {
         $this->llamadas[] = "pdf:{$r->fileEntryId}";
+        if (isset($this->pdfFalla[$r->fileEntryId])) {
+            throw new ErrorFuente(ErrorFuente::HTTP, 'HTTP 500 en la vista', 'portal');
+        }
 
         return "https://portal.test/documents/1/2/{$r->fileEntryId}.pdf";
     }
 
+    /** @return list<string> */
+    public function llamadasDe(string $tipo): array
+    {
+        return array_values(array_filter($this->llamadas, fn ($l) => str_starts_with($l, $tipo.':')));
+    }
+
     /** $subidaBogota: 'Y-m-d H:i' hora de Bogotá. */
-    public static function resultado(int $id, string $titulo, ?string $subidaBogota = '2026-05-18 09:17', ?string $extracto = null): ResultadoPortal
+    public static function resultado(int $id, string $titulo, ?string $subidaBogota = '2026-05-18 09:17', ?string $extracto = null, string $autor = 'Funcionario'): ResultadoPortal
     {
         $subida = $subidaBogota === null ? null
             : (new DateTimeImmutable($subidaBogota, new DateTimeZone('America/Bogota')))->setTimezone(new DateTimeZone('UTC'));
 
-        return new ResultadoPortal($id, $titulo, $subida, 'Funcionario', $extracto, "https://portal.test/vista?fileEntryId={$id}");
+        return new ResultadoPortal($id, $titulo, $subida, $autor, $extracto, "https://portal.test/vista?fileEntryId={$id}");
     }
 }

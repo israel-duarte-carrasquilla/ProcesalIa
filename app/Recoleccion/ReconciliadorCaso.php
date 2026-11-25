@@ -30,28 +30,43 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Recolección de UN caso (spec 6.4): CPNU, portal y luego regla de fijación (6.5).
  *
  * - Primero se consulta la fuente (sin transacción abierta) y luego se escribe en una
  *   transacción por fuente y por radicado: una falla de CPNU no deshace lo del portal.
+ * - Cada evento se guarda en novedades_pendientes dentro de la misma transacción que la fila
+ *   nueva y se despacha al confirmar (bandeja de salida): nunca se pierde uno.
  * - Idempotente: las filas se identifican por los ids de la fuente; correr dos veces seguidas
  *   no crea ni emite nada.
- * - Los eventos se emiten al final, después de confirmar las transacciones, y solo por filas
- *   nuevas (más ActuacionActualizada cuando cambia la fecha de fijación de una ya conocida).
+ * - Revisiones: resultado 'error' solo cuando falla la búsqueda (buscarPorRadicado / buscar) o
+ *   hay un error interno (error_tipo 'interno'; no es caída de la fuente). Las fallas
+ *   secundarias (detalle, sujetos, actuaciones, documentos, PDF) dejan 'ok'/'sin_cambios' con
+ *   error_tipo 'secundario'.
+ * - Sin lock por caso: lo agrega la tarea 7 (quien programa las corridas).
  */
 class ReconciliadorCaso
 {
     public const FUENTES = ['cpnu', 'portal'];
 
-    /** @var list<object> eventos confirmados, pendientes de emitir */
-    private array $eventos = [];
+    public const REINTENTO_HORAS = 6;
+
+    public const MAX_INTENTOS_PDF = 5;
+
+    public const MAX_INTENTOS_DOCUMENTOS = 3;
+
+    public const RECALCULO_HORAS = 24;
+
+    /** @var list<int> ids de novedades_pendientes de la transacción en curso */
+    private array $lote = [];
 
     /** @var array<int, true> ids de actuaciones creadas en esta corrida */
     private array $actuacionesCreadas = [];
 
     public function __construct(
+        private readonly DespachadorNovedades $despachador,
         private readonly ParserPortal $parser = new ParserPortal,
         private readonly CalculadoraFijacion $calculadora = new CalculadoraFijacion,
     ) {}
@@ -61,7 +76,6 @@ class ReconciliadorCaso
      */
     public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES): ResultadoRecoleccion
     {
-        $this->eventos = [];
         $this->actuacionesCreadas = [];
         $r = new ResultadoRecoleccion;
         $radicados = $this->radicadosSeguidos($caso);
@@ -69,7 +83,11 @@ class ReconciliadorCaso
         if (in_array('cpnu', $fuentes, true)) {
             $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r) {
                 foreach ($radicados as $radicado) {
-                    $this->cpnuRadicado($caso, $radicado, $cpnu, $r);
+                    $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnuRadicado($caso, $radicado, $cpnu, $r));
+                }
+                $this->protegido($r, 'cpnu', 'solo portal', fn () => $this->actualizarSoloPortal($caso, $r));
+                if ($r->nuevasInstancias > 0) {
+                    $this->protegido($r, 'cpnu', 'reasignación', fn () => $this->reasignarPorRevisar($caso, $r));
                 }
             });
         }
@@ -77,21 +95,12 @@ class ReconciliadorCaso
         if (in_array('portal', $fuentes, true)) {
             $this->conRevision($caso, 'portal', $r, function () use ($caso, $portal, $radicados, $r) {
                 foreach ($radicados as $radicado) {
-                    $this->portalRadicado($caso, $radicado, $portal, $r);
+                    $this->protegido($r, 'portal', $radicado, fn () => $this->portalRadicado($caso, $radicado, $portal, $r));
                 }
             });
         }
 
-        $this->recalcularFijacion($caso);
-
-        $eventos = $this->eventos;
-        $this->eventos = [];
-        // Si quien llama tiene una transacción abierta, se espera a que la confirme.
-        DB::afterCommit(function () use ($eventos) {
-            foreach ($eventos as $e) {
-                event($e);
-            }
-        });
+        $this->recalcularSiHaceFalta($caso, $r);
 
         return $r;
     }
@@ -116,29 +125,72 @@ class ReconciliadorCaso
             ->all();
     }
 
-    // ------------------------------------------------------------------ revisiones
+    // ------------------------------------------------------------------ infraestructura
+
+    /** Cualquier falla inesperada se reporta, queda como 'interno' y se sigue con lo demás. */
+    private function protegido(ResultadoRecoleccion $r, string $fuente, string $contexto, callable $trabajo): void
+    {
+        try {
+            $trabajo();
+        } catch (ErrorFuente $e) {
+            $r->secundario($fuente, $e->tipo, "{$contexto}: {$e->getMessage()}");
+        } catch (Throwable $e) {
+            report($e);
+            $r->error($fuente, 'interno', "{$contexto}: ".$e::class.': '.$e->getMessage());
+        }
+    }
+
+    /**
+     * Transacción con bandeja de salida: las novedades encoladas dentro se despachan cuando se
+     * confirma (si quien llama tiene una transacción abierta, cuando confirme la suya).
+     */
+    private function transaccion(callable $trabajo): void
+    {
+        $this->lote = [];
+        try {
+            DB::transaction(function () use ($trabajo) {
+                $this->lote = [];
+                $trabajo();
+            });
+        } catch (Throwable $e) {
+            $this->lote = [];
+            throw $e;
+        }
+        $ids = $this->lote;
+        $this->lote = [];
+        if ($ids !== []) {
+            DB::afterCommit(fn () => $this->despachador->despacharIds($ids));
+        }
+    }
+
+    private function encolar(object $evento): void
+    {
+        $this->lote[] = DespachadorNovedades::encolar($evento);
+    }
 
     private function conRevision(Caso $caso, string $fuente, ResultadoRecoleccion $r, callable $trabajo): void
     {
         $inicio = now();
         $t0 = hrtime(true);
         $antes = $r->totalNuevos();
-        $erroresAntes = count($r->errores[$fuente] ?? []);
-        $avisosAntes = count($r->avisos[$fuente] ?? []);
+        $desde = fn (array $porFuente) => count($porFuente[$fuente] ?? []);
+        [$e0, $s0, $a0] = [$desde($r->errores), $desde($r->secundarios), $desde($r->avisos)];
 
         $trabajo();
 
-        $errores = array_slice($r->errores[$fuente] ?? [], $erroresAntes);
-        $avisos = array_slice($r->avisos[$fuente] ?? [], $avisosAntes);
+        $errores = array_slice($r->errores[$fuente] ?? [], $e0);
+        $secundarios = array_slice($r->secundarios[$fuente] ?? [], $s0);
+        $avisos = array_slice($r->avisos[$fuente] ?? [], $a0);
+        $mensajes = array_merge(array_column($errores, 'mensaje'), array_column($secundarios, 'mensaje'), $avisos);
 
         if ($errores !== []) {
             $resultado = 'error';
-            $tipo = $errores[0]['tipo'];
-            $mensajes = array_merge(array_column($errores, 'mensaje'), $avisos);
+            // Una falla de la fuente prevalece sobre un error interno al informar el tipo.
+            $tipos = array_column($errores, 'tipo');
+            $tipo = current(array_filter($tipos, fn ($t) => $t !== 'interno')) ?: 'interno';
         } else {
             $resultado = $r->totalNuevos() > $antes ? 'ok' : 'sin_cambios';
-            $tipo = $avisos !== [] ? 'aviso' : null;
-            $mensajes = $avisos;
+            $tipo = $secundarios !== [] ? 'secundario' : ($avisos !== [] ? 'aviso' : null);
         }
 
         Revision::create([
@@ -150,6 +202,17 @@ class ReconciliadorCaso
             'error_tipo' => $tipo,
             'error_mensaje' => $mensajes === [] ? null : implode(' | ', $mensajes),
         ]);
+    }
+
+    /** Recorta un texto de la fuente al largo de su columna. */
+    private static function corto(?string $valor, int $largo = 255): ?string
+    {
+        return $valor === null ? null : Str::limit($valor, $largo, '');
+    }
+
+    private static function hace(int $horas): Carbon
+    {
+        return now()->subHours($horas);
     }
 
     // ------------------------------------------------------------------ CPNU
@@ -166,7 +229,7 @@ class ReconciliadorCaso
 
         if ($procesos === []) {
             $r->soloPortal[] = $radicado;
-            DB::transaction(function () use ($caso, $radicado) {
+            $this->transaccion(function () use ($caso, $radicado) {
                 Instancia::where('caso_id', $caso->id)->where('radicado', $radicado)->where('solo_portal', false)
                     ->get()->each(fn (Instancia $i) => $i->update(['solo_portal' => true]));
             });
@@ -174,41 +237,40 @@ class ReconciliadorCaso
             return;
         }
 
-        // 1. Consultar la fuente (sin transacción abierta).
+        // 1. Consultar la fuente (sin transacción abierta). Las fallas de un proceso son secundarias.
         $planes = [];
         foreach ($procesos as $p) {
             try {
                 $planes[] = $this->planProceso($p, $cpnu, $r);
             } catch (ErrorFuente $e) {
-                $r->error('cpnu', $e->tipo, "{$radicado} proceso {$p->idProceso}: {$e->getMessage()}");
+                $r->secundario('cpnu', $e->tipo, "{$radicado} proceso {$p->idProceso}: {$e->getMessage()}");
             }
         }
 
         // 2. Escribir todo lo del radicado en una transacción.
-        $pendientes = [];
-        DB::transaction(function () use ($caso, $radicado, $planes, $r, &$pendientes) {
-            $pendientes = [];
+        $this->transaccion(function () use ($caso, $radicado, $planes, $r) {
             foreach ($planes as $plan) {
-                $this->aplicarPlan($caso, $radicado, $plan, $r, $pendientes);
+                $this->aplicarPlan($caso, $radicado, $plan, $r);
             }
         });
-        array_push($this->eventos, ...$pendientes);
     }
 
     /**
-     * Lo que hay que pedir a CPNU para un proceso, ya pedido.
+     * Pide a CPNU lo que haga falta para un proceso.
      *
-     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>}
+     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, reintentos: array<int, ?array>, urls: array<int, string>}
      */
     private function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r): array
     {
         $instancia = Instancia::where('cpnu_id_proceso', (string) $p->idProceso)->first();
-        $haceUnDia = now()->subDay();
-        $plan = ['proceso' => $p, 'instancia' => $instancia, 'detalle' => null, 'sujetos' => null, 'actuaciones' => null, 'documentos' => [], 'urls' => []];
+        $plan = [
+            'proceso' => $p, 'instancia' => $instancia, 'detalle' => null, 'sujetos' => null,
+            'actuaciones' => null, 'documentos' => [], 'reintentos' => [], 'urls' => [],
+        ];
 
         $refrescarDetalle = $instancia === null
             || $instancia->detalle_revisado_at === null
-            || $instancia->detalle_revisado_at->lt($haceUnDia);
+            || $instancia->detalle_revisado_at->lt(self::hace(24));
 
         if ($refrescarDetalle) {
             $plan['detalle'] = $cpnu->detalle($p->idProceso);
@@ -222,18 +284,32 @@ class ReconciliadorCaso
         }
 
         if ($refrescarDetalle) {
-            $plan['sujetos'] = $cpnu->sujetos($p->idProceso);
+            try {
+                $plan['sujetos'] = $cpnu->sujetos($p->idProceso);
+            } catch (ErrorFuente $e) {
+                $r->secundario('cpnu', $e->tipo, "Sujetos del proceso {$p->idProceso}: {$e->getMessage()}");
+            }
         }
 
         $pedirActuaciones = $instancia === null
             || $instancia->ultima_actuacion_fecha?->format('Y-m-d') !== $p->fechaUltimaActuacion
             || $instancia->ultima_revision_at === null
-            || $instancia->ultima_revision_at->lt($haceUnDia);
+            || $instancia->ultima_revision_at->lt(self::hace(24));
 
-        if (! $pedirActuaciones) {
-            return $plan;
+        if ($pedirActuaciones) {
+            $this->pedirActuaciones($plan, $instancia, $cpnu, $r);
         }
 
+        if ($instancia !== null) {
+            $this->pedirDocumentosPendientes($plan, $instancia, $cpnu, $r);
+        }
+
+        return $plan;
+    }
+
+    private function pedirActuaciones(array &$plan, ?Instancia $instancia, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void
+    {
+        $p = $plan['proceso'];
         $ultimoConocido = $instancia === null ? null : $instancia->actuaciones()
             ->orderByDesc('cons_actuacion')
             ->orderByDesc('fecha_registro')
@@ -261,22 +337,44 @@ class ReconciliadorCaso
                 continue;
             }
             try {
-                $plan['documentos'][$a->idRegActuacion] = $cpnu->documentosActuacion($a->idRegActuacion);
+                $plan['documentos'][$a->idRegActuacion] = $this->documentosConUrl($a->idRegActuacion, $cpnu, $plan);
             } catch (ErrorFuente $e) {
-                $r->error('cpnu', $e->tipo, "Documentos de la actuación {$a->idRegActuacion}: {$e->getMessage()}");
+                $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->idRegActuacion}: {$e->getMessage()}");
             }
         }
-        foreach ($plan['documentos'] as $idAct => $docs) {
-            foreach ($docs as $d) {
-                $plan['urls'][$d->idRegDocumento] = $cpnu->urlDescarga($d->idRegDocumento);
-            }
-        }
-
-        return $plan;
     }
 
-    /** @param  list<object>  $pendientes */
-    private function aplicarPlan(Caso $caso, string $radicado, array $plan, ResultadoRecoleccion $r, array &$pendientes): void
+    /** Actuaciones con documentos en CPNU pero sin filas en documentos: reintento con espera. */
+    private function pedirDocumentosPendientes(array &$plan, Instancia $instancia, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void
+    {
+        $pendientes = Actuacion::where('instancia_id', $instancia->id)
+            ->where('con_documentos', true)
+            ->where('documentos_intentos', '<', self::MAX_INTENTOS_DOCUMENTOS)
+            ->where(fn ($q) => $q->whereNull('documentos_revisados_at')->orWhere('documentos_revisados_at', '<=', self::hace(self::REINTENTO_HORAS)))
+            ->whereDoesntHave('documentos')
+            ->get(['id', 'cpnu_id_reg_actuacion']);
+
+        foreach ($pendientes as $a) {
+            try {
+                $plan['reintentos'][$a->id] = $this->documentosConUrl((int) $a->cpnu_id_reg_actuacion, $cpnu, $plan);
+            } catch (ErrorFuente $e) {
+                $plan['reintentos'][$a->id] = null;
+                $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->cpnu_id_reg_actuacion}: {$e->getMessage()}");
+            }
+        }
+    }
+
+    private function documentosConUrl(int $idRegActuacion, ClienteCpnu $cpnu, array &$plan): array
+    {
+        $docs = $cpnu->documentosActuacion($idRegActuacion);
+        foreach ($docs as $d) {
+            $plan['urls'][$d->idRegDocumento] = $cpnu->urlDescarga($d->idRegDocumento);
+        }
+
+        return $docs;
+    }
+
+    private function aplicarPlan(Caso $caso, string $radicado, array $plan, ResultadoRecoleccion $r): void
     {
         /** @var ProcesoCpnu $p */
         $p = $plan['proceso'];
@@ -296,25 +394,25 @@ class ReconciliadorCaso
             'cpnu_id_conexion' => $p->idConexion === null ? null : (string) $p->idConexion,
             'es_privado' => $p->esPrivado,
             'solo_portal' => false,
-            'departamento' => $p->departamento ?? $instancia->departamento,
-            'despacho_nombre' => $instancia->despacho_nombre ?? ($p->despacho !== '' ? $p->despacho : null),
+            'departamento' => self::corto($p->departamento) ?? $instancia->departamento,
+            'despacho_nombre' => $instancia->despacho_nombre ?? self::corto($p->despacho !== '' ? $p->despacho : null),
             'fecha_proceso' => $instancia->fecha_proceso ?? $p->fechaProceso,
         ]);
 
         if ($detalle !== null) {
             $instancia->fill([
-                'despacho_nombre' => $detalle->despacho ?? $instancia->despacho_nombre,
-                'ponente' => $detalle->ponente,
-                'tipo_proceso' => $detalle->tipoProceso,
-                'clase_proceso' => $detalle->claseProceso,
-                'subclase_proceso' => $detalle->subclaseProceso,
+                'despacho_nombre' => self::corto($detalle->despacho) ?? $instancia->despacho_nombre,
+                'ponente' => self::corto($detalle->ponente),
+                'tipo_proceso' => self::corto($detalle->tipoProceso),
+                'clase_proceso' => self::corto($detalle->claseProceso),
+                'subclase_proceso' => self::corto($detalle->subclaseProceso),
                 'fecha_proceso' => $detalle->fechaProceso ?? $instancia->fecha_proceso,
-                'fuente_ultima_actualizacion' => $detalle->ultimaActualizacion,
+                'fuente_ultima_actualizacion' => self::corto($detalle->ultimaActualizacion),
                 'detalle_revisado_at' => now(),
             ]);
-            if (trim((string) $detalle->codDespachoCompleto) !== '' && $instancia->exists
-                && $instancia->cod_despacho !== trim((string) $detalle->codDespachoCompleto)) {
-                $r->aviso('cpnu', "Proceso {$p->idProceso}: CPNU informa otro despacho ({$detalle->codDespachoCompleto}); se conserva {$instancia->cod_despacho}.");
+            $cod = trim((string) $detalle->codDespachoCompleto);
+            if ($cod !== '' && $instancia->exists && $instancia->cod_despacho !== $cod) {
+                $r->aviso('cpnu', "Proceso {$p->idProceso}: CPNU informa otro despacho ({$cod}); se conserva {$instancia->cod_despacho}.");
             }
         }
 
@@ -331,18 +429,18 @@ class ReconciliadorCaso
         }
         if ($nueva) {
             $r->nuevasInstancias++;
-            $pendientes[] = new InstanciaNueva($instancia->id);
+            $this->encolar(new InstanciaNueva($instancia->id));
         }
 
         foreach ($plan['sujetos'] ?? [] as $s) {
             $sujeto = Sujeto::firstOrNew(['cpnu_id_reg_sujeto' => $s->idRegSujeto]);
             $sujeto->fill([
                 'instancia_id' => $instancia->id,
-                'tipo_sujeto' => $s->tipoSujeto !== '' ? $s->tipoSujeto : null,
-                'nombre' => $s->nombreRazonSocial,
+                'tipo_sujeto' => self::corto($s->tipoSujeto !== '' ? $s->tipoSujeto : null),
+                'nombre' => self::corto($s->nombreRazonSocial),
                 'nombre_normalizado' => self::nombreNormalizado($s->nombreRazonSocial),
                 'es_emplazado' => $s->esEmplazado,
-                'identificacion_fuente' => $s->identificacion,
+                'identificacion_fuente' => self::corto($s->identificacion),
             ]);
             if ($sujeto->isDirty()) {
                 $sujeto->save();
@@ -350,39 +448,80 @@ class ReconciliadorCaso
         }
 
         foreach ($plan['actuaciones'] ?? [] as $a) {
+            $esFijacion = VinculadorPublicaciones::normalizar($a->actuacion) === 'fijacion estado';
+            $docsPedidos = $a->conDocumentos;
             $act = Actuacion::firstOrCreate(['cpnu_id_reg_actuacion' => $a->idRegActuacion], [
                 'instancia_id' => $instancia->id,
                 'cons_actuacion' => $a->consActuacion,
                 'fecha_actuacion' => $a->fechaActuacion,
-                'nombre' => $a->actuacion,
+                'nombre' => self::corto($a->actuacion),
                 'anotacion' => $a->anotacion,
                 'fecha_inicial' => $a->fechaInicial,
                 'fecha_final' => $a->fechaFinal,
                 'fecha_registro' => $a->fechaRegistro,
                 'con_documentos' => $a->conDocumentos,
-                'es_fijacion_estado' => VinculadorPublicaciones::normalizar($a->actuacion) === 'fijacion estado',
+                'es_fijacion_estado' => $esFijacion,
                 'vista_primera_vez_at' => now(),
+                'documentos_revisados_at' => $docsPedidos ? now() : null,
+                'documentos_intentos' => $docsPedidos ? 1 : 0,
             ]);
             if (! $act->wasRecentlyCreated) {
                 continue;
             }
             $r->nuevasActuaciones++;
             $this->actuacionesCreadas[$act->id] = true;
-            $pendientes[] = new ActuacionNueva($act->id);
+            $this->encolar(new ActuacionNueva($act->id, $esFijacion));
+            $r->nuevosDocumentos += $this->guardarDocumentos($act->id, $plan['documentos'][$a->idRegActuacion] ?? [], $plan['urls']);
+        }
 
-            foreach ($plan['documentos'][$a->idRegActuacion] ?? [] as $d) {
-                $doc = Documento::firstOrCreate(['cpnu_id_reg_documento' => $d->idRegDocumento], [
-                    'actuacion_id' => $act->id,
-                    'nombre' => $d->nombre,
-                    'descripcion' => $d->descripcion,
-                    'tipo' => $d->tipo,
-                    'fecha_carga' => $d->fechaCarga,
-                    'url_descarga' => $plan['urls'][$d->idRegDocumento] ?? null,
-                ]);
-                if ($doc->wasRecentlyCreated) {
-                    $r->nuevosDocumentos++;
-                }
+        foreach ($plan['reintentos'] as $actuacionId => $docs) {
+            Actuacion::whereKey($actuacionId)->update([
+                'documentos_revisados_at' => now(),
+                'documentos_intentos' => DB::raw('documentos_intentos + 1'),
+            ]);
+            $r->nuevosDocumentos += $this->guardarDocumentos($actuacionId, $docs ?? [], $plan['urls']);
+        }
+    }
+
+    /** @return int documentos nuevos */
+    private function guardarDocumentos(int $actuacionId, array $docs, array $urls): int
+    {
+        $nuevos = 0;
+        foreach ($docs as $d) {
+            $doc = Documento::firstOrCreate(['cpnu_id_reg_documento' => $d->idRegDocumento], [
+                'actuacion_id' => $actuacionId,
+                'nombre' => self::corto($d->nombre),
+                'descripcion' => self::corto($d->descripcion),
+                'tipo' => self::corto($d->tipo),
+                'fecha_carga' => $d->fechaCarga,
+                'url_descarga' => $urls[$d->idRegDocumento] ?? null,
+            ]);
+            if ($doc->wasRecentlyCreated) {
+                $nuevos++;
             }
+        }
+
+        return $nuevos;
+    }
+
+    /**
+     * casos.solo_portal: true si algún radicado seguido no tiene procesos en CPNU ni instancia;
+     * false si CPNU respondió para todos sin falla; si hubo fallas de búsqueda, no se cambia.
+     */
+    private function actualizarSoloPortal(Caso $caso, ResultadoRecoleccion $r): void
+    {
+        $sinInstancia = array_filter($r->soloPortal, fn (string $rad) => ! Instancia::where('caso_id', $caso->id)->where('radicado', $rad)->exists());
+
+        if ($sinInstancia !== []) {
+            $valor = true;
+        } elseif (! $r->tieneErrores('cpnu')) {
+            $valor = false;
+        } else {
+            return;
+        }
+
+        if ($caso->solo_portal !== $valor) {
+            $caso->forceFill(['solo_portal' => $valor])->save();
         }
     }
 
@@ -417,131 +556,214 @@ class ReconciliadorCaso
 
         $ids = array_map(fn (ResultadoPortal $x) => $x->fileEntryId, $resultados);
         $existentes = Publicacion::whereIn('portal_file_entry_id', $ids)->get()->keyBy(fn ($p) => (int) $p->portal_file_entry_id);
+        $enCaso = array_flip(DB::table('caso_publicacion')->where('caso_id', $caso->id)
+            ->whereIn('publicacion_id', $existentes->pluck('id'))->pluck('publicacion_id')->map(fn ($id) => (int) $id)->all());
 
-        // 1. Consultar la fuente: enlace al PDF de los nuevos (y reintento de los que quedaron sin él).
-        $nuevos = [];
+        // 1. Consultar la fuente: PDF de las publicaciones nuevas y reintento con espera de las que quedaron sin él.
+        $nuevas = [];
         $pdfs = [];
         $reintentos = [];
+        $paraCaso = [];
         foreach ($resultados as $res) {
             $existente = $existentes->get($res->fileEntryId);
-            if ($existente !== null) {
-                if ($existente->url_pdf === null && (int) $existente->caso_id === $caso->id) {
-                    try {
-                        if (($url = $portal->urlPdf($res)) !== null) {
-                            $reintentos[$existente->id] = $url;
-                        }
-                    } catch (ErrorFuente) {
-                        // Se volverá a intentar en la próxima corrida.
-                    }
-                }
-
-                continue;
+            if ($existente === null && ! isset($nuevas[$res->fileEntryId])) {
+                $nuevas[$res->fileEntryId] = $res;
+                $pdfs[$res->fileEntryId] = $this->pedirPdf($portal, $res, $r);
+            } elseif ($existente !== null && ! isset($reintentos[$existente->id]) && $this->tocaReintentarPdf($existente)) {
+                $reintentos[$existente->id] = $this->pedirPdf($portal, $res, $r);
             }
-            if (isset($nuevos[$res->fileEntryId])) {
-                continue;
-            }
-            $nuevos[$res->fileEntryId] = $res;
-            try {
-                $pdfs[$res->fileEntryId] = $portal->urlPdf($res);
-            } catch (ErrorFuente $e) {
-                $pdfs[$res->fileEntryId] = null;
-                $r->error('portal', $e->tipo, "PDF de la publicación {$res->fileEntryId}: {$e->getMessage()}");
+            if ($existente === null || ! isset($enCaso[$existente->id])) {
+                $paraCaso[$res->fileEntryId] = $res;
             }
         }
 
-        if ($nuevos === [] && $reintentos === []) {
+        if ($paraCaso === [] && $reintentos === []) {
             return;
         }
 
         // 2. Escribir.
         $instancias = Instancia::where('caso_id', $caso->id)->get();
-        $pendientes = [];
-        DB::transaction(function () use ($caso, $radicado, $nuevos, $pdfs, $reintentos, $instancias, $r, &$pendientes) {
-            $pendientes = [];
+        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $reintentos, $paraCaso, $instancias, $r) {
             foreach ($reintentos as $id => $url) {
-                Publicacion::whereKey($id)->update(['url_pdf' => $url]);
+                Publicacion::whereKey($id)->update(array_filter([
+                    'url_pdf' => $url,
+                    'url_pdf_intentado_at' => now(),
+                    'url_pdf_intentos' => DB::raw('url_pdf_intentos + 1'),
+                ], fn ($v) => $v !== null));
             }
-            foreach ($nuevos as $res) {
-                $tipo = $this->parser->clasificar($res->titulo, $res->extracto, $radicado);
-                $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
 
-                $pub = Publicacion::firstOrCreate(['portal_file_entry_id' => $res->fileEntryId], [
+            foreach ($paraCaso as $fileEntryId => $res) {
+                $pub = isset($nuevas[$fileEntryId])
+                    ? $this->crearPublicacion($res, $radicado, $pdfs[$fileEntryId])
+                    : Publicacion::where('portal_file_entry_id', $fileEntryId)->firstOrFail();
+
+                $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
+                $insertada = DB::table('caso_publicacion')->insertOrIgnore([
+                    'publicacion_id' => $pub->id,
                     'caso_id' => $caso->id,
                     'instancia_id' => $instancia?->id,
-                    'titulo' => Str::limit($res->titulo, 255, ''),
-                    'tipo' => $tipo,
-                    'numero_estado' => $tipo === 'estado' ? $this->parser->numeroEstado($res->titulo) : null,
-                    'fecha_fijacion' => $tipo === 'estado' ? $this->parser->fechaFijacionDeEstado($res->titulo) : null,
-                    'subida_at' => $res->subidaAt === null ? null : Carbon::instance($res->subidaAt)->utc(),
-                    'subida_por' => $res->subidaPor,
-                    'url_vista' => $res->urlVista,
-                    'url_pdf' => $pdfs[$res->fileEntryId] ?? null,
-                    'extracto' => $res->extracto,
                     'asignacion' => $instancia === null ? 'por_revisar' : 'automatica',
-                    'vista_primera_vez_at' => now(),
+                    'created_at' => now(),
+                    'updated_at' => now(),
                 ]);
-                if ($pub->wasRecentlyCreated) {
+                if ($insertada === 1) {
                     $r->nuevasPublicaciones++;
-                    $pendientes[] = new PublicacionNueva($pub->id);
+                    $this->encolar(new PublicacionNueva($pub->id, $caso->id));
                 }
             }
         });
-        array_push($this->eventos, ...$pendientes);
+    }
+
+    /** Hechos del PDF (globales: no dependen del caso). */
+    private function crearPublicacion(ResultadoPortal $res, string $radicado, ?string $urlPdf): Publicacion
+    {
+        $tipo = $this->parser->clasificar($res->titulo, $res->extracto, $radicado);
+
+        return Publicacion::firstOrCreate(['portal_file_entry_id' => $res->fileEntryId], [
+            'titulo' => self::corto($res->titulo),
+            'tipo' => $tipo,
+            'numero_estado' => $tipo === 'estado' ? self::corto($this->parser->numeroEstado($res->titulo)) : null,
+            'fecha_fijacion' => $tipo === 'estado' ? $this->parser->fechaFijacionDeEstado($res->titulo) : null,
+            'subida_at' => $res->subidaAt === null ? null : Carbon::instance($res->subidaAt)->utc(),
+            'subida_por' => self::corto($res->subidaPor),
+            'url_vista' => $res->urlVista,
+            'url_pdf' => $urlPdf,
+            'url_pdf_intentos' => 1,
+            'url_pdf_intentado_at' => now(),
+            'extracto' => $res->extracto,
+            'vista_primera_vez_at' => now(),
+        ]);
+    }
+
+    private function tocaReintentarPdf(Publicacion $p): bool
+    {
+        return $p->url_pdf === null
+            && (int) $p->url_pdf_intentos < self::MAX_INTENTOS_PDF
+            && ($p->url_pdf_intentado_at === null || $p->url_pdf_intentado_at->lte(self::hace(self::REINTENTO_HORAS)));
+    }
+
+    private function pedirPdf(ClientePortal $portal, ResultadoPortal $res, ResultadoRecoleccion $r): ?string
+    {
+        try {
+            return $portal->urlPdf($res);
+        } catch (ErrorFuente $e) {
+            $r->secundario('portal', $e->tipo, "PDF de la publicación {$res->fileEntryId}: {$e->getMessage()}");
+
+            return null;
+        }
+    }
+
+    /** Al aparecer instancias nuevas, se vuelve a intentar asignar lo que quedó por_revisar. */
+    private function reasignarPorRevisar(Caso $caso, ResultadoRecoleccion $r): void
+    {
+        $filas = DB::table('caso_publicacion')
+            ->join('publicaciones', 'publicaciones.id', '=', 'caso_publicacion.publicacion_id')
+            ->where('caso_publicacion.caso_id', $caso->id)
+            ->whereNull('caso_publicacion.instancia_id')
+            ->where('caso_publicacion.asignacion', 'por_revisar')
+            ->get(['caso_publicacion.id', 'publicaciones.titulo', 'publicaciones.extracto']);
+        if ($filas->isEmpty()) {
+            return;
+        }
+
+        $instancias = Instancia::where('caso_id', $caso->id)->get();
+        $this->transaccion(function () use ($filas, $instancias, $r) {
+            foreach ($filas as $f) {
+                $instancia = $this->asignarInstancia($f->titulo.' '.$f->extracto, $instancias);
+                if ($instancia !== null) {
+                    DB::table('caso_publicacion')->where('id', $f->id)->update([
+                        'instancia_id' => $instancia->id, 'asignacion' => 'automatica', 'updated_at' => now(),
+                    ]);
+                    $r->reasignadas++;
+                }
+            }
+        });
     }
 
     /**
-     * Instancia del caso a la que pertenece una publicación, o null si no hay certeza.
-     *
-     * Se buscan en el título/extracto los radicados de las instancias del caso, completos
-     * (admitiendo separadores entre dígitos) o en forma corta AAAA-NNNNN-TT. Debe aparecer
-     * exactamente un radicado; si ese radicado tiene varias instancias (varios despachos),
-     * decide el nombre del despacho judicial. Nunca se adivina.
+     * Instancia del caso a la que pertenece una publicación, o null si no hay certeza (spec 6.4:
+     * por despacho judicial). Una instancia es candidata si el título/extracto trae:
+     * - su radicado completo (admitiendo separadores entre dígitos) y, si se conoce el nombre de
+     *   su despacho, también ese nombre; o
+     * - su forma corta AAAA-NNNNN-TT y SIEMPRE el nombre de su despacho.
+     * Debe haber exactamente una candidata. Nunca se adivina.
      *
      * @param  Collection<int, Instancia>  $instancias
      */
     public function asignarInstancia(string $texto, Collection $instancias): ?Instancia
     {
-        $colapsado = (string) preg_replace('/(?<=\d)[\s.\-]+(?=\d)/u', '', $texto);
-        $mencionados = [];
-        foreach ($instancias->pluck('radicado')->unique() as $rad) {
-            $r = Radicado::desdeTexto($rad);
-            $corto = '/(?<!\d)'.$r->anio().'\s*-\s*'.substr($rad, 16, 5).'\s*-\s*'.$r->terminacion().'(?!\d)/u';
-            if (preg_match('/(?<!\d)'.$rad.'(?!\d)/', $colapsado) || preg_match($corto, $texto)) {
-                $mencionados[] = $rad;
+        $normal = ' '.self::nombreDespacho($texto).' ';
+
+        $candidatas = $instancias->filter(function (Instancia $i) use ($texto, $normal) {
+            $rad = Radicado::desdeTexto($i->radicado);
+            // Dígitos con separadores opcionales ("05001-31-03-001-2024-00001-00"), sin unir radicados vecinos.
+            $completo = preg_match('/(?<!\d)'.implode('[\s.\-]?', str_split($rad->completo())).'(?!\d)/u', $texto) === 1;
+            $corto = preg_match('/(?<!\d)'.$rad->anio().'\s*-\s*'.substr($rad->completo(), 16, 5).'\s*-\s*'.$rad->terminacion().'(?!\d)/u', $texto) === 1;
+            if (! $completo && ! $corto) {
+                return false;
             }
-        }
-        if (count($mencionados) !== 1) {
-            return null;
-        }
+            $despacho = $i->despacho_nombre === null ? '' : self::nombreDespacho($i->despacho_nombre);
+            if ($despacho !== '') {
+                return str_contains($normal, ' '.$despacho.' ');
+            }
 
-        $candidatas = $instancias->where('radicado', $mencionados[0])->values();
-        if ($candidatas->count() === 1) {
-            return $candidatas->first();
-        }
+            return $completo;
+        });
 
-        $normal = ' '.VinculadorPublicaciones::normalizar($texto).' ';
-        $porDespacho = $candidatas->filter(fn (Instancia $i) => $i->despacho_nombre !== null
-            && str_contains($normal, ' '.VinculadorPublicaciones::normalizar($i->despacho_nombre).' '))->values();
+        return $candidatas->count() === 1 ? $candidatas->first() : null;
+    }
 
-        return $porDespacho->count() === 1 ? $porDespacho->first() : null;
+    /** Nombre de despacho comparable: sin tildes ni signos, sin ceros a la izquierda ni artículos. */
+    public static function nombreDespacho(string $texto): string
+    {
+        $t = VinculadorPublicaciones::normalizar($texto);
+        $t = (string) preg_replace('/\b0+(\d)/', '$1', $t);
+        $t = (string) preg_replace('/\b(de|del|la|el|los|las|y)\b/', ' ', $t);
+
+        return trim((string) preg_replace('/\s+/', ' ', $t));
     }
 
     // ------------------------------------------------------------------ fijación
 
-    private function recalcularFijacion(Caso $caso): void
+    /** Solo si el caso recibió algo nuevo en esta corrida o el último recálculo tiene > 24 h. */
+    private function recalcularSiHaceFalta(Caso $caso, ResultadoRecoleccion $r): void
     {
+        $viejo = $caso->fijacion_recalculada_at === null || $caso->fijacion_recalculada_at->lte(self::hace(self::RECALCULO_HORAS));
+        if (! $viejo && $r->totalNuevos() === 0 && $r->reasignadas === 0) {
+            return;
+        }
+
+        $completo = true;
         foreach (Instancia::where('caso_id', $caso->id)->orderBy('id')->get() as $instancia) {
-            $this->recalcularInstancia($instancia);
+            try {
+                $this->recalcularInstancia($instancia);
+            } catch (Throwable $e) {
+                report($e);
+                $r->error('fijacion', 'interno', "Instancia {$instancia->id}: ".$e::class.': '.$e->getMessage());
+                $completo = false;
+            }
+        }
+
+        try {
+            $this->recalcularFechasPublicaciones($caso);
+        } catch (Throwable $e) {
+            report($e);
+            $r->error('fijacion', 'interno', 'Publicaciones: '.$e::class.': '.$e->getMessage());
+            $completo = false;
+        }
+
+        if ($completo) {
+            $caso->forceFill(['fijacion_recalculada_at' => now()])->save();
         }
     }
 
     private function recalcularInstancia(Instancia $instancia): void
     {
         $actuaciones = Actuacion::where('instancia_id', $instancia->id)->with('documentos')->orderBy('id')->get();
-        $publicaciones = Publicacion::where('instancia_id', $instancia->id)->orderBy('id')->get();
-        if ($actuaciones->isEmpty() && $publicaciones->isEmpty()) {
+        if ($actuaciones->isEmpty()) {
             return;
         }
+        $publicaciones = $instancia->publicaciones()->orderBy('publicaciones.id')->get();
 
         $documentosCpnu = $this->documentosCpnu($actuaciones, $publicaciones);
         $calculo = $this->calculadora->calcular(
@@ -555,36 +777,26 @@ class ReconciliadorCaso
                 (bool) $a->con_documentos,
                 $a->documentos->isNotEmpty(),
             ))->all(),
-            $publicaciones->map(fn (Publicacion $p) => new PublicacionDatos(
-                $p->id,
-                $p->tipo,
-                $p->titulo,
-                $p->extracto,
-                $p->subida_at?->copy()->setTimezone(config('app.display_timezone'))->format('Y-m-d H:i'),
-                $p->tipo === PublicacionDatos::ESTADO ? $p->fecha_fijacion?->format('Y-m-d') : null,
-                $p->numero_estado,
-            ))->all(),
+            $this->datosPublicaciones($publicaciones),
             $documentosCpnu,
         );
 
-        $pendientes = [];
-        DB::transaction(function () use ($actuaciones, $publicaciones, $calculo, $documentosCpnu, &$pendientes) {
-            $pendientes = [];
+        $this->transaccion(function () use ($actuaciones, $calculo, $documentosCpnu) {
             foreach ($actuaciones as $a) {
                 $res = $calculo->resultados[$a->id] ?? null;
                 if ($res === null) {
                     continue;
                 }
                 $anterior = $a->fecha_fijacion?->format('Y-m-d');
+                $esNueva = isset($this->actuacionesCreadas[$a->id]);
                 $a->fill([
                     'fecha_fijacion' => $res->fecha,
                     'fecha_fijacion_origen' => $res->origen,
                     'fecha_fijacion_ambigua' => $res->ambigua,
                     'termino_inicio' => $res->terminoInicial,
                     'termino_fin' => $res->terminoFinal,
-                    'numero_estado' => $res->numeroEstado,
+                    'numero_estado' => self::corto($res->numeroEstado),
                 ]);
-                $esNueva = isset($this->actuacionesCreadas[$a->id]);
                 if ($res->fecha !== $anterior && ! $esNueva) {
                     $a->actualizada_at = now();
                 }
@@ -593,23 +805,56 @@ class ReconciliadorCaso
                 }
                 $a->save();
                 if ($res->fecha !== null && $res->fecha !== $anterior && ! $esNueva) {
-                    $pendientes[] = new ActuacionActualizada($a->id, $anterior, $res->fecha);
-                }
-            }
-
-            foreach ($publicaciones as $p) {
-                if (! array_key_exists($p->id, $calculo->fechasPublicaciones)) {
-                    continue;
-                }
-                $p->fecha_fijacion = $calculo->fechasPublicaciones[$p->id];
-                if ($p->isDirty('fecha_fijacion')) {
-                    $p->save();
+                    $this->encolar(new ActuacionActualizada($a->id, $anterior, $res->fecha));
                 }
             }
 
             $this->sincronizarVinculos($actuaciones->pluck('id')->all(), $calculo->vinculos, $documentosCpnu);
         });
-        array_push($this->eventos, ...$pendientes);
+    }
+
+    /**
+     * fecha_fijacion de las publicaciones del caso (asignadas o no, incluidas las de casos
+     * solo portal). Es un hecho global del PDF: la providencia hereda la fecha del estado de su
+     * lote (misma subida exacta), así que se calcula con el lote completo, no por instancia, para
+     * que dos casos nunca escriban valores distintos.
+     */
+    private function recalcularFechasPublicaciones(Caso $caso): void
+    {
+        $delCaso = $caso->publicaciones()->get();
+        $subidas = $delCaso->pluck('subida_at')->filter()->map(fn ($s) => $s->format('Y-m-d H:i:s'))->unique()->values();
+        if ($subidas->isEmpty()) {
+            return;
+        }
+        $lotes = Publicacion::whereIn('subida_at', $subidas)->orderBy('id')->get();
+        $fechas = $this->calculadora->calcular([], $this->datosPublicaciones($lotes))->fechasPublicaciones;
+
+        $this->transaccion(function () use ($delCaso, $fechas) {
+            foreach ($delCaso as $p) {
+                if (! array_key_exists($p->id, $fechas)) {
+                    continue;
+                }
+                $p->fecha_fijacion = $fechas[$p->id];
+                if ($p->isDirty('fecha_fijacion')) {
+                    $p->save();
+                }
+            }
+        });
+    }
+
+    /** @return list<PublicacionDatos> */
+    private function datosPublicaciones(Collection $publicaciones): array
+    {
+        return $publicaciones->map(fn (Publicacion $p) => new PublicacionDatos(
+            $p->id,
+            $p->tipo,
+            $p->titulo,
+            $p->extracto,
+            $p->subida_at?->copy()->setTimezone(config('app.display_timezone'))->format('Y-m-d H:i'),
+            // Para estados, la fecha de su nombre: se recalcula del título para no depender de lo guardado.
+            $p->tipo === PublicacionDatos::ESTADO ? $this->parser->fechaFijacionDeEstado($p->titulo) : null,
+            $p->numero_estado,
+        ))->values()->all();
     }
 
     /**

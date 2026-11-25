@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** Dato público compartido entre organizaciones (sin organizacion_id). */
@@ -51,8 +52,11 @@ class Instancia extends Model
         return $this->hasMany(Sujeto::class);
     }
 
-    public function publicaciones(): HasMany
+    /** Publicaciones asignadas a esta instancia (a través de caso_publicacion). */
+    public function publicaciones(): BelongsToMany
     {
-        return $this->hasMany(Publicacion::class);
+        return $this->belongsToMany(Publicacion::class, 'caso_publicacion', 'instancia_id', 'publicacion_id')
+            ->withPivot('caso_id', 'asignacion')
+            ->withTimestamps();
     }
 }

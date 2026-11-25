@@ -39,7 +39,7 @@ class CpnuFalso extends ClienteCpnu
     {
         $this->llamadas[] = "buscar:{$radicado23}";
         $r = $this->procesos[$radicado23] ?? [];
-        if ($r instanceof ErrorFuente) {
+        if ($r instanceof \Throwable) {
             throw $r;
         }
 

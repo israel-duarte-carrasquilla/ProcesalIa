@@ -3,17 +3,14 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
-/** PDF del portal (solo metadatos y enlaces). Dato público compartido. */
+/** PDF del portal (solo metadatos y enlaces; hechos globales del PDF). Dato público compartido. */
 class Publicacion extends Model
 {
     protected $table = 'publicaciones';
 
     protected $fillable = [
-        'caso_id',
-        'instancia_id',
         'portal_file_entry_id',
         'titulo',
         'tipo',
@@ -23,8 +20,9 @@ class Publicacion extends Model
         'subida_por',
         'url_vista',
         'url_pdf',
+        'url_pdf_intentos',
+        'url_pdf_intentado_at',
         'extracto',
-        'asignacion',
         'vista_primera_vez_at',
     ];
 
@@ -34,17 +32,16 @@ class Publicacion extends Model
             'fecha_fijacion' => 'date',
             'subida_at' => 'datetime',
             'vista_primera_vez_at' => 'datetime',
+            'url_pdf_intentado_at' => 'datetime',
         ];
     }
 
-    public function caso(): BelongsTo
+    /** Casos en los que aparece (un estado lista varios), con su instancia y asignación por caso. */
+    public function casos(): BelongsToMany
     {
-        return $this->belongsTo(Caso::class);
-    }
-
-    public function instancia(): BelongsTo
-    {
-        return $this->belongsTo(Instancia::class);
+        return $this->belongsToMany(Caso::class, 'caso_publicacion', 'publicacion_id', 'caso_id')
+            ->withPivot('instancia_id', 'asignacion')
+            ->withTimestamps();
     }
 
     public function actuaciones(): BelongsToMany
