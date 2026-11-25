@@ -146,8 +146,8 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 ### 7.1 Despliegue del Plan 2 (recolector), en este orden
 
 1. **Respaldo**: `bash ~/procesalia/scripts/respaldar-bd.sh` (sección 9) y confirme el archivo en `~/backups`.
-2. En `~/procesalia/.env`: `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false` y `DB_QUEUE_RETRY_AFTER=360`. Con los interruptores apagados no corre la recolección programada ni salen correos de caída; el monitor sí sondea y guarda el historial de incidentes.
-3. `/usr/local/bin/php -m | grep pcntl`: debe aparecer `pcntl` (sin él, `--timeout=300` del worker no puede cortar un lote colgado).
+2. En `~/procesalia/.env`: `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false` y `DB_QUEUE_RETRY_AFTER=360`. Escriba los interruptores solo como `true` o `false` (valores como `off` o `no` se leen como verdadero). Con los interruptores apagados no corre la recolección programada ni salen correos de caída; el monitor sí sondea y guarda el historial de incidentes.
+3. `/usr/local/bin/php -m | grep pcntl`: debe aparecer `pcntl` (sin él, `--timeout=300` del worker no puede cortar un lote colgado). `which flock`: debe existir (lo usa el cron de `recoleccion`).
 4. Sondas con `curl` (sección 8.2): ambas deben dar 200.
 5. `bash ~/procesalia/scripts/desplegar.sh main`: corre **11 migraciones nuevas**. Para deshacerlas haría falta `migrate:rollback --step=11`, que **destruye datos** (actuaciones, publicaciones, revisiones, incidentes); prefiera restaurar el respaldo del paso 1.
 6. A mano: `/usr/local/bin/php ~/procesalia/artisan procesalia:verificar-fuentes`; debe imprimir `cpnu: ok` y `portal: ok`.
