@@ -78,6 +78,14 @@ class ClientePortalTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    /** Estructura real del portal (2026-11-25): etiqueta en inglés, mensaje de vacío y un li plantilla vacío. */
+    public function test_pagina_vacia_real_del_portal_es_cero_resultados(): void
+    {
+        Http::fake(['*' => $this->html('busqueda_vacia_real')]);
+        $this->assertSame([], app(ClientePortal::class)->buscar(self::RAD));
+        Http::assertSentCount(1);
+    }
+
     public function test_html_cambiado_es_error_de_formato(): void
     {
         Http::fake(['*' => $this->html('busqueda_cambiada')]);

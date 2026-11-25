@@ -41,7 +41,7 @@ class ParserPortal
     public function parsearBusqueda(string $html, bool $paginaPosterior = false): array
     {
         $xp = new DOMXPath($this->documento($html));
-        $items = $xp->query("//ul[contains(concat(' ', normalize-space(@class), ' '), ' list-group ')]/li[contains(concat(' ', normalize-space(@class), ' '), ' list-group-item ')]");
+        $items = $xp->query("//ul[contains(concat(' ', normalize-space(@class), ' '), ' list-group ')]/li[contains(concat(' ', normalize-space(@class), ' '), ' list-group-item ') and not(contains(concat(' ', normalize-space(@class), ' '), ' lfr-template '))]");
 
         $resultados = [];
         foreach ($items as $li) {
@@ -55,8 +55,8 @@ class ParserPortal
         }
         $fuera = $this->limpiar($fuera);
 
-        $total = preg_match('/(\d[\d.]*)\s+resultados?\b/iu', $fuera, $m) ? (int) str_replace('.', '', $m[1]) : null;
-        $sinResultados = preg_match('/no se encontraron|no hay resultados|sin resultados/iu', $fuera) === 1;
+        $total = preg_match('/(\d[\d.]*)\s+(?:resultados?|results?)\b/iu', $fuera, $m) ? (int) str_replace('.', '', $m[1]) : null;
+        $sinResultados = preg_match('/no se encontraron|no se ha encontrado ning[uú]n resultado|no hay resultados|sin resultados/iu', $fuera) === 1;
 
         if ($resultados === []) {
             if ($sinResultados || $total === 0 || ($paginaPosterior && $total !== null)) {
