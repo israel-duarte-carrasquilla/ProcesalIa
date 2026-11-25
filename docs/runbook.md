@@ -165,6 +165,8 @@ La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según 
 - Novedades que agotan 10 intentos quedan en el log como `critical`. También 10 errores internos seguidos de una sonda (falla nuestra, no de la Rama).
 - Los correos de aviso comparten un "siguiente minuto libre" en la caché (`avisos-fuentes:siguiente-minuto-libre`): las tandas de distintos avisos nunca se solapan.
 - Al cerrar un incidente se encola una recolección completa de la fuente, a lo sumo una cada 30 min por fuente.
+- Los avisos se marcan y encolan en una sola transacción (exactamente una vez). Esto exige que la cola use la **misma** base de datos: no defina `DB_QUEUE_CONNECTION` apuntando a otra conexión ni active `after_commit` en `config/queue.php`.
+- Capacidad aproximada: ~10 casos por minuto (~600 por hora). Si el log muestra corridas omitidas por lotes pendientes, aumente `RECOLECCION_CRON` o el número de workers.
 
 ### 8.2 Verificación previa al despliegue (sondas)
 
