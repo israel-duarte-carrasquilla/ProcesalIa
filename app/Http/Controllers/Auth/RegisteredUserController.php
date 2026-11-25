@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Enums\Rol;
 use App\Models\Organizacion;
 use App\Models\User;
+use App\Notifications\NuevaEmpresaPendiente;
+use Illuminate\Support\Facades\Notification;
+use Throwable;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -43,7 +46,8 @@ class RegisteredUserController extends Controller
             'acepta_terminos.accepted' => 'Debes aceptar los términos y condiciones.',
         ]);
 
-        $user = DB::transaction(function () use ($request) {
+        $organizacion = null;
+        $user = DB::transaction(function () use ($request, &$organizacion) {
             $organizacion = Organizacion::create([
                 'nombre' => $request->organizacion,
                 'origen' => 'registro',
@@ -63,6 +67,13 @@ class RegisteredUserController extends Controller
 
             return $user;
         });
+
+        try {
+            $superadmins = User::activos()->where('rol', Rol::Superadmin)->get();
+            Notification::send($superadmins, new NuevaEmpresaPendiente($organizacion, $user));
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         event(new Registered($user));
 

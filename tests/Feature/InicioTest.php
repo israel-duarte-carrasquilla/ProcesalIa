@@ -11,9 +11,11 @@ class InicioTest extends TestCase
 {
     use RefreshDatabase, CreaEscenarios;
 
-    public function test_invitado_es_redirigido_al_login(): void
+    // Antes el invitado era redirigido al login; ahora `/` es la portada pública
+    // (landing con contacto), por eso el invitado ve la página en vez de redirigirse.
+    public function test_invitado_ve_la_portada_publica(): void
     {
-        $this->get('/')->assertRedirect('/login');
+        $this->get('/')->assertOk()->assertSee('Registrar mi empresa');
     }
 
     public function test_usuario_autenticado_es_redirigido_al_dashboard(): void

@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\ContactoController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PublicoController;
 use App\Http\Controllers\CuentaController;
 use App\Http\Controllers\Plataforma\OrganizacionesController;
 use App\Http\Controllers\Plataforma\UsuariosOrganizacionController;
@@ -10,9 +12,10 @@ use App\Http\Controllers\ImportacionController;
 use App\Http\Controllers\UsuariosController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return auth()->check() ? redirect()->route('dashboard') : redirect()->route('login');
-})->name('inicio');
+Route::get('/', [PublicoController::class, 'inicio'])->name('inicio');
+Route::get('/terminos', [PublicoController::class, 'terminos'])->name('terminos');
+Route::get('/privacidad', [PublicoController::class, 'privacidad'])->name('privacidad');
+Route::post('/contacto', [ContactoController::class, 'store'])->middleware('throttle:5,10')->name('contacto.store');
 
 Route::get('/dashboard', function () {
     return view('dashboard');

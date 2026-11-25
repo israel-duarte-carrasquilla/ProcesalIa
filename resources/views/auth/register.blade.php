@@ -1,17 +1,19 @@
 <x-guest-layout>
+    <h1 class="text-lg font-semibold text-gray-900 mb-1">Registra tu empresa</h1>
+    <p class="text-sm text-gray-600 mb-4">Crearás la cuenta de tu empresa y serás su administrador. Un integrante de ProcesalIA la aprobará antes de que puedas usarla.</p>
     <form method="POST" action="{{ route('register') }}">
         @csrf
 
         <!-- Organización -->
         <div>
-            <x-input-label for="organizacion" value="Nombre de la organización" />
+            <x-input-label for="organizacion" value="Nombre de la empresa" />
             <x-text-input id="organizacion" class="block mt-1 w-full" type="text" name="organizacion" :value="old('organizacion')" required autofocus />
             <x-input-error :messages="$errors->get('organizacion')" class="mt-2" />
         </div>
 
-        <!-- Name -->
+        <!-- Nombre del administrador -->
         <div class="mt-4">
-            <x-input-label for="name" :value="__('Name')" />
+            <x-input-label for="name" value="Tu nombre (administrador)" />
             <x-text-input id="name" class="block mt-1 w-full" type="text" name="name" :value="old('name')" required autocomplete="name" />
             <x-input-error :messages="$errors->get('name')" class="mt-2" />
         </div>
@@ -50,7 +52,7 @@
         <div class="mt-4">
             <label class="inline-flex items-center text-sm text-gray-600">
                 <input type="checkbox" name="acepta_terminos" value="1" class="rounded border-gray-300" @checked(old('acepta_terminos')) required>
-                <span class="ms-2">Acepto los términos y condiciones (versión {{ config('procesalia.terminos_version') }})</span>
+                <span class="ms-2">Acepto los <a href="{{ route('terminos') }}" target="_blank" rel="noopener" class="underline text-indigo-700">términos y condiciones</a> y la <a href="{{ route('privacidad') }}" target="_blank" rel="noopener" class="underline text-indigo-700">política de tratamiento de datos</a> (versión {{ config('procesalia.terminos_version') }})</span>
             </label>
             <x-input-error :messages="$errors->get('acepta_terminos')" class="mt-2" />
         </div>
