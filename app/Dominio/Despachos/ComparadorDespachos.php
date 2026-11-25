@@ -9,44 +9,53 @@ namespace App\Dominio\Despachos;
  * Sin I/O.
  *
  * - Normaliza: sin tildes, mayúsculas, espacios colapsados.
- * - Ordinales y algunos cardinales a número (PRIMERO=1, DECIMO PRIMERO=11, ONCE=11,
- *   VIGESIMO TERCERO=23, ...; 1–30). Los ceros a la izquierda no cuentan (001 = 1).
+ * - Ordinales MASCULINOS y algunos cardinales a número (PRIMERO=1, DECIMO PRIMERO=11, ONCE=11,
+ *   VIGESIMO TERCERO=23, ...; 1–30). Los femeninos ("SEGUNDA instancia", "SALA PRIMERA") no
+ *   son números de despacho. Los ceros a la izquierda no cuentan (001 = 1). Se quita la S final.
  *   Los cardinales solo de 11 a 30 ("DOS DIAS", "TRES" son frecuentes en el texto libre).
  * - Se descartan solo palabras de relleno (DE, DEL, LA, EL, LOS, LAS, Y, ORALIDAD, ORAL, PARA,
- *   CON, FUNCION, CONOCIMIENTO). MUNICIPAL, DESCONGESTION, CIRCUITO, etc. son significativas.
+ *   CON, FUNCION). MUNICIPAL, DESCONGESTION, CIRCUITO, CONOCIMIENTO, etc. son significativas.
  * - En el texto se ignoran números de 4 o más dígitos y secuencias tipo radicado o fecha
  *   (2024-00011-00, 19-05-2026): nunca cuentan como número de despacho.
  *
  * Coincide si el texto tiene una ventana corta (tokens significativos del nombre + 3) que
- * contiene TODOS los tokens significativos del nombre de CPNU, en cualquier orden, y si el
- * nombre tiene número, ningún otro número dentro de esa ventana. Ante la duda, no coincide.
+ * contiene TODOS los tokens significativos del nombre de CPNU, en cualquier orden, sin nada que
+ * delate otro despacho (ver cabeEnVentana). Ante la duda, no coincide.
  */
 final class ComparadorDespachos
 {
     private const HOLGURA = 3;
 
-    private const RELLENO = ['DE', 'DEL', 'LA', 'EL', 'LOS', 'LAS', 'Y', 'ORALIDAD', 'ORAL', 'PARA', 'CON', 'FUNCION', 'CONOCIMIENTO'];
+    private const RELLENO = ['DE', 'DEL', 'LA', 'EL', 'LOS', 'LAS', 'Y', 'ORALIDAD', 'ORAL', 'PARA', 'CON', 'FUNCION'];
+
+    /** Encabezan el nombre de un despacho: un segundo encabezado corta la ventana. */
+    public const ENCABEZADOS = ['JUZGADO', 'TRIBUNAL', 'CORTE'];
+
+    /** Categorías (ya sin S final). Si aparece una que el nombre de CPNU no tiene, corta la ventana. */
+    public const CATEGORIAS = [
+        'MUNICIPAL', 'CIRCUITO', 'PEQUENA', 'CAUSA', 'PROMISCUO', 'COMPETENCIA', 'MULTIPLE',
+        'EJECUCION', 'ESPECIALIZADO', 'DESCONGESTION', 'ADOLESCENTE', 'GARANTIA', 'CONOCIMIENTO',
+        'TRIBUNAL', 'SUPERIOR', 'SALA', 'CORTE', 'SUPREMA', 'CONSEJO',
+    ];
+
+    /** Especialidades (ya sin S final). Igual que las categorías. */
+    public const ESPECIALIDADES = [
+        'CIVIL', 'FAMILIA', 'LABORAL', 'PENAL', 'ADMINISTRATIVO', 'AGRARIO', 'COMERCIAL',
+        'RESTITUCION', 'TIERRA', 'CONSTITUCIONAL', 'DISCIPLINARIO', 'CONTENCIOSO',
+    ];
 
     private const UNIDADES = [
-        'PRIMERO' => 1, 'PRIMER' => 1, 'PRIMERA' => 1,
-        'SEGUNDO' => 2, 'SEGUNDA' => 2,
-        'TERCERO' => 3, 'TERCER' => 3, 'TERCERA' => 3,
-        'CUARTO' => 4, 'CUARTA' => 4,
-        'QUINTO' => 5, 'QUINTA' => 5,
-        'SEXTO' => 6, 'SEXTA' => 6,
-        'SEPTIMO' => 7, 'SEPTIMA' => 7, 'SETIMO' => 7, 'SETIMA' => 7,
-        'OCTAVO' => 8, 'OCTAVA' => 8,
-        'NOVENO' => 9, 'NOVENA' => 9,
+        'PRIMERO' => 1, 'PRIMER' => 1, 'SEGUNDO' => 2, 'TERCERO' => 3, 'TERCER' => 3,
+        'CUARTO' => 4, 'QUINTO' => 5, 'SEXTO' => 6, 'SEPTIMO' => 7, 'SETIMO' => 7,
+        'OCTAVO' => 8, 'NOVENO' => 9,
     ];
 
     private const DECENAS = [
-        'DECIMO' => 10, 'DECIMA' => 10,
-        'VIGESIMO' => 20, 'VIGESIMA' => 20,
-        'TRIGESIMO' => 30, 'TRIGESIMA' => 30,
+        'DECIMO' => 10, 'VIGESIMO' => 20, 'TRIGESIMO' => 30,
     ];
 
     private const SUELTOS = [
-        'UNDECIMO' => 11, 'UNDECIMA' => 11, 'DUODECIMO' => 12, 'DUODECIMA' => 12,
+        'UNDECIMO' => 11, 'DUODECIMO' => 12,
         'ONCE' => 11, 'DOCE' => 12, 'TRECE' => 13, 'CATORCE' => 14, 'QUINCE' => 15,
         'DIECISEIS' => 16, 'DIECISIETE' => 17, 'DIECIOCHO' => 18, 'DIECINUEVE' => 19,
         'VEINTE' => 20, 'VEINTIUNO' => 21, 'VEINTIUN' => 21, 'VEINTIDOS' => 22, 'VEINTITRES' => 23,
@@ -94,7 +103,8 @@ final class ComparadorDespachos
                     $numero += self::UNIDADES[$palabras[++$i]];
                 }
             }
-            $out[] = $numero === null ? $w : (string) $numero;
+            // Plurales: se quita la S final ("COMPETENCIAS MULTIPLES" ~ "COMPETENCIA MULTIPLE").
+            $out[] = $numero !== null ? (string) $numero : (strlen($w) > 3 && str_ends_with($w, 'S') ? substr($w, 0, -1) : $w);
         }
 
         return $out;
@@ -116,9 +126,11 @@ final class ComparadorDespachos
                 continue;
             }
             $faltan = array_flip($requeridos);
+            $vistos = [];
+            $encabezados = 0;
             for ($j = $i; $j < $n && $j - $i < $max; $j++) {
                 $tok = $tokens[$j];
-                if ($numeros !== [] && ctype_digit($tok) && ! in_array($tok, $numeros, true)) {
+                if (! self::cabeEnVentana($tok, $requeridos, $numeros, $vistos, $encabezados)) {
                     break;
                 }
                 unset($faltan[$tok]);
@@ -129,6 +141,32 @@ final class ComparadorDespachos
         }
 
         return false;
+    }
+
+    /**
+     * La ventana se corta (posible segundo nombre de despacho) ante: un número distinto del
+     * del nombre; una categoría o especialidad que el nombre no tiene; un segundo encabezado
+     * (JUZGADO/TRIBUNAL/CORTE); o una palabra repetida.
+     *
+     * @param  list<string>  $requeridos
+     * @param  list<string>  $numeros
+     * @param  array<string, true>  $vistos
+     */
+    private static function cabeEnVentana(string $tok, array $requeridos, array $numeros, array &$vistos, int &$encabezados): bool
+    {
+        if (isset($vistos[$tok])) {
+            return false;
+        }
+        $vistos[$tok] = true;
+        if (ctype_digit($tok)) {
+            return $numeros === [] || in_array($tok, $numeros, true);
+        }
+        if (in_array($tok, self::ENCABEZADOS, true) && ++$encabezados > 1) {
+            return false;
+        }
+        $clase = in_array($tok, self::CATEGORIAS, true) || in_array($tok, self::ESPECIALIDADES, true);
+
+        return ! $clase || in_array($tok, $requeridos, true);
     }
 
     private static function numeroDePalabra(string $w): ?int

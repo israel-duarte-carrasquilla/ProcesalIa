@@ -21,6 +21,8 @@ class ComparadorDespachosTest extends TestCase
             'vigésimo' => ['JUZGADO 023 CIVIL MUNICIPAL DE MEDELLIN', 'JUZGADO VIGÉSIMO TERCERO CIVIL MUNICIPAL DE MEDELLÍN'],
             'tribunal sin número' => ['TRIBUNAL SUPERIOR DE MEDELLIN SALA CIVIL', 'Tribunal Superior del Distrito Judicial de Medellín - Sala Civil'],
             'título de estado' => ['JUZGADO 001 DE FAMILIA DEL CIRCUITO DE BARRANQUILLA', 'ESTADO 047 juzgado de circuito - familia 001 barranquilla_19-05-2026.pdf'],
+            'segundo masculino' => ['JUZGADO 2 DE FAMILIA DE CALI', 'JUZGADO SEGUNDO DE FAMILIA DE CALI'],
+            'plurales' => ['JUZGADO 002 DE PEQUEÑAS CAUSAS Y COMPETENCIA MULTIPLE DE ENVIGADO', 'JUZGADO SEGUNDO DE PEQUEÑAS CAUSAS Y COMPETENCIAS MÚLTIPLES DE ENVIGADO'],
             'pequeñas causas' => ['JUZGADO 002 DE PEQUEÑAS CAUSAS Y COMPETENCIA MULTIPLE DE ENVIGADO', 'Juzgado Segundo de Pequeñas Causas y Competencia Múltiple de Envigado'],
         ];
     }
@@ -45,6 +47,12 @@ class ComparadorDespachosTest extends TestCase
             'otro juzgado y PRIMERO de la parte resolutiva' => ['JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN', 'JUZGADO CUARTO CIVIL DEL CIRCUITO DE MEDELLIN RESUELVE PRIMERO ADMITIR'],
             'palabras dispersas' => ['JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN', 'Juzgado Primero de Familia de Bello remite al tribunal civil del circuito de Medellín'],
             'tribunal de otra sala' => ['TRIBUNAL SUPERIOR DE MEDELLIN SALA CIVIL', 'Tribunal Superior de Medellín Sala Laboral'],
+            'circuito con apelación del municipal' => ['JUZGADO 001 CIVIL MUNICIPAL DE MEDELLIN', 'JUZGADO PRIMERO CIVIL DEL CIRCUITO DE MEDELLIN conoce la apelación del juzgado municipal'],
+            'municipal con mención del circuito' => ['JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN', 'JUZGADO PRIMERO CIVIL MUNICIPAL DE MEDELLIN remite al juzgado del circuito'],
+            'pequeñas causas no es municipal' => ['JUZGADO 001 CIVIL MUNICIPAL DE MEDELLIN', 'JUZGADO PRIMERO DE PEQUEÑAS CAUSAS CIVIL DE MEDELLIN'],
+            'dos juzgados seguidos' => ['JUZGADO 001 CIVIL MUNICIPAL DE BELLO', 'JUZGADO PRIMERO CIVIL MUNICIPAL DE MEDELLIN y JUZGADO CIVIL MUNICIPAL DE BELLO'],
+            'segunda instancia no es número' => ['JUZGADO 2 DE FAMILIA DE CALI', 'JUZGADO DE FAMILIA DE CALI SEGUNDA instancia'],
+            'pequeñas causas contra civil municipal' => ['JUZGADO 001 DE PEQUEÑAS CAUSAS CIVIL DE MEDELLIN', 'JUZGADO PRIMERO CIVIL MUNICIPAL DE MEDELLIN PEQUEÑAS CAUSAS'],
             'texto vacío' => ['JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN', ''],
             'nombre vacío' => ['', 'JUZGADO PRIMERO CIVIL'],
         ];
@@ -62,6 +70,7 @@ class ComparadorDespachosTest extends TestCase
         $this->assertSame(['JUZGADO', '11', 'CIVIL', 'MUNICIPAL'], ComparadorDespachos::tokens('JUZGADO DÉCIMO PRIMERO CIVIL MUNICIPAL'));
         $this->assertSame(['JUZGADO', '30', 'PENAL'], ComparadorDespachos::tokens('JUZGADO TRIGÉSIMO PENAL'));
         $this->assertSame(['JUZGADO', '21', 'PENAL'], ComparadorDespachos::tokens('JUZGADO VEINTIUNO PENAL'));
+        $this->assertSame(['SALA', 'SEGUNDA', 'PEQUENA', 'CAUSA'], ComparadorDespachos::tokens('Sala Segunda Pequeñas Causas'));
     }
 
     public function test_normalizar(): void
