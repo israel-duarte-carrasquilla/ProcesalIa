@@ -475,8 +475,12 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
   - **Archivar:** el abogado puede archivar un caso aunque esté abierto: deja de vigilarse y su
     información se guarda 1 año; desde el **mes 9** se trata como cerrado (empiezan los avisos de
     cierre y la autoeliminación).
-  - Por confirmar: qué pasa al vencer el año de "conservar" (nuevo aviso con opción de conservar
-    otra vez, o eliminación directa); qué textos de actuación cuentan como sentencia.
+  - **Últimos avisos:** un aviso diario los días **88, 89 y 90**; el **día 91** se elimina.
+  - **Al vencer el año de "conservar":** se avisa (88, 89 y 90) y el día 91 se elimina
+    (interpretación del asistente, pendiente de confirmar: el año cuenta como el plazo y los avisos
+    diarios son sus últimos 3 días).
+  - **Sentencia:** actuaciones cuyo texto contenga "Sentencia" o "Fallo" (incluye "Sentencia de
+    primera instancia"); la lista exacta se ajusta con casos reales.
 
 ### 6.11 Despliegue
 
