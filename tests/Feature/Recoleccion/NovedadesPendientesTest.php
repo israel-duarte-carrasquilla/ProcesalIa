@@ -52,7 +52,10 @@ class NovedadesPendientesTest extends TestCase
         $this->assertNull($fila->despachada_at);
         $this->assertSame(1, (int) $fila->intentos);
         $this->assertStringContainsString('listener caído', $fila->ultimo_error);
-        $this->assertSame(['actuacionId' => $actuacionId, 'esFijacionEstado' => false, 'cargaInicial' => true], json_decode($fila->payload, true));
+        // MySQL reordena las claves de una columna JSON: se compara sin depender del orden.
+        $payload = json_decode($fila->payload, true);
+        ksort($payload);
+        $this->assertSame(['actuacionId' => $actuacionId, 'cargaInicial' => true, 'esFijacionEstado' => false], $payload);
         // La instancia sí se despachó.
         $this->assertNotNull(DB::table('novedades_pendientes')->where('tipo', InstanciaNueva::class)->value('despachada_at'));
 
