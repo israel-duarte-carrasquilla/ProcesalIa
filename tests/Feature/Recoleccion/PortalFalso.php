@@ -33,7 +33,7 @@ class PortalFalso extends ClientePortal
 
     public function urlPdf(ResultadoPortal $r): ?string
     {
-        $this->llamadas[] = "pdf:{$r->fileEntryId}";
+        $this->llamadas[] = 'pdf:'.($r->fileEntryId ?? $r->clave());
         if (isset($this->pdfFalla[$r->fileEntryId])) {
             throw new ErrorFuente(ErrorFuente::HTTP, 'HTTP 500 en la vista', 'portal');
         }

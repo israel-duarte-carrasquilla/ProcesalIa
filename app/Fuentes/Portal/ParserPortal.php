@@ -172,9 +172,17 @@ class ParserPortal
     {
         $a = $xp->query('.//h4//a', $li)->item(0);
         $href = $a?->attributes?->getNamedItem('href')?->nodeValue;
-        if ($a === null || $href === null || ! preg_match('/(?:^|[?&_])fileEntryId(?:=|%3D)(\d+)/i', $href, $id)
-            && ! preg_match('/(?:%26|%3F)fileEntryId%3D(\d+)/i', $href, $id)) {
-            throw new ErrorFuente(ErrorFuente::FORMATO, 'Resultado del portal sin título/enlace con fileEntryId.', 'portal');
+        if ($a === null || $href === null) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'Resultado del portal sin título/enlace.', 'portal');
+        }
+        // Documento: fileEntryId (directo o dentro de la redirección codificada).
+        $fileEntryId = preg_match('/(?:^|[?&_])fileEntryId(?:=|%3D)(\d+)/i', $href, $m)
+            || preg_match('/(?:%26|%3F)fileEntryId%3D(\d+)/i', $href, $m) ? (int) $m[1] : null;
+        // "Artículo de contenido web": vista view_content.jsp con _assetEntryId y _type=content.
+        $assetEntryId = preg_match('/(?:^|[?&_])assetEntryId=(\d+)/i', $href, $m) ? (int) $m[1] : null;
+        $esContenido = $assetEntryId !== null && preg_match('/(?:^|[?&_])type=content(?:&|$)/i', $href) === 1;
+        if ($fileEntryId !== null && $assetEntryId !== null || $fileEntryId === null && ! $esContenido) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'Resultado del portal sin una identidad reconocible (fileEntryId, o assetEntryId de contenido web).', 'portal');
         }
         $titulo = $this->limpiar($a->textContent);
 
@@ -182,6 +190,7 @@ class ParserPortal
         $autor = null;
         $subida = null;
         if ($h6 !== null) {
+            // Documento: "Por X el día …"; contenido web: "Artículo de contenido web · Por X el día …".
             $texto = $this->limpiar($h6->textContent);
             if (preg_match('/Por\s+(.+?)\s+el d[ií]a\s+(\d{1,2})-([[:alpha:]]+)\.?-(\d{4})\s+(\d{1,2}):(\d{2})/iu', $texto, $m)) {
                 $autor = $m[1];
@@ -195,12 +204,14 @@ class ParserPortal
         $extracto = $ex !== null ? $this->limpiar($ex->textContent) : null;
 
         return new ResultadoPortal(
-            (int) $id[1],
+            $fileEntryId,
             $titulo,
             $subida,
             $autor === '' ? null : $autor,
             $extracto === '' ? null : $extracto,
             $this->resolver($href),
+            $esContenido ? $assetEntryId : null,
+            $esContenido,
         );
     }
 

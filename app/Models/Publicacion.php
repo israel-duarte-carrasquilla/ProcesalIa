@@ -5,13 +5,18 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
-/** PDF del portal (solo metadatos y enlaces; hechos globales del PDF). Dato público compartido. */
+/**
+ * Publicación del portal (solo metadatos y enlaces; hechos globales). Dato público compartido.
+ * Identidad: portal_file_entry_id (documento PDF) o portal_asset_entry_id (artículo de contenido
+ * web, sin PDF: se enlaza url_vista); exactamente una.
+ */
 class Publicacion extends Model
 {
     protected $table = 'publicaciones';
 
     protected $fillable = [
         'portal_file_entry_id',
+        'portal_asset_entry_id',
         'titulo',
         'tipo',
         'numero_estado',

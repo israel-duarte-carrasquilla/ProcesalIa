@@ -13,6 +13,7 @@ use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Cpnu\ProcesoCpnu;
 use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use App\Fuentes\Cpnu\SujetoCpnu;
+use App\Fuentes\Portal\ClientePortal;
 use App\Models\Actuacion;
 use App\Models\Caso;
 use App\Models\Documento;
@@ -410,6 +411,52 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame([], $this->cpnu->llamadasDe('sujetos'));
         $this->assertSame([], $this->cpnu->llamadasDe('actuaciones'));
         $this->assertSame(0, Actuacion::count());
+    }
+
+    // --- Portal: artículos de contenido web (producción 2026-11-25) ---
+
+    public function test_busqueda_mixta_del_portal_guarda_documentos_y_contenidos_web_sin_pedir_pdf_de_estos(): void
+    {
+        config(['fuentes.portal.pausa_ms' => 0, 'fuentes.portal.reintento_ms' => 0]);
+        $caso = $this->caso();
+        Http::fake([
+            '*/web/publicaciones-procesales/search?q=*' => Http::response(file_get_contents(base_path('tests/Fixtures/portal/busqueda_mixta.html')), 200),
+            '*/c/document_library/find_file_entry*' => Http::response(file_get_contents(base_path('tests/Fixtures/portal/vista.html')), 200),
+            '*' => Http::response('inesperada', 500),
+        ]);
+        $portal = app(ClientePortal::class);
+
+        $r = app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $portal, ['portal']);
+
+        $this->assertSame([], $r->errores['portal'] ?? []);
+        $this->assertSame([], $r->secundarios['portal'] ?? []);
+        $this->assertSame(8, Publicacion::count());
+        $this->assertSame(8, $r->nuevasPublicaciones);
+        $this->assertSame(8, DB::table('caso_publicacion')->where('caso_id', $caso->id)->count());
+
+        $contenidos = Publicacion::whereNotNull('portal_asset_entry_id')->orderBy('portal_asset_entry_id')->get();
+        $this->assertSame([283215901, 283215902], $contenidos->pluck('portal_asset_entry_id')->map(fn ($v) => (int) $v)->all());
+        foreach ($contenidos as $c) {
+            $this->assertNull($c->portal_file_entry_id);
+            $this->assertNull($c->url_pdf);
+            $this->assertStringContainsString('_assetEntryId='.$c->portal_asset_entry_id, $c->url_vista);
+            $this->assertSame('pedro ficticio gomez', $c->subida_por);
+            $this->assertNotNull($c->subida_at);
+        }
+        $this->assertSame('AVISO TUTELA 2026-00123 VINCULA A TERCEROS INDETERMINADOS', $contenidos[0]->titulo);
+        $this->assertStringContainsString('informa la acción de tutela', $contenidos[0]->extracto);
+        $this->assertSame(6, Publicacion::whereNotNull('url_pdf')->count());
+
+        // Segunda corrida: nada nuevo, y nunca se pide la vista de un contenido web.
+        $this->travel(7)->hours();
+        $r2 = app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $portal, ['portal']);
+
+        $this->assertSame(0, $r2->nuevasPublicaciones);
+        $this->assertSame(8, Publicacion::count());
+        $this->assertSame([], $r2->secundarios['portal'] ?? []);
+        Http::assertNotSent(fn (HttpRequest $q) => str_contains($q->url(), 'assetEntryId'));
+        // 2 búsquedas + 6 vistas de documentos (solo en la primera corrida).
+        Http::assertSentCount(8);
     }
 
     // --- Procesos privados (producción 2026-11-25) ---

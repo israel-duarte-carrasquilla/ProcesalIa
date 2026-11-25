@@ -669,8 +669,8 @@ class ReconciliadorCaso
             return;
         }
 
-        $ids = array_map(fn (ResultadoPortal $x) => $x->fileEntryId, $resultados);
-        $existentes = Publicacion::whereIn('portal_file_entry_id', $ids)->get()->keyBy(fn ($p) => (int) $p->portal_file_entry_id);
+        // Identidad: ResultadoPortal::clave() ("f:{fileEntryId}" documento, "a:{assetEntryId}" contenido web).
+        $existentes = $this->publicacionesExistentes($resultados);
         $enCaso = array_flip(DB::table('caso_publicacion')->where('caso_id', $caso->id)
             ->whereIn('publicacion_id', $existentes->pluck('id'))->pluck('publicacion_id')->map(fn ($id) => (int) $id)->all());
 
@@ -683,22 +683,26 @@ class ReconciliadorCaso
         $reintentos = [];
         $paraCaso = [];
         foreach ($resultados as $res) {
-            $existente = $existentes->get($res->fileEntryId);
-            if ($existente === null && ! isset($nuevas[$res->fileEntryId])) {
-                $nuevas[$res->fileEntryId] = $res;
-                if ($this->cupoVistas > 0) {
+            $clave = $res->clave();
+            $existente = $existentes->get($clave);
+            if ($existente === null && ! isset($nuevas[$clave])) {
+                $nuevas[$clave] = $res;
+                if ($res->esContenidoWeb) {
+                    // Sin PDF: nunca se pide la vista (se enlaza url_vista).
+                    $pdfs[$clave] = null;
+                } elseif ($this->cupoVistas > 0) {
                     $this->cupoVistas--;
-                    $pdfs[$res->fileEntryId] = $this->pedirPdf($portal, $res, $r);
+                    $pdfs[$clave] = $this->pedirPdf($portal, $res, $r);
                 } else {
-                    $pdfs[$res->fileEntryId] = null;
-                    $diferidas[$res->fileEntryId] = true;
+                    $pdfs[$clave] = null;
+                    $diferidas[$clave] = true;
                 }
             } elseif ($existente !== null && ! isset($reintentos[$existente->id]) && $this->cupoVistas > 0 && $this->tocaReintentarPdf($existente)) {
                 $this->cupoVistas--;
                 $reintentos[$existente->id] = $this->pedirPdf($portal, $res, $r);
             }
             if ($existente === null || ! isset($enCaso[$existente->id])) {
-                $paraCaso[$res->fileEntryId] = $res;
+                $paraCaso[$clave] = $res;
             }
         }
 
@@ -717,10 +721,10 @@ class ReconciliadorCaso
                 ], fn ($v) => $v !== null));
             }
 
-            foreach ($paraCaso as $fileEntryId => $res) {
-                $pub = isset($nuevas[$fileEntryId])
-                    ? $this->crearPublicacion($res, $radicado, $pdfs[$fileEntryId], isset($diferidas[$fileEntryId]))
-                    : Publicacion::where('portal_file_entry_id', $fileEntryId)->firstOrFail();
+            foreach ($paraCaso as $clave => $res) {
+                $pub = isset($nuevas[$clave])
+                    ? $this->crearPublicacion($res, $radicado, $pdfs[$clave], isset($diferidas[$clave]))
+                    : Publicacion::where(...$res->columnaIdentidad())->firstOrFail();
 
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
                 if ($this->vincularConCaso($pub->id, $caso->id, $instancia)) {
@@ -729,6 +733,31 @@ class ReconciliadorCaso
                 }
             }
         });
+    }
+
+    /**
+     * Publicaciones ya guardadas de estos resultados, por ResultadoPortal::clave().
+     *
+     * @param  list<ResultadoPortal>  $resultados
+     * @return Collection<string, Publicacion>
+     */
+    private function publicacionesExistentes(array $resultados): Collection
+    {
+        $archivos = [];
+        $contenidos = [];
+        foreach ($resultados as $res) {
+            if ($res->esContenidoWeb) {
+                $contenidos[] = $res->assetEntryId;
+            } else {
+                $archivos[] = $res->fileEntryId;
+            }
+        }
+        $porArchivo = $archivos === [] ? collect() : Publicacion::whereIn('portal_file_entry_id', $archivos)->get()
+            ->keyBy(fn (Publicacion $p) => 'f:'.(int) $p->portal_file_entry_id);
+        $porContenido = $contenidos === [] ? collect() : Publicacion::whereIn('portal_asset_entry_id', $contenidos)->get()
+            ->keyBy(fn (Publicacion $p) => 'a:'.(int) $p->portal_asset_entry_id);
+
+        return $porArchivo->union($porContenido);
     }
 
     /**
@@ -760,8 +789,11 @@ class ReconciliadorCaso
     private function crearPublicacion(ResultadoPortal $res, string $radicado, ?string $urlPdf, bool $diferida = false): Publicacion
     {
         $tipo = $this->parser->clasificar($res->titulo, $res->extracto, $radicado);
+        [$columna, $id] = $res->columnaIdentidad();
+        // Un contenido web no tiene PDF: no se intenta nunca (intentos en 0 y sin fecha).
+        $sinIntento = $diferida || $res->esContenidoWeb;
 
-        return Publicacion::firstOrCreate(['portal_file_entry_id' => $res->fileEntryId], [
+        return Publicacion::firstOrCreate([$columna => $id], [
             'titulo' => self::corto($res->titulo),
             'tipo' => $tipo,
             'numero_estado' => $tipo === 'estado' ? self::corto($this->parser->numeroEstado($res->titulo)) : null,
@@ -770,8 +802,8 @@ class ReconciliadorCaso
             'subida_por' => self::corto($res->subidaPor),
             'url_vista' => $res->urlVista,
             'url_pdf' => $urlPdf,
-            'url_pdf_intentos' => $diferida ? 0 : 1,
-            'url_pdf_intentado_at' => $diferida ? null : now(),
+            'url_pdf_intentos' => $sinIntento ? 0 : 1,
+            'url_pdf_intentado_at' => $sinIntento ? null : now(),
             'extracto' => $res->extracto,
             'vista_primera_vez_at' => now(),
         ]);
@@ -780,6 +812,7 @@ class ReconciliadorCaso
     private function tocaReintentarPdf(Publicacion $p): bool
     {
         return $p->url_pdf === null
+            && $p->portal_asset_entry_id === null // contenido web: no tiene PDF
             && (int) $p->url_pdf_intentos < self::MAX_INTENTOS_PDF
             && ($p->url_pdf_intentado_at === null || $p->url_pdf_intentado_at->lte(self::hace(self::REINTENTO_HORAS)));
     }
@@ -789,7 +822,7 @@ class ReconciliadorCaso
         try {
             return $portal->urlPdf($res);
         } catch (ErrorFuente $e) {
-            $r->secundario('portal', $e->tipo, "PDF de la publicación {$res->fileEntryId}: {$e->getMessage()}");
+            $r->secundario('portal', $e->tipo, "PDF de la publicación {$res->clave()}: {$e->getMessage()}");
 
             return null;
         }

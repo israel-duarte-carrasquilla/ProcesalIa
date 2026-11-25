@@ -31,6 +31,55 @@ class ParserPortalTest extends TestCase
         $this->assertStringContainsString('fileEntryId=8100001&inheritRedirect=true', $r->urlVista);
     }
 
+    /** Producción 2026-11-25: 8 resultados, 2 de ellos "Artículo de contenido web" sin fileEntryId. */
+    public function test_busqueda_mixta_acepta_articulos_de_contenido_web(): void
+    {
+        $p = (new ParserPortal)->parsearBusqueda($this->fx('busqueda_mixta'));
+
+        $this->assertSame(8, $p['total']);
+        $this->assertCount(8, $p['resultados']);
+        $contenidos = array_values(array_filter($p['resultados'], fn ($r) => $r->esContenidoWeb));
+        $this->assertCount(2, $contenidos);
+        $this->assertSame(6, count(array_filter($p['resultados'], fn ($r) => $r->fileEntryId !== null && $r->assetEntryId === null)));
+
+        [$a, $b] = $contenidos;
+        $this->assertNull($a->fileEntryId);
+        $this->assertSame(283215901, $a->assetEntryId);
+        $this->assertSame('a:283215901', $a->clave());
+        $this->assertSame('AVISO TUTELA 2026-00123 VINCULA A TERCEROS INDETERMINADOS', $a->titulo);
+        $this->assertSame('pedro ficticio gomez', $a->subidaPor);
+        $this->assertSame('2026-11-18 18:48:00', $a->subidaAt->format('Y-m-d H:i:s'));
+        $this->assertStringContainsString('informa la acción de tutela', $a->extracto);
+        $this->assertStringStartsWith('https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?', $a->urlVista);
+        $this->assertStringContainsString('_assetEntryId=283215901&', $a->urlVista);
+        // h6 sin <strong>: mismo resultado.
+        $this->assertSame('pedro ficticio gomez', $b->subidaPor);
+        $this->assertSame('2026-11-18 18:50:00', $b->subidaAt->format('Y-m-d H:i:s'));
+
+        $doc = $p['resultados'][0];
+        $this->assertFalse($doc->esContenidoWeb);
+        $this->assertSame('f:8200001', $doc->clave());
+        $this->assertSame('maria ejemplo prueba', $doc->subidaPor);
+    }
+
+    public function test_asset_entry_id_sin_type_content_es_error_de_formato(): void
+    {
+        $html = str_replace('_type=content', '_type=file', $this->fx('busqueda_mixta'));
+        $this->expectException(ErrorFuente::class);
+        (new ParserPortal)->parsearBusqueda($html);
+    }
+
+    public function test_resultado_con_file_entry_id_y_asset_entry_id_es_error_de_formato(): void
+    {
+        $html = str_replace('&amp;fileEntryId=8200001&amp;', '&amp;fileEntryId=8200001&amp;_x_assetEntryId=5&amp;_x_type=content&amp;', $this->fx('busqueda_mixta'));
+        try {
+            (new ParserPortal)->parsearBusqueda($html);
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+        }
+    }
+
     public function test_mes_septiembre_abreviado_y_hora_de_un_digito(): void
     {
         $r = (new ParserPortal)->parsearBusqueda($this->fx('busqueda_p2'))['resultados'][0];

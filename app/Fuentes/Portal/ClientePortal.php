@@ -59,8 +59,8 @@ class ClientePortal
                 $sinTotal = true;
             }
             foreach ($p['resultados'] as $r) {
-                if (! isset($vistos[$r->fileEntryId])) {
-                    $vistos[$r->fileEntryId] = true;
+                if (! isset($vistos[$r->clave()])) {
+                    $vistos[$r->clave()] = true;
                     $out[] = $r;
                 }
             }
@@ -73,9 +73,16 @@ class ClientePortal
         return $out;
     }
 
-    /** URL absoluta del PDF de la vista (primer enlace `/documents/` que no es imagen), o null. */
+    /**
+     * URL absoluta del PDF de la vista (primer enlace `/documents/` que no es imagen), o null.
+     * Un contenido web no tiene PDF: null sin ninguna petición.
+     */
     public function urlPdf(ResultadoPortal $r): ?string
     {
+        if ($r->esContenidoWeb) {
+            return null;
+        }
+
         return $this->parser()->pdfDeVista($this->pedir($r->urlVista));
     }
 

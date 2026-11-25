@@ -72,6 +72,18 @@ class ClientePortalTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_busqueda_mixta_con_contenido_web_no_es_error_de_formato(): void
+    {
+        config(['fuentes.portal.delta' => 20]);
+        Http::fake(['*' => $this->html('busqueda_mixta')]);
+
+        $r = app(ClientePortal::class)->buscar(self::RAD);
+
+        $this->assertCount(8, $r);
+        $this->assertSame(['a:283215901', 'a:283215902'], array_values(array_map(fn ($x) => $x->clave(), array_filter($r, fn ($x) => $x->esContenidoWeb))));
+        Http::assertSentCount(1);
+    }
+
     public function test_cero_resultados(): void
     {
         Http::fake(['*' => $this->html('busqueda_vacia')]);
