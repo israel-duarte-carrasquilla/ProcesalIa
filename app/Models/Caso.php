@@ -14,4 +14,14 @@ class Caso extends Model
     {
         return $this->hasMany(Instancia::class);
     }
+
+    public function publicaciones(): HasMany
+    {
+        return $this->hasMany(Publicacion::class);
+    }
+
+    public function revisiones(): HasMany
+    {
+        return $this->hasMany(Revision::class);
+    }
 }
