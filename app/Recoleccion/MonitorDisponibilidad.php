@@ -19,7 +19,10 @@ use Throwable;
  * - Restablecimiento con M éxitos seguidos (2): el incidente termina en el primer éxito.
  * - Si la última verificación tiene más de RACHA_VIEJA_SEGUNDOS, las rachas se reinician: un
  *   primer fallo viejo nunca es el inicio de un incidente.
- * - Al cerrar se encola una recolección completa de esa fuente (con antirrebote de 30 min).
+ * - Al cerrar se encola una recolección completa de esa fuente (con antirrebote de 30 min),
+ *   solo si la recolección está activa (fuentes.recoleccion.activa).
+ * - Con fuentes.avisos.activos apagado se sigue sondeando y abriendo/cerrando incidentes, pero
+ *   procesarAvisos() no envía ni marca nada.
  * - Avisos (procesarAvisos, cada minuto): solo dentro de HorarioComunicaciones. Primero los
  *   restablecimientos pendientes y luego las caídas. La caída se avisa mientras el incidente
  *   siga abierto; el restablecimiento solo si se avisó la caída, y se omite si la fuente ya
@@ -78,7 +81,7 @@ class MonitorDisponibilidad
         if ($cambio !== null) {
             IncidenteFuente::olvidarFranja();
         }
-        if ($cambio === 'cerro') {
+        if ($cambio === 'cerro' && (bool) config('fuentes.recoleccion.activa', false)) {
             $this->planificador->despacharRecuperacion($fuente);
         }
     }
@@ -102,6 +105,11 @@ class MonitorDisponibilidad
 
     public function procesarAvisos(): void
     {
+        // Avisos apagados: no se envía ni se marca nada. Al encenderlos, un incidente aún abierto
+        // se avisa con las reglas normales; uno ya cerrado nunca (su caída no quedó avisada).
+        if (! (bool) config('fuentes.avisos.activos', false)) {
+            return;
+        }
         if (! $this->horario->permitido(now())) {
             return;
         }

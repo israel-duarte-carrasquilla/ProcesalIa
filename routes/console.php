@@ -15,5 +15,7 @@ Schedule::command('procesalia:depurar-contactos')->daily();
 Schedule::command('procesalia:verificar-fuentes')->everyMinute()->withoutOverlapping(2)->onOneServer();
 // Bandeja de salida: novedades que no se despacharon al confirmar.
 Schedule::command('procesalia:despachar-novedades')->everyMinute()->withoutOverlapping(5)->onOneServer();
-// Recolección de todos los casos con seguimiento activo, todos los días.
-Schedule::command('procesalia:recolectar')->cron((string) config('fuentes.recoleccion.cron', '0 * * * *'))->withoutOverlapping(10)->onOneServer();
+// Recolección de todos los casos con seguimiento activo, todos los días; solo con RECOLECCION_ACTIVA.
+Schedule::command('procesalia:recolectar')->cron((string) config('fuentes.recoleccion.cron', '0 * * * *'))
+    ->when(fn () => (bool) config('fuentes.recoleccion.activa', false))
+    ->withoutOverlapping(10)->onOneServer();

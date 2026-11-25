@@ -43,6 +43,10 @@ return [
     ],
 
     'recoleccion' => [
+        // Interruptor de la recolección PROGRAMADA (y de la recolección completa al cerrar un
+        // incidente). Apagado por defecto: nada arranca solo al desplegar. La manual
+        // `procesalia:recolectar {radicado}` funciona siempre.
+        'activa' => (bool) env('RECOLECCION_ACTIVA', false),
         // Expresión cron de la recolección programada (todos los días). Por defecto, cada hora.
         'cron' => env('RECOLECCION_CRON', '0 * * * *'),
         // Casos por trabajo de la cola (RecolectarLote).
@@ -52,6 +56,9 @@ return [
     ],
 
     'avisos' => [
+        // Interruptor de los correos de caída/restablecimiento. Apagado: el monitor sigue
+        // sondeando y abriendo/cerrando incidentes (historial), pero no envía ni marca avisos.
+        'activos' => (bool) env('FUENTES_AVISOS_ACTIVOS', false),
         // Correos de caída/restablecimiento por minuto (tandas en la cola, por el límite del SMTP).
         'por_minuto' => (int) env('AVISOS_POR_MINUTO', 50),
     ],
