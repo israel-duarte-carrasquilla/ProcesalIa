@@ -1,5 +1,7 @@
 <?php
 
+// User-Agent: el honesto de ProcesalIA (decisión 2026-11-25); FUENTES_USER_AGENT solo se cambia si
+// la Rama Judicial lo bloquea.
 return [
     'cpnu' => [
         'base' => env('CPNU_BASE', 'https://consultaprocesos.ramajudicial.gov.co:448/api/v2'),
@@ -12,7 +14,7 @@ return [
         'reintentos' => 2,
         // Tope duro de páginas por consulta (protege de bucles por respuestas anómalas).
         'max_paginas' => 200,
-        'user_agent' => 'ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)',
+        'user_agent' => env('FUENTES_USER_AGENT', 'ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)'),
     ],
 
     'portal' => [
@@ -26,7 +28,7 @@ return [
         // Resultados por página y tope duro de páginas por consulta.
         'delta' => 20,
         'max_paginas' => 50,
-        'user_agent' => 'ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)',
+        'user_agent' => env('FUENTES_USER_AGENT', 'ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)'),
     ],
 
     // Monitor de disponibilidad (procesalia:verificar-fuentes, cada minuto). Solo estas sondas abren

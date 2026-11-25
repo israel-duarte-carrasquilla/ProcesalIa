@@ -104,6 +104,7 @@ Observaciones clave del caso de prueba:
 - Procesos privados en CPNU aparecen con el texto `--- [ PROCESO PRIVADO ] ---`.
 - Portal: paginación con `delta` y `start` (`start=1,2,...` = número de página); cada resultado `li.list-group-item` contiene `h4 > a` (título y enlace de vista), `h6` (autor y "el día dd-mmm-yyyy H:MM") y `h6.search-document-content` (extracto); el total aparece como "N resultados". Una búsqueda genérica (p. ej. "ESTADO") puede tardar más de 60 s: siempre buscar por radicado.
 - Disponibilidad (decisión del dueño): verificación cada minuto, caída confirmada a los 5 minutos, avisos a todos los usuarios activos solo en días hábiles 07:00–19:00, historial de caídas con duración.
+- User-Agent (decisión 2026-11-25): se usa el User-Agent honesto de ProcesalIA (`ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)`), configurable con `FUENTES_USER_AGENT`. Solo se cambia si la Rama Judicial lo bloquea.
 
 ### 4.2 Portal de Publicaciones Procesales (Liferay, HTML)
 
