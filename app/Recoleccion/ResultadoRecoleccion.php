@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Recoleccion;
+
+/** Resumen de una recolección de un caso. */
+final class ResultadoRecoleccion
+{
+    public int $nuevasInstancias = 0;
+
+    public int $nuevasActuaciones = 0;
+
+    public int $nuevasPublicaciones = 0;
+
+    public int $nuevosDocumentos = 0;
+
+    /** @var array<string, list<array{tipo: string, mensaje: string}>> por fuente (cpnu|portal) */
+    public array $errores = [];
+
+    /** @var array<string, list<string>> advertencias por fuente (no son caídas de la fuente) */
+    public array $avisos = [];
+
+    /** @var list<string> radicados completos sin procesos en CPNU (se siguen solo por el portal) */
+    public array $soloPortal = [];
+
+    public function error(string $fuente, string $tipo, string $mensaje): void
+    {
+        $this->errores[$fuente][] = ['tipo' => $tipo, 'mensaje' => $mensaje];
+    }
+
+    public function aviso(string $fuente, string $mensaje): void
+    {
+        $this->avisos[$fuente][] = $mensaje;
+    }
+
+    public function tieneErrores(string $fuente): bool
+    {
+        return ($this->errores[$fuente] ?? []) !== [];
+    }
+
+    public function totalNuevos(): int
+    {
+        return $this->nuevasInstancias + $this->nuevasActuaciones + $this->nuevasPublicaciones + $this->nuevosDocumentos;
+    }
+}

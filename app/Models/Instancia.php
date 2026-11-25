@@ -29,6 +29,10 @@ class Instancia extends Model
         return [
             'solo_portal' => 'boolean',
             'es_privado' => 'boolean',
+            'fecha_proceso' => 'date',
+            'ultima_actuacion_fecha' => 'date',
+            'ultima_revision_at' => 'datetime',
+            'detalle_revisado_at' => 'datetime',
         ];
     }
 
