@@ -117,4 +117,97 @@ class ParserPortalTest extends TestCase
     {
         $this->assertSame('otro', (new ParserPortal)->clasificar('Autobús municipal.pdf'));
     }
+
+    private function lista(string $href, string $total = '1 resultado'): string
+    {
+        return '<html><body><div>'.$total.'</div><ul class="list-group"><li class="list-group-item"><div class="autofit-col-expand">'
+            .'<h4><a href="'.$href.'">Titulo</a></h4></div></li></ul></body></html>';
+    }
+
+    public function test_file_entry_id_con_namespace_y_codificado(): void
+    {
+        $p = new ParserPortal;
+        $a = $p->parsearBusqueda($this->lista('/c/x?_com_liferay_document_library_web_portlet_DLPortlet_fileEntryId=555&amp;p_l_id=1'))['resultados'][0];
+        $this->assertSame(555, $a->fileEntryId);
+        $b = $p->parsearBusqueda($this->lista('/c/x?a=1&amp;fileEntryId%3D777'))['resultados'][0];
+        $this->assertSame(777, $b->fileEntryId);
+    }
+
+    public function test_file_entry_id_prefiere_el_directo_sobre_el_de_la_redireccion(): void
+    {
+        $href = '/c/x?noSuchEntryRedirect=https%3A%2F%2Fx%2Fview%3Fa%3D1%26fileEntryId%3D999&amp;fileEntryId=123';
+        $this->assertSame(123, (new ParserPortal)->parsearBusqueda($this->lista($href))['resultados'][0]->fileEntryId);
+        $solo = '/c/x?noSuchEntryRedirect=https%3A%2F%2Fx%2Fview%3Fa%3D1%26fileEntryId%3D999';
+        $this->assertSame(999, (new ParserPortal)->parsearBusqueda($this->lista($solo))['resultados'][0]->fileEntryId);
+    }
+
+    public function test_url_vista_relativa_con_y_sin_barra(): void
+    {
+        $p = new ParserPortal;
+        $this->assertSame('https://publicacionesprocesales.ramajudicial.gov.co/c/x?fileEntryId=1',
+            $p->parsearBusqueda($this->lista('/c/x?fileEntryId=1'))['resultados'][0]->urlVista);
+        $this->assertSame('https://publicacionesprocesales.ramajudicial.gov.co/c/x?fileEntryId=1',
+            $p->parsearBusqueda($this->lista('c/x?fileEntryId=1'))['resultados'][0]->urlVista);
+    }
+
+    public function test_url_vista_de_otro_host_es_error_de_formato(): void
+    {
+        foreach (['https://evil.example/c/x?fileEntryId=1', '//evil.example/c/x?fileEntryId=1', 'https://publicacionesprocesales.ramajudicial.gov.co.evil.example/x?fileEntryId=1', 'javascript:alert(1)?fileEntryId=1'] as $href) {
+            try {
+                (new ParserPortal)->parsearBusqueda($this->lista($href));
+                $this->fail("Debió rechazar {$href}");
+            } catch (ErrorFuente $e) {
+                $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+            }
+        }
+    }
+
+    public function test_pdf_de_vista_solo_del_host_del_portal(): void
+    {
+        $p = new ParserPortal;
+        $html = '<a href="https://evil.example/documents/1/2/a.pdf/u?version=1.0">x</a>'
+            .'<a href="//evil.example/documents/1/2/b.pdf/u">y</a>'
+            .'<a href="https://publicacionesprocesales.ramajudicial.gov.co/documents/1/2/c.pdf/u?version=1.0&amp;previewFileIndex=1&amp;t=5">z</a>';
+        $this->assertSame('https://publicacionesprocesales.ramajudicial.gov.co/documents/1/2/c.pdf/u?version=1.0&t=5', $p->pdfDeVista($html));
+        $this->assertNull($p->pdfDeVista('<a href="https://evil.example/documents/1/2/a.pdf/u">x</a>'));
+    }
+
+    public function test_pdf_de_vista_quita_preview_codificado_o_al_inicio(): void
+    {
+        $p = new ParserPortal;
+        $base = 'https://publicacionesprocesales.ramajudicial.gov.co/documents/1/2/c.pdf/u';
+        $this->assertSame("{$base}?version=1.0", $p->pdfDeVista('<a href="/documents/1/2/c.pdf/u?version=1.0&previewFileIndex%3D1">z</a>'));
+        $this->assertSame("{$base}?version=1.0", $p->pdfDeVista('<a href="/documents/1/2/c.pdf/u?previewFileIndex=1&version=1.0">z</a>'));
+        $this->assertSame("{$base}?version=1.0", $p->pdfDeVista('<a href="/documents/1/2/c.pdf/u?version=1.0%26previewFileIndex%3D1">z</a>'));
+        $this->assertSame($base, $p->pdfDeVista('<a href="/documents/1/2/c.pdf/u?previewFileIndex=1">z</a>'));
+    }
+
+    public function test_solo_cuenta_resultados_dentro_de_la_lista(): void
+    {
+        $html = '<html><body><div>2 resultados</div><ul class="menu"><li class="list-group-item"><h4><a href="/x?fileEntryId=1">Menu</a></h4></li></ul></body></html>';
+        $this->expectException(ErrorFuente::class);
+        (new ParserPortal)->parsearBusqueda($html);
+    }
+
+    public function test_pagina_posterior_con_total_y_sin_resultados_es_fin(): void
+    {
+        $html = $this->fx('busqueda_cambiada');
+        $this->assertSame([], (new ParserPortal)->parsearBusqueda($html, true)['resultados']);
+    }
+
+    #[DataProvider('variantesNumero')]
+    public function test_numero_estado_variantes(string $titulo, string $numero): void
+    {
+        $this->assertSame($numero, (new ParserPortal)->numeroEstado($titulo));
+    }
+
+    public static function variantesNumero(): array
+    {
+        return [['ESTADO Nro. 12 x.pdf', '12'], ['Estado N° 13.pdf', '13'], ['Estado Nº14.pdf', '14'], ['Estado No 15.pdf', '15'], ['ESTADO 016.pdf', '016']];
+    }
+
+    public function test_mes_con_dia_de_semana_acentuado(): void
+    {
+        $this->assertSame('2026-08-05', (new ParserPortal)->fechaFijacionDeEstado('Estado No. 12 - Miércoles 05 de Agosto de 2026.pdf'));
+    }
 }

@@ -15,6 +15,13 @@ class ParserPortal
 {
     public const BASE = 'https://publicacionesprocesales.ramajudicial.gov.co';
 
+    private string $base;
+
+    public function __construct(string $base = self::BASE)
+    {
+        $this->base = rtrim($base, '/');
+    }
+
     private const MESES = [
         'ene' => 1, 'enero' => 1, 'feb' => 2, 'febrero' => 2, 'mar' => 3, 'marzo' => 3,
         'abr' => 4, 'abril' => 4, 'may' => 5, 'mayo' => 5, 'jun' => 6, 'junio' => 6,
@@ -27,12 +34,14 @@ class ParserPortal
     /**
      * @return array{total: ?int, resultados: list<ResultadoPortal>}
      *
-     * @throws ErrorFuente formato, si la página no tiene resultados ni un marcador reconocible
+     * En una página posterior a la primera, un total sin resultados es el fin de la lista, no un error.
+     *
+     * @throws ErrorFuente formato, si la página no tiene resultados ni un marcador reconocible, o un enlace es de otro host
      */
-    public function parsearBusqueda(string $html): array
+    public function parsearBusqueda(string $html, bool $paginaPosterior = false): array
     {
         $xp = new DOMXPath($this->documento($html));
-        $items = $xp->query("//li[contains(concat(' ', normalize-space(@class), ' '), ' list-group-item ')]");
+        $items = $xp->query("//ul[contains(concat(' ', normalize-space(@class), ' '), ' list-group ')]/li[contains(concat(' ', normalize-space(@class), ' '), ' list-group-item ')]");
 
         $resultados = [];
         foreach ($items as $li) {
@@ -50,7 +59,7 @@ class ParserPortal
         $sinResultados = preg_match('/no se encontraron|no hay resultados|sin resultados/iu', $fuera) === 1;
 
         if ($resultados === []) {
-            if ($sinResultados || $total === 0) {
+            if ($sinResultados || $total === 0 || ($paginaPosterior && $total !== null)) {
                 return ['total' => 0, 'resultados' => []];
             }
             throw new ErrorFuente(ErrorFuente::FORMATO, $total !== null
@@ -84,7 +93,7 @@ class ParserPortal
     /** Dígitos tras "ESTADO", "Estado No." o "No." (se conservan ceros a la izquierda). */
     public function numeroEstado(string $titulo): ?string
     {
-        return preg_match('/^\s*estado\s*(?:n[oº°]?\.?)?\s*(\d+)/iu', $titulo, $m) ? $m[1] : null;
+        return preg_match('/^\s*estado\s*(?:n(?:ro|o|[°º])?\.?)?\s*(\d+)/iu', $titulo, $m) ? $m[1] : null;
     }
 
     /** Fecha de fijación (Y-m-d) escrita en el título; el sufijo `_dd-mm-aaaa` prevalece. */
@@ -109,36 +118,67 @@ class ParserPortal
         return null;
     }
 
-    /** Primer enlace `/documents/...` de la vista que no sea imagen, absoluto y sin previewFileIndex. */
+    /** Primer enlace `/documents/...` del portal que no sea imagen, absoluto y sin previewFileIndex. */
     public function pdfDeVista(string $html): ?string
     {
-        $html = html_entity_decode(str_replace(['\\x3d', '\\x26', '\\x3D', '\\/', '\\u003d', '\\u0026'], ['=', '&', '=', '/', '=', '&'], $html), ENT_QUOTES | ENT_HTML5);
-        if (! preg_match_all('#/documents/[^"\'\s<>\\\\]+#', $html, $m)) {
+        $html = html_entity_decode(str_replace(['\\x3d', '\\x26', '\\x3D', '\\x3A', '\\x2F', '\\/', '\\u003d', '\\u0026'], ['=', '&', '=', ':', '/', '/', '=', '&'], $html), ENT_QUOTES | ENT_HTML5);
+        if (! preg_match_all('#(?:https?:)?//[^/"\'\s<>\\\\]+/documents/[^"\'\s<>\\\\]+|/documents/[^"\'\s<>\\\\]+#i', $html, $m)) {
             return null;
         }
-        foreach ($m[0] as $ruta) {
-            $ruta = preg_replace(['/([?&])previewFileIndex=[^&]*&?/', '/[?&]$/'], ['$1', ''], $ruta);
-            $ruta = rtrim($ruta, '?&');
-            if (preg_match('#\.(png|jpe?g|gif|svg|ico|webp)(?:[?/]|$)#i', $ruta) || str_contains($ruta, '/image/')) {
+        foreach ($m[0] as $enlace) {
+            try {
+                $url = $this->resolver($enlace);
+            } catch (ErrorFuente) {
+                continue; // otro host: se ignora
+            }
+            $url = preg_replace(['/\?previewFileIndex(?:=|%3D)[^&]*&?/i', '/(?:&|%26)previewFileIndex(?:=|%3D)[^&]*/i'], ['?', ''], $url);
+            $url = rtrim($url, '?&');
+            $ruta = (string) parse_url($url, PHP_URL_PATH);
+            if (preg_match('#\.(png|jpe?g|gif|svg|ico|webp)$#i', $ruta) || preg_match('#\.(png|jpe?g|gif|svg|ico|webp)/#i', $ruta) || str_contains($ruta, '/image/')) {
                 continue;
             }
 
-            return self::BASE.$ruta;
+            return $url;
         }
 
         return null;
+    }
+
+    /**
+     * Absolutiza un enlace respecto del portal. Solo se aceptan enlaces del host del portal.
+     *
+     * @throws ErrorFuente formato, si el enlace apunta a otro host
+     */
+    private function resolver(string $href): string
+    {
+        $href = trim($href);
+        if (preg_match('#^(?:https?:)?//#i', $href)) {
+            $absoluta = str_starts_with($href, '//') ? 'https:'.$href : $href;
+            $host = strtolower((string) parse_url($absoluta, PHP_URL_HOST));
+            if ($host === '' || $host !== strtolower((string) parse_url($this->base, PHP_URL_HOST))) {
+                throw new ErrorFuente(ErrorFuente::FORMATO, "Enlace del portal fuera del host esperado: {$href}", 'portal');
+            }
+
+            return $absoluta;
+        }
+        if (preg_match('#^[a-z][a-z0-9+.-]*:#i', $href)) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, "Enlace del portal con esquema no permitido: {$href}", 'portal');
+        }
+
+        return $this->base.'/'.ltrim($href, '/');
     }
 
     private function resultado(DOMXPath $xp, DOMNode $li): ResultadoPortal
     {
         $a = $xp->query('.//h4//a', $li)->item(0);
         $href = $a?->attributes?->getNamedItem('href')?->nodeValue;
-        if ($a === null || $href === null || ! preg_match('/[?&]fileEntryId=(\d+)/', $href, $id)) {
+        if ($a === null || $href === null || ! preg_match('/(?:^|[?&_])fileEntryId(?:=|%3D)(\d+)/i', $href, $id)
+            && ! preg_match('/(?:%26|%3F)fileEntryId%3D(\d+)/i', $href, $id)) {
             throw new ErrorFuente(ErrorFuente::FORMATO, 'Resultado del portal sin título/enlace con fileEntryId.', 'portal');
         }
         $titulo = $this->limpiar($a->textContent);
 
-        $h6 = $xp->query(".//h6[contains(concat(' ', normalize-space(@class), ' '), ' text-default ') and not(contains(@class, 'search-document-content'))]", $li)->item(0);
+        $h6 = $xp->query(".//h6[contains(concat(' ', normalize-space(@class), ' '), ' text-default ') and not(contains(concat(' ', normalize-space(@class), ' '), ' search-document-content '))]", $li)->item(0);
         $autor = null;
         $subida = null;
         if ($h6 !== null) {
@@ -151,7 +191,7 @@ class ParserPortal
             }
         }
 
-        $ex = $xp->query(".//h6[contains(@class, 'search-document-content')]", $li)->item(0);
+        $ex = $xp->query(".//h6[contains(concat(' ', normalize-space(@class), ' '), ' search-document-content ')]", $li)->item(0);
         $extracto = $ex !== null ? $this->limpiar($ex->textContent) : null;
 
         return new ResultadoPortal(
@@ -160,7 +200,7 @@ class ParserPortal
             $subida,
             $autor === '' ? null : $autor,
             $extracto === '' ? null : $extracto,
-            str_starts_with($href, '/') ? self::BASE.$href : $href,
+            $this->resolver($href),
         );
     }
 

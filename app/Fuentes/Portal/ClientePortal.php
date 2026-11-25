@@ -18,7 +18,12 @@ class ClientePortal
 
     private bool $hizoPeticion = false;
 
-    public function __construct(private readonly ParserPortal $parser = new ParserPortal) {}
+    public function __construct(private readonly ?ParserPortal $parserInyectado = null) {}
+
+    private function parser(): ParserPortal
+    {
+        return $this->parserInyectado ?? new ParserPortal((string) config('fuentes.portal.base'));
+    }
 
     /**
      * Todos los resultados de un radicado, recorriendo todas las páginas.
@@ -32,13 +37,16 @@ class ClientePortal
         $vistos = [];
         $out = [];
         $paginas = 1;
+        $sinTotal = false;
+        $terminoVacia = false;
 
         for ($pagina = 1; $pagina <= $paginas; $pagina++) {
             $html = $this->pedir('/web/publicaciones-procesales/search', [
                 'q' => $radicado23, 'delta' => $delta, 'start' => $pagina,
             ]);
-            $p = $this->parser->parsearBusqueda($html);
+            $p = $this->parser()->parsearBusqueda($html, $pagina > 1);
             if ($p['resultados'] === []) {
+                $terminoVacia = true;
                 break;
             }
             if ($pagina === 1 && $p['total'] !== null) {
@@ -48,6 +56,7 @@ class ClientePortal
                 }
             } elseif ($pagina === 1) {
                 $paginas = $max;
+                $sinTotal = true;
             }
             foreach ($p['resultados'] as $r) {
                 if (! isset($vistos[$r->fileEntryId])) {
@@ -57,13 +66,17 @@ class ClientePortal
             }
         }
 
+        if ($sinTotal && ! $terminoVacia) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, "El portal no informó el total y se alcanzó el tope de {$max} páginas.", self::FUENTE);
+        }
+
         return $out;
     }
 
     /** URL absoluta del PDF de la vista (primer enlace `/documents/` que no es imagen), o null. */
     public function urlPdf(ResultadoPortal $r): ?string
     {
-        return $this->parser->pdfDeVista($this->pedir($r->urlVista));
+        return $this->parser()->pdfDeVista($this->pedir($r->urlVista));
     }
 
     private function pedir(string $urlOruta, array $query = []): string

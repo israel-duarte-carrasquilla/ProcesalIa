@@ -162,4 +162,47 @@ class ClientePortalTest extends TestCase
         Http::fake(['*' => $this->html('vista_solo_imagenes')]);
         $this->assertNull(app(ClientePortal::class)->urlPdf($this->resultado()));
     }
+
+    public function test_sin_total_y_tope_alcanzado_es_error_de_formato(): void
+    {
+        config(['fuentes.portal.max_paginas' => 2]);
+        $sinTotal = preg_replace('#<div class="search-total-label">.*?</div>#', '', $this->fx('busqueda_p1'));
+        Http::fake(['*' => Http::response($sinTotal, 200)]);
+        try {
+            app(ClientePortal::class)->buscar(self::RAD);
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+        }
+    }
+
+    public function test_sin_total_termina_en_pagina_vacia(): void
+    {
+        $sinTotal = preg_replace('#<div class="search-total-label">.*?</div>#', '', $this->fx('busqueda_p1'));
+        Http::fake(function (Request $req) use ($sinTotal) {
+            return str_contains($req->url(), 'start=1') ? Http::response($sinTotal, 200) : $this->html('busqueda_vacia');
+        });
+        $this->assertCount(2, app(ClientePortal::class)->buscar(self::RAD));
+    }
+
+    public function test_pagina_posterior_con_total_y_sin_resultados_devuelve_lo_acumulado(): void
+    {
+        Http::fake(function (Request $req) {
+            return str_contains($req->url(), 'start=1') ? $this->html('busqueda_p1') : $this->html('busqueda_cambiada');
+        });
+        $this->assertCount(2, app(ClientePortal::class)->buscar(self::RAD));
+    }
+
+    public function test_url_de_vista_fuera_del_portal_no_se_acepta(): void
+    {
+        $html = str_replace('https://publicacionesprocesales.ramajudicial.gov.co/c/document_library', 'https://evil.example/c/document_library', $this->fx('busqueda_p1'));
+        Http::fake(['*' => Http::response($html, 200)]);
+        try {
+            app(ClientePortal::class)->buscar(self::RAD);
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+        }
+        Http::assertSentCount(1);
+    }
 }
