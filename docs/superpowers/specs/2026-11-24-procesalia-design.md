@@ -464,11 +464,19 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
 - Cuando un caso pasa a **cerrado**, se avisa al cliente (la organización) que será **eliminado
   automáticamente a los 90 días**, salvo que pida conservarlo. Pasados los 90 días sin esa
   solicitud, se elimina.
-- Pendiente de definir con el dueño antes de implementarlo (no está en el Plan 2):
-  qué marca un caso como cerrado (la organización, una actuación de CPNU como "archivo" o ambas);
-  a quién se avisa y si hay recordatorios antes de los 90 días; qué se elimina (el seguimiento de
-  esa organización y, si ninguna otra organización sigue el caso, sus datos públicos); si el caso
-  cerrado deja de cobrarse; y si "conservar" es indefinido o por un plazo.
+- Reglas definidas por el dueño (2026-11-25), a implementar en un plan propio:
+  - **Cierre:** un caso pasa a cerrado cuando se registra una actuación de **sentencia**.
+  - **Avisos:** al cerrarse se avisa al **abogado** asignado; recordatorio **cada 30 días**; a los
+    **60 días** el aviso va al abogado **y** al administrador de la organización.
+  - **Eliminación a los 90 días:** se borra el seguimiento de esa organización y, solo si ninguna
+    otra organización sigue el caso, también sus datos públicos (actuaciones, publicaciones, etc.).
+  - **Cobro:** el caso se cobra hasta que se **elimina**.
+  - **Conservar:** si el cliente lo pide, el caso se conserva **1 año**.
+  - **Archivar:** el abogado puede archivar un caso aunque esté abierto: deja de vigilarse y su
+    información se guarda 1 año; desde el **mes 9** se trata como cerrado (empiezan los avisos de
+    cierre y la autoeliminación).
+  - Por confirmar: qué pasa al vencer el año de "conservar" (nuevo aviso con opción de conservar
+    otra vez, o eliminación directa); qué textos de actuación cuentan como sentencia.
 
 ### 6.11 Despliegue
 
