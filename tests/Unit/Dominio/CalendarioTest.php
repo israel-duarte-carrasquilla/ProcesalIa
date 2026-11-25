@@ -41,6 +41,19 @@ class CalendarioTest extends TestCase
         ], Festivos::delAnio(2027));
     }
 
+    public function test_festivos_2025_sin_duplicados(): void
+    {
+        $esperado = [
+            '2025-01-01', '2025-01-06', '2025-03-24', '2025-04-17', '2025-04-18',
+            '2025-05-01', '2025-06-02', '2025-06-23', '2025-06-30', '2025-07-20',
+            '2025-08-07', '2025-08-18', '2025-10-13', '2025-11-03', '2025-11-17',
+            '2025-12-08', '2025-12-25',
+        ];
+        $this->assertSame($esperado, Festivos::delAnio(2025));
+        $this->assertCount(17, Festivos::delAnio(2025));
+        $this->assertSame(Festivos::delAnio(2030), array_values(array_unique(Festivos::delAnio(2030))));
+    }
+
     public function test_reyes_en_domingo_se_traslada_al_lunes_siguiente(): void
     {
         $this->assertContains('2030-01-07', Festivos::delAnio(2030));

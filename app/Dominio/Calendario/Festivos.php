@@ -44,6 +44,8 @@ final class Festivos
         $fechas[] = $pascua->modify('+64 days')->format('Y-m-d'); // Corpus Christi (lunes)
         $fechas[] = $pascua->modify('+71 days')->format('Y-m-d'); // Sagrado Corazón (lunes)
 
+        // Un festivo trasladado puede coincidir con uno de Pascua (p. ej. 2025-06-30).
+        $fechas = array_values(array_unique($fechas));
         sort($fechas);
 
         return self::$cache[$anio] = $fechas;
