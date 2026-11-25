@@ -120,11 +120,9 @@ class ReconciliadorCaso
     /** @return list<string> radicados completos seguidos por seguimientos activos del caso */
     public function radicadosSeguidos(Caso $caso): array
     {
-        $hoy = now(config('app.display_timezone'))->toDateString();
         $seguimientos = Seguimiento::sinAislamiento()
             ->where('caso_id', $caso->id)
-            ->whereDate('activo_desde', '<=', $hoy)
-            ->where(fn ($q) => $q->whereNull('activo_hasta')->orWhereDate('activo_hasta', '>=', $hoy))
+            ->activoHoy()
             ->pluck('id');
 
         return DB::table('seguimiento_radicados')

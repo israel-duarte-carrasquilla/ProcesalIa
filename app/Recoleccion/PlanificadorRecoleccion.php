@@ -34,11 +34,8 @@ class PlanificadorRecoleccion
     /** @return list<int> ids de casos con seguimiento activo, en orden */
     public function casosConSeguimientoActivo(): array
     {
-        $hoy = now(config('app.display_timezone'))->toDateString();
-
         return Seguimiento::sinAislamiento()
-            ->whereDate('activo_desde', '<=', $hoy)
-            ->where(fn ($q) => $q->whereNull('activo_hasta')->orWhereDate('activo_hasta', '>=', $hoy))
+            ->activoHoy()
             ->distinct()
             ->orderBy('caso_id')
             ->pluck('caso_id')
