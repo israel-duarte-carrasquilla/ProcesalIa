@@ -1,0 +1,4 @@
+{"sujetos":[
+{"idRegSujeto":1,"tipoSujeto":"Demandante/accionante","esEmplazado":false,"identificacion":null,"nombreRazonSocial":"ANA   FICTICIA\r\n\t\t\t\t\tDE LA TORRE","cant":2},
+{"idRegSujeto":2,"tipoSujeto":"Demandado/accionado ","esEmplazado":true,"identificacion":"900000000","nombreRazonSocial":"EMPRESA INVENTADA SAS\r\n\t\t\t\t\t","cant":2}
+],"paginacion":{"cantidadRegistros":2,"registrosPagina":40,"cantidadPaginas":1,"pagina":1}}

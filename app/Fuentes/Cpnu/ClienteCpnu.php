@@ -1,0 +1,159 @@
+<?php
+
+namespace App\Fuentes\Cpnu;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Http;
+
+/**
+ * Cliente de la Consulta de Procesos Nacional Unificada (Rama Judicial).
+ * Solo habla con la fuente; no toca la base de datos.
+ */
+class ClienteCpnu
+{
+    private bool $hizoPeticion = false;
+
+    /** @return list<ProcesoCpnu> */
+    public function buscarPorRadicado(string $radicado23): array
+    {
+        $procesos = [];
+        $pagina = 1;
+        do {
+            $r = $this->pedir('/Procesos/Consulta/NumeroRadicacion', [
+                'numero' => $radicado23, 'SoloActivos' => 'false', 'pagina' => $pagina,
+            ], vacioEn404: true);
+            if ($r === null) {
+                return $procesos;
+            }
+            foreach ($r['procesos'] ?? [] as $p) {
+                $procesos[] = ProcesoCpnu::desdeArray($p);
+            }
+            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
+            $pagina++;
+        } while ($pagina <= $total);
+
+        return $procesos;
+    }
+
+    public function detalle(int $idProceso): DetalleCpnu
+    {
+        return $this->formato(fn () => DetalleCpnu::desdeArray($this->pedir("/Proceso/Detalle/{$idProceso}")));
+    }
+
+    /** @return list<SujetoCpnu> */
+    public function sujetos(int $idProceso): array
+    {
+        $out = [];
+        $pagina = 1;
+        do {
+            $r = $this->pedir("/Proceso/Sujetos/{$idProceso}", ['pagina' => $pagina]);
+            $out = array_merge($out, $this->formato(
+                fn () => array_map(SujetoCpnu::desdeArray(...), $r['sujetos'] ?? [])
+            ));
+            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
+            $pagina++;
+        } while ($pagina <= $total);
+
+        return $out;
+    }
+
+    /**
+     * Actuaciones nuevas (la fuente las da en orden descendente, 40 por página).
+     * Con $ultimoIdConocido se detiene al verlo y no lo incluye; con null trae todas.
+     *
+     * @return list<ActuacionCpnu> en orden cronológico ascendente
+     */
+    public function actuacionesHasta(int $idProceso, ?int $ultimoIdConocido): array
+    {
+        $nuevas = [];
+        $pagina = 1;
+        do {
+            $r = $this->pedir("/Proceso/Actuaciones/{$idProceso}", ['pagina' => $pagina]);
+            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
+            foreach ($r['actuaciones'] ?? [] as $a) {
+                $act = $this->formato(fn () => ActuacionCpnu::desdeArray($a));
+                if ($ultimoIdConocido !== null && $act->idRegActuacion === $ultimoIdConocido) {
+                    return array_reverse($nuevas);
+                }
+                $nuevas[] = $act;
+            }
+            $pagina++;
+        } while ($pagina <= $total);
+
+        return array_reverse($nuevas);
+    }
+
+    /** Convierte errores de estructura inesperada en ErrorFuente(formato). */
+    private function formato(callable $f): mixed
+    {
+        try {
+            return $f();
+        } catch (ErrorFuente $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'Respuesta de CPNU con estructura inesperada: '.$e->getMessage(), 'cpnu', $e);
+        }
+    }
+
+    /**
+     * @return array<string, mixed>|null null solo si $vacioEn404 y la fuente dice "No se encontraron"
+     */
+    private function pedir(string $ruta, array $query = [], bool $vacioEn404 = false): ?array
+    {
+        $reintentos = (int) config('fuentes.cpnu.reintentos', 2);
+        $espera = (int) config('fuentes.cpnu.reintento_ms', 500);
+        $this->pausar();
+
+        for ($intento = 0; ; $intento++) {
+            $reintentable = true;
+            try {
+                $resp = Http::baseUrl(config('fuentes.cpnu.base'))
+                    ->connectTimeout((int) config('fuentes.cpnu.timeout_conexion'))
+                    ->timeout((int) config('fuentes.cpnu.timeout'))
+                    ->withUserAgent((string) config('fuentes.cpnu.user_agent'))
+                    ->acceptJson()
+                    ->get($ruta, $query);
+                $error = null;
+            } catch (ConnectionException $e) {
+                $resp = null;
+                $error = new ErrorFuente(ErrorFuente::RED, 'No se pudo conectar con CPNU: '.$e->getMessage(), 'cpnu', $e);
+            }
+
+            if ($resp instanceof Response) {
+                if ($resp->successful()) {
+                    return $this->decodificar($resp);
+                }
+                if ($vacioEn404 && $resp->status() === 404 && str_contains($resp->body(), 'No se encontraron')) {
+                    return null;
+                }
+                $error = new ErrorFuente(ErrorFuente::HTTP, "CPNU respondió HTTP {$resp->status()} en {$ruta}");
+                $reintentable = $resp->status() >= 500;
+            }
+
+            if (! $reintentable || $intento >= $reintentos) {
+                throw $error;
+            }
+            usleep($espera * (3 ** $intento) * 1000);
+        }
+    }
+
+    private function decodificar(Response $resp): array
+    {
+        $json = json_decode($resp->body(), true);
+        if (! is_array($json)) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'CPNU devolvió una respuesta que no es JSON válido.');
+        }
+
+        return $json;
+    }
+
+    private function pausar(): void
+    {
+        $ms = (int) config('fuentes.cpnu.pausa_ms', 0);
+        if ($this->hizoPeticion && $ms > 0) {
+            usleep($ms * 1000);
+        }
+        $this->hizoPeticion = true;
+    }
+}

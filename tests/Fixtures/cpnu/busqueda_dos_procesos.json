@@ -1,0 +1,4 @@
+{"tipoConsulta":"NumeroRadicacion","procesos":[
+{"idProceso":900001,"idConexion":1,"llaveProceso":"05001310300120240000100","fechaProceso":"2024-02-01T00:00:00","fechaUltimaActuacion":"2026-05-19T00:00:00","despacho":"JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN                ","departamento":"ANTIOQUIA","sujetosProcesales":"Demandante: Ana Ficticia | Demandado: Empresa Inventada SAS","esPrivado":false,"cantFilas":2},
+{"idProceso":900002,"idConexion":2,"llaveProceso":"05001310300120240000100","fechaProceso":"2024-02-01T00:00:00","fechaUltimaActuacion":null,"despacho":"TRIBUNAL SUPERIOR DE MEDELLIN - SALA CIVIL  ","departamento":"ANTIOQUIA","sujetosProcesales":"Demandante: Ana Ficticia","esPrivado":true,"cantFilas":2}
+],"parametros":{},"paginacion":{"cantidadRegistros":2,"registrosPagina":20,"cantidadPaginas":1,"pagina":1,"paginas":null}}
