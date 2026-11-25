@@ -27,7 +27,7 @@
 1. **Dos autos del mismo radicado el mismo día** (y dos "Fijacion Estado" el mismo día) → ambos se guardan con su fecha de fijación. Prueba en Task 5 y Task 6.
 2. **Estado subido la tarde anterior** (subida 18‑may, fijación 19‑may) → `fecha_fijacion` = 19‑may; nunca 18‑may. Prueba en Task 5.
 3. **Un radicado con varios procesos en CPNU** (juzgado + tribunal) y **PDF del portal de otro despacho** → instancias separadas; el PDF se asigna a la terminación/despacho correcto o queda `por_revisar`. Pruebas en Task 6.
-4. **CPNU caído, timeout, HTML del portal cambió o JSON inesperado** → la revisión queda registrada como error, no se borra ni corrompe nada, el cortacircuito abre tras N fallos y avisa al superadministrador. Pruebas en Tasks 2, 3 y 7.
+4. **CPNU caído, timeout, HTML del portal cambió o JSON inesperado** → la revisión queda registrada como error, no se borra ni corrompe nada; tras 5 minutos de fallos se abre un incidente y se avisa a todos los usuarios activos (en horario hábil). Pruebas en Tasks 2, 3 y 7.
 5. **Dos ejecuciones simultáneas del recolector** (cron + manual) → no duplican filas (únicos en BD + `withoutOverlapping`). Prueba en Task 7.
 
 ---
@@ -56,6 +56,16 @@
 - [ ] Tests con `Http::fake`: varias páginas de actuaciones y corte al encontrar el id conocido; dos procesos para un radicado; nombres con `\r\n\t`; 500 dos veces y luego 200; JSON roto → `ErrorFuente(formato)`; timeout.
 - [ ] Implementar; commit `feat: cliente de Consulta de Procesos (CPNU)`.
 
+### Task 2b: Documentos de actuaciones en CPNU (verificado 2026-11-25 desde el hosting)
+
+**Files:** Modify `app/Fuentes/Cpnu/ClienteCpnu.php`; Create `app/Fuentes/Cpnu/DocumentoCpnu.php`; Test `tests/Unit/Fuentes/ClienteCpnuTest.php` (+ fixture sintético)
+
+**Interfaces — Produces:**
+- `ClienteCpnu::documentosActuacion(int $idRegActuacion): array<DocumentoCpnu>` — `GET /Proceso/DocumentosActuacion/{idRegActuacion}` devuelve una **lista** de objetos con `idRegDocumento, idConexion, consActuacion, guidDocumento_SXXIW, nombre, descripcion, tipo, fechaCarga`. 404 o lista vacía → `[]`.
+- `ClienteCpnu::urlDescarga(int $idRegDocumento): string` = `{base}/Descarga/Documento/{idRegDocumento}` (responde `application/pdf`). **No se descarga el PDF** en la recolección; solo se guarda el enlace.
+- Procesos privados: si `sujetosProcesales` o `despacho` contienen `PROCESO PRIVADO`, `ProcesoCpnu::esPrivado` = true (además del campo `esPrivado`).
+- [ ] Tests con `Http::fake` (lista con 2 documentos, lista vacía, 404, formato inválido); commit `feat: documentos de actuaciones en CPNU`.
+
 ### Task 3: Cliente del portal de Publicaciones Procesales
 
 **Files:** Create `app/Fuentes/Portal/{ClientePortal,ResultadoPortal,ParserPortal}.php`; Test `tests/Unit/Fuentes/{ParserPortalTest,ClientePortalTest}.php`, fixtures `tests/Fixtures/portal/{busqueda_p1.html,busqueda_p2.html,vista.html,vista_solo_imagenes.html}` (estructura real, datos inventados)
@@ -71,9 +81,9 @@
 
 ### Task 4: Tablas y modelos de datos públicos
 
-**Files:** Create migraciones `create_sujetos_table`, `create_actuaciones_table`, `create_publicaciones_table`, `create_actuacion_publicacion_table`, `create_revisiones_table`, `create_estado_fuentes_table`; modelos `Sujeto`, `Actuacion`, `Publicacion`, `Revision`, `EstadoFuente`; Modify `Instancia` (relaciones; guarda que impida guardar sin `cod_despacho`), `Caso` (relaciones); Test `tests/Feature/Recoleccion/ModelosTest.php`
+**Files:** Create migraciones `create_sujetos_table`, `create_actuaciones_table`, `create_publicaciones_table`, `create_actuacion_publicacion_table`, `create_revisiones_table`, `create_documentos_table`, `create_incidentes_fuente_table`, `create_estado_fuentes_table`; modelos `Sujeto`, `Actuacion`, `Publicacion`, `Revision`, `EstadoFuente`; Modify `Instancia` (relaciones; guarda que impida guardar sin `cod_despacho`), `Caso` (relaciones); Test `tests/Feature/Recoleccion/ModelosTest.php`
 
-**Interfaces — Produces:** columnas exactas del spec §6.3 para `sujetos`, `actuaciones`, `publicaciones`, `actuacion_publicacion` (`confianza` `alta|por_revisar`), `revisiones` (`fuente`, `caso_id`, `inicio`, `duracion_ms`, `resultado` `ok|error|sin_cambios`, `error_tipo`, `error_mensaje` truncado a 500); `estado_fuentes` (`fuente` única, `fallos_consecutivos`, `abierto_hasta`, `ultimo_error`, `alerta_enviada_at`). Además `instancias.solo_portal` (bool). Índices únicos en `cpnu_id_reg_actuacion`, `portal_file_entry_id`, `cpnu_id_reg_sujeto`.
+**Interfaces — Produces:** columnas exactas del spec §6.3 para `sujetos`, `actuaciones`, `publicaciones`, `actuacion_publicacion` (`confianza` `alta|por_revisar`), `revisiones` (`fuente`, `caso_id`, `inicio`, `duracion_ms`, `resultado` `ok|error|sin_cambios`, `error_tipo`, `error_mensaje` truncado a 500); `estado_fuentes` (`fuente` única, `fallos_consecutivos`, `abierto_hasta`, `ultimo_error`, `alerta_enviada_at`). Además `instancias.solo_portal` (bool). `documentos`: `actuacion_id`, `cpnu_id_reg_documento` (único), `nombre`, `descripcion`, `tipo`, `fecha_carga`, `url_descarga`. `incidentes_fuente`: `fuente`, `inicio_at`, `fin_at` (null mientras dure), `duracion_segundos`, `ultimo_error`, `aviso_caida_enviado_at`, `aviso_restablecimiento_enviado_at`, `usuarios_avisados`. Índices únicos en `cpnu_id_reg_actuacion`, `portal_file_entry_id`, `cpnu_id_reg_sujeto`.
 - [ ] Tests: únicos impiden duplicados; `Instancia` sin `cod_despacho` → excepción; relaciones.
 - [ ] Commit `feat: tablas de sujetos, actuaciones, publicaciones y revisiones`.
 
@@ -92,20 +102,25 @@
 
 **Files:** Create `app/Recoleccion/{ReconciliadorCaso,ResultadoRecoleccion}.php`, `app/Events/{InstanciaNueva,ActuacionNueva,PublicacionNueva,ActuacionActualizada}.php`; Test `tests/Feature/Recoleccion/ReconciliadorCasoTest.php`
 
-**Interfaces — Consumes:** Tasks 2–5. **Produces:** `ReconciliadorCaso::recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal): ResultadoRecoleccion` — para cada radicado completo seguido del caso: CPNU (crear instancias nuevas con Detalle+Sujetos; actuaciones nuevas hasta la última conocida si cambió `fechaUltimaActuacion` o pasaron >24 h; sujetos/detalle 1 vez al día); portal (publicaciones nuevas, `urlPdf`, clasificación, asignación a instancia por radicado completo en título/extracto o forma corta `2024-00001-03` + despacho; si ambiguo `por_revisar`); recalcula fijación y vínculos de las instancias tocadas; marca `solo_portal` si CPNU no devuelve procesos; emite eventos solo por filas **nuevas** (y `ActuacionActualizada` si una `por_confirmar` obtiene fecha). Todo idempotente: correr dos veces seguidas no crea ni emite nada nuevo.
+**Interfaces — Consumes:** Tasks 2–5. **Produces:** `ReconciliadorCaso::recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal): ResultadoRecoleccion` — para cada radicado completo seguido del caso: CPNU (crear instancias nuevas con Detalle+Sujetos; actuaciones nuevas hasta la última conocida si cambió `fechaUltimaActuacion` o pasaron >24 h; sujetos/detalle 1 vez al día); portal (publicaciones nuevas, `urlPdf`, clasificación, asignación a instancia por radicado completo en título/extracto o forma corta `2024-00001-03` + despacho; si ambiguo `por_revisar`); para cada actuación nueva con `conDocumentos=true` pide `documentosActuacion` y guarda sus enlaces (vínculo **seguro**, origen CPNU); recalcula fijación y vínculos portal↔actuación de las instancias tocadas (el vínculo por portal solo se usa cuando la actuación no tiene documento en CPNU); marca `solo_portal` si CPNU no devuelve procesos; emite eventos solo por filas **nuevas** (y `ActuacionActualizada` si una `por_confirmar` obtiene fecha). Todo idempotente: correr dos veces seguidas no crea ni emite nada nuevo.
 - [ ] Tests con clientes falsos (dobles de prueba): radicado con 2 procesos → 2 instancias; dos autos mismo día → 2 actuaciones + 2 eventos; segunda corrida → 0 eventos; PDF con forma corta de otra terminación → asignado a esa instancia; PDF sin radicado identificable → `por_revisar`; CPNU vacío → `solo_portal`; error de CPNU → se guarda lo del portal y se reporta el error.
 - [ ] Commit `feat: reconciliación de un caso con CPNU y el portal`.
 
-### Task 7: Orquestación, cortesía y cortacircuito
+### Task 7: Orquestación, monitor de disponibilidad y avisos de caída
 
-**Files:** Create `app/Recoleccion/{PlanificadorRecoleccion,Cortacircuito}.php`, `app/Jobs/RecolectarLote.php`, `app/Console/Commands/Recolectar.php`, `app/Notifications/FuenteCaida.php`; Modify `routes/console.php` (schedule), `config/fuentes.php`; Test `tests/Feature/Recoleccion/OrquestacionTest.php`
+**Files:** Create `app/Recoleccion/{PlanificadorRecoleccion,MonitorDisponibilidad,HorarioComunicaciones}.php`, `app/Jobs/RecolectarLote.php`, `app/Console/Commands/{Recolectar,VerificarFuentes}.php`, `app/Notifications/{FuenteCaida,FuenteRestablecida}.php`, `app/Models/IncidenteFuente.php`; Modify `routes/console.php`, `config/fuentes.php`, layout de la app (franja de aviso); Test `tests/Feature/Recoleccion/{OrquestacionTest,MonitorDisponibilidadTest}.php`
+
+**Decisiones del dueño (2026-11-25):** las **revisiones corren siempre** (todos los días, todas las horas); la caída se **confirma tras 5 minutos** de fallos (5 verificaciones fallidas seguidas, una por minuto); el restablecimiento se confirma con 2 verificaciones exitosas seguidas; **correos y comunicaciones solo en días hábiles de 07:00 a 19:00 (Bogotá)**; los avisos van a **todos los usuarios activos** (todas las organizaciones y la plataforma); se guarda cada caída con su duración. Tráfico normal alto de la Rama: 08:00, 14:00 y 16:00 (los juzgados publican de 08:00 a 16:00).
 
 **Interfaces — Produces:**
-- Schedule: en días hábiles (Task 1) cada hora 07:00–18:00 y 20:00 hora Bogotá (configurable), `RecolectarLote` por lotes de 25 casos con seguimiento activo, `withoutOverlapping`; cada caso registra una fila en `revisiones` por fuente.
-- `Cortacircuito`: tras N=5 fallos consecutivos de una fuente, abierto 30 min (se salta esa fuente); al abrir por primera vez envía `FuenteCaida` a superadministradores activos; al recuperarse, aviso de restablecimiento (una vez).
-- Comando `procesalia:recolectar {radicado?} {--fuente=cpnu|portal|ambas}` para correr a mano (usa `sinAislamiento()` explícito).
-- [ ] Tests: festivo/fin de semana no encola; lote de 60 casos → 3 jobs; cortacircuito abre en el 5.º fallo, avisa una vez, se cierra tras éxito y avisa restablecimiento; dos ejecuciones simultáneas no duplican (únicos + lock).
-- [ ] Commit `feat: orquestación del recolector con cortacircuito`.
+- `procesalia:verificar-fuentes` cada minuto (schedule, sin `withoutOverlapping` largo; timeout 20 s por fuente): consulta liviana a CPNU (búsqueda de un radicado de control configurable) y al portal (búsqueda de un radicado de control). `MonitorDisponibilidad` lleva `fallos_consecutivos`/`exitos_consecutivos` en `estado_fuentes`; al 5.º fallo abre `IncidenteFuente` (inicio = primer fallo); con 2 éxitos lo cierra (fin, duración).
+- Avisos: al abrir y al cerrar un incidente se encolan `FuenteCaida` / `FuenteRestablecida` para todos los usuarios activos, **solo si `HorarioComunicaciones::permitido(ahora)`** (día hábil de Task 1 y 07:00–19:00). Si un incidente abre fuera de horario y sigue abierto al iniciar el horario, el aviso de caída sale a las 07:00 del siguiente día hábil; si abrió y cerró fuera de horario, no se envían correos (solo queda en el historial). El restablecimiento solo se avisa si se avisó la caída. Envío por la cola en tandas (configurable, p. ej. 50 por minuto) para no superar el límite del SMTP.
+- Mientras una fuente tenga incidente abierto: el recolector la salta y todos los usuarios ven una franja en el panel ("Consulta de Procesos no responde desde las 10:42"). Al cerrarse, se encola una **recolección completa inmediata** de esa fuente.
+- Recolección: cada hora (configurable) **todos los días**, lotes de 25 casos con seguimiento activo, `withoutOverlapping`; cada caso registra `revisiones` por fuente.
+- Comando `procesalia:recolectar {radicado?} {--fuente=cpnu|portal|ambas}`.
+- Superadministrador: historial de incidentes (fuente, inicio, fin, duración, usuarios avisados) en `/plataforma/recolector` (Task 8).
+- [ ] Tests: 4 fallos no abren incidente, el 5.º sí (inicio = primer fallo); 2 éxitos cierran con duración correcta; caída en día hábil 10:00 → aviso inmediato a todos los usuarios activos (no a desactivados); caída sábado → sin correo; caída a las 05:00 que sigue a las 07:00 de un día hábil → aviso a las 07:00; caída 20:00–23:00 → sin correos, incidente guardado; restablecimiento sin aviso de caída previo → sin correo; mientras hay incidente, el lote salta esa fuente; al cerrar se encola recolección completa; recolección corre en fin de semana; dos ejecuciones simultáneas no duplican.
+- [ ] Commit `feat: monitor de disponibilidad de la Rama Judicial y orquestación`.
 
 ### Task 8: Ficha del caso y estado del recolector
 

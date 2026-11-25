@@ -98,6 +98,13 @@ Observaciones clave del caso de prueba:
 - La fecha/hora de **audiencia** solo aparece en el texto de la `anotacion`
   ("Fíjese el día CUATRO (04) DE AGOSTO … A LAS 09:00 A.M.").
 
+
+**Actualización 2026-11-25 (verificado desde el hosting):**
+- CPNU entrega los documentos de cada actuación: `GET /Proceso/DocumentosActuacion/{idRegActuacion}` (lista con `idRegDocumento, nombre, descripcion, tipo, fechaCarga`) y el PDF en `GET /Descarga/Documento/{idRegDocumento}` (`application/pdf`). Es la fuente preferida del vínculo PDF↔actuación (seguro); el portal complementa (número de estado, fecha de fijación, actuaciones sin documento en CPNU).
+- Procesos privados en CPNU aparecen con el texto `--- [ PROCESO PRIVADO ] ---`.
+- Portal: paginación con `delta` y `start` (`start=1,2,...` = número de página); cada resultado `li.list-group-item` contiene `h4 > a` (título y enlace de vista), `h6` (autor y "el día dd-mmm-yyyy H:MM") y `h6.search-document-content` (extracto); el total aparece como "N resultados". Una búsqueda genérica (p. ej. "ESTADO") puede tardar más de 60 s: siempre buscar por radicado.
+- Disponibilidad (decisión del dueño): verificación cada minuto, caída confirmada a los 5 minutos, avisos a todos los usuarios activos solo en días hábiles 07:00–19:00, historial de caídas con duración.
+
 ### 4.2 Portal de Publicaciones Procesales (Liferay, HTML)
 
 Búsqueda: `https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q={rad}&delta=N`.
