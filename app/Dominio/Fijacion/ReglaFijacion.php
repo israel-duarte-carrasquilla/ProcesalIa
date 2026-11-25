@@ -82,9 +82,13 @@ final class ReglaFijacion
             }
         }
 
+        // Todas las candidatas (incluso las descartadas abajo) sirven para saber si
+        // fechaInicial/fechaFinal son solo el eco de una fijación y no un término.
+        $candidatas = array_map('strval', array_keys($fechas));
+
         $dictado = self::dia($actuacion->fechaActuacion);
         $fechas = array_values(array_filter(
-            array_map('strval', array_keys($fechas)),
+            $candidatas,
             fn (string $f) => $dictado === null || $f >= $dictado,
         ));
 
@@ -100,7 +104,7 @@ final class ReglaFijacion
             ResultadoFijacion::ORIGEN_CPNU,
             $this->numeroEstado($fecha, $publicaciones),
             count($fechas) > 1,
-            ...$this->termino($actuacion, $fechas),
+            ...$this->termino($actuacion, $candidatas),
         );
     }
 

@@ -170,6 +170,21 @@ class FijacionTest extends TestCase
         $this->assertFalse($r[1]->ambigua);
     }
 
+    public function test_fijacion_descartada_tampoco_se_toma_como_termino(): void
+    {
+        $r = (new CalculadoraFijacion())->calcular([
+            $this->act(1, 'Auto Fija Fecha', '2026-05-16', '2026-05-16', '2026-05-15', '2026-05-15'),
+            $this->act(3, 'Fijacion Estado', 'x', '2026-05-16', '2026-05-15', '2026-05-15'),
+            $this->act(4, 'Fijacion Estado', 'x', '2026-05-16', '2026-05-19', '2026-05-19'),
+        ], [])->resultados;
+
+        $this->assertSame('2026-05-19', $r[1]->fecha);
+        $this->assertSame(ResultadoFijacion::ORIGEN_CPNU, $r[1]->origen);
+        $this->assertFalse($r[1]->ambigua);
+        $this->assertNull($r[1]->terminoInicial);
+        $this->assertNull($r[1]->terminoFinal);
+    }
+
     public function test_ambigua_no_toma_como_termino_una_fecha_de_fijacion_candidata(): void
     {
         $r = (new CalculadoraFijacion())->calcular([
