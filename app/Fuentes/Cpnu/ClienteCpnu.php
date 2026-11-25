@@ -102,6 +102,30 @@ class ClienteCpnu
         return new ResultadoActuaciones(array_reverse($nuevas), $encontro);
     }
 
+    /**
+     * Documentos (PDF) de una actuación; 404 o lista vacía => [].
+     *
+     * @return list<DocumentoCpnu>
+     */
+    public function documentosActuacion(int $idRegActuacion): array
+    {
+        $r = $this->pedir("/Proceso/DocumentosActuacion/{$idRegActuacion}", vacioEn404: true, textoVacio: null);
+        if ($r === null || $r === []) {
+            return [];
+        }
+        if (! array_is_list($r)) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'CPNU devolvió documentos que no son una lista.');
+        }
+
+        return $this->formato(fn () => array_map(DocumentoCpnu::desdeArray(...), $r));
+    }
+
+    /** URL de descarga del PDF (application/pdf); no hace ninguna petición. */
+    public function urlDescarga(int $idRegDocumento): string
+    {
+        return rtrim((string) config('fuentes.cpnu.base'), '/')."/Descarga/Documento/{$idRegDocumento}";
+    }
+
     /** Total de páginas (mínimo 1) con tope duro configurable. */
     private function totalPaginas(array $r): int
     {
@@ -126,9 +150,9 @@ class ClienteCpnu
     }
 
     /**
-     * @return array<string, mixed>|null null solo si $vacioEn404 y la fuente dice "No se encontraron"
+     * @return array<int|string, mixed>|null null solo si $vacioEn404 y la fuente responde 404 (con $textoVacio, si se da)
      */
-    private function pedir(string $ruta, array $query = [], bool $vacioEn404 = false): ?array
+    private function pedir(string $ruta, array $query = [], bool $vacioEn404 = false, ?string $textoVacio = 'No se encontraron'): ?array
     {
         $reintentos = (int) config('fuentes.cpnu.reintentos', 2);
         $espera = (int) config('fuentes.cpnu.reintento_ms', 500);
@@ -153,7 +177,8 @@ class ClienteCpnu
                 if ($resp->successful()) {
                     return $this->decodificar($resp);
                 }
-                if ($vacioEn404 && $resp->status() === 404 && str_contains($resp->body(), 'No se encontraron')) {
+                if ($vacioEn404 && $resp->status() === 404
+                    && ($textoVacio === null || str_contains($resp->body(), $textoVacio))) {
                     return null;
                 }
                 $error = new ErrorFuente(ErrorFuente::HTTP, "CPNU respondió HTTP {$resp->status()} en {$ruta}");

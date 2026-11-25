@@ -313,4 +313,61 @@ class ClienteCpnuTest extends TestCase
         $this->expectException(ErrorFuente::class);
         \App\Fuentes\Cpnu\Normaliza::fecha('2026-02-31T00:00:00');
     }
+
+    public function test_documentos_de_actuacion_devuelve_lista_normalizada(): void
+    {
+        Http::fake(['*/Proceso/DocumentosActuacion/555' => $this->resp('documentos_actuacion')]);
+
+        $d = app(ClienteCpnu::class)->documentosActuacion(555);
+
+        $this->assertCount(2, $d);
+        $this->assertSame(7001, $d[0]->idRegDocumento);
+        $this->assertSame('AUTO ADMITE DEMANDA.pdf', $d[0]->nombre);
+        $this->assertSame('Auto que admite la demanda', $d[0]->descripcion);
+        $this->assertSame('pdf', $d[0]->tipo);
+        $this->assertSame('2026-05-19', $d[0]->fechaCarga);
+        $this->assertNull($d[1]->descripcion);
+        $this->assertNull($d[1]->tipo);
+        $this->assertNull($d[1]->fechaCarga);
+    }
+
+    public function test_documentos_de_actuacion_lista_vacia_y_404(): void
+    {
+        Http::fake(['*' => Http::response('[]', 200, ['Content-Type' => 'application/json'])]);
+        $this->assertSame([], app(ClienteCpnu::class)->documentosActuacion(1));
+
+        Http::fake(['*' => Http::response('', 404)]);
+        $this->assertSame([], app(ClienteCpnu::class)->documentosActuacion(1));
+    }
+
+    public function test_documentos_de_actuacion_formato_invalido(): void
+    {
+        Http::fake(['*' => Http::response('{"a":1}', 200, ['Content-Type' => 'application/json'])]);
+        try {
+            app(ClienteCpnu::class)->documentosActuacion(1);
+            $this->fail('Debía lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+        }
+
+        Http::fake(['*' => Http::response('[{"nombre":"x"}]', 200, ['Content-Type' => 'application/json'])]);
+        $this->expectException(ErrorFuente::class);
+        app(ClienteCpnu::class)->documentosActuacion(1);
+    }
+
+    public function test_url_descarga_no_hace_peticiones(): void
+    {
+        Http::fake();
+        $this->assertSame(self::BASE.'/Descarga/Documento/7001', app(ClienteCpnu::class)->urlDescarga(7001));
+        Http::assertNothingSent();
+    }
+
+    public function test_proceso_privado_por_texto(): void
+    {
+        $base = ['idProceso' => 1, 'llaveProceso' => 'x', 'despacho' => 'JUZGADO 1', 'esPrivado' => false];
+        $this->assertFalse(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Demandante: A'])->esPrivado);
+        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Proceso  Privado'])->esPrivado);
+        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray(['despacho' => 'proceso privado'] + $base)->esPrivado);
+        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray(['esPrivado' => true] + $base)->esPrivado);
+    }
 }

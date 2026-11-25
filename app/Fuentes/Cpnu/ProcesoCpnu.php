@@ -18,16 +18,22 @@ final class ProcesoCpnu
 
     public static function desdeArray(array $p): self
     {
+        $sujetos = Normaliza::texto($p['sujetosProcesales'] ?? null);
+        $despacho = (string) Normaliza::texto($p['despacho'] ?? '');
+        $privado = (bool) ($p['esPrivado'] ?? false)
+            || stripos((string) $sujetos, 'PROCESO PRIVADO') !== false
+            || stripos($despacho, 'PROCESO PRIVADO') !== false;
+
         return new self(
             (int) $p['idProceso'],
             isset($p['idConexion']) ? (int) $p['idConexion'] : null,
             (string) Normaliza::texto($p['llaveProceso'] ?? ''),
             Normaliza::fecha($p['fechaProceso'] ?? null),
             Normaliza::fecha($p['fechaUltimaActuacion'] ?? null),
-            (string) Normaliza::texto($p['despacho'] ?? ''),
+            $despacho,
             Normaliza::texto($p['departamento'] ?? null),
-            Normaliza::texto($p['sujetosProcesales'] ?? null),
-            (bool) ($p['esPrivado'] ?? false),
+            $sujetos,
+            $privado,
         );
     }
 }
