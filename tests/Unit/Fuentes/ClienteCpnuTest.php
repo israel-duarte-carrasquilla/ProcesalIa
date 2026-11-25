@@ -4,6 +4,8 @@ namespace Tests\Unit\Fuentes;
 
 use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Cpnu\ErrorFuente;
+use App\Fuentes\Cpnu\Normaliza;
+use App\Fuentes\Cpnu\ProcesoCpnu;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -308,10 +310,10 @@ class ClienteCpnuTest extends TestCase
         } catch (ErrorFuente $e) {
             $this->assertSame('formato', $e->tipo);
         }
-        $this->assertNull(\App\Fuentes\Cpnu\Normaliza::fecha('  '));
-        $this->assertNull(\App\Fuentes\Cpnu\Normaliza::fecha(null));
+        $this->assertNull(Normaliza::fecha('  '));
+        $this->assertNull(Normaliza::fecha(null));
         $this->expectException(ErrorFuente::class);
-        \App\Fuentes\Cpnu\Normaliza::fecha('2026-02-31T00:00:00');
+        Normaliza::fecha('2026-02-31T00:00:00');
     }
 
     public function test_documentos_de_actuacion_devuelve_lista_normalizada(): void
@@ -365,9 +367,21 @@ class ClienteCpnuTest extends TestCase
     public function test_proceso_privado_por_texto(): void
     {
         $base = ['idProceso' => 1, 'llaveProceso' => 'x', 'despacho' => 'JUZGADO 1', 'esPrivado' => false];
-        $this->assertFalse(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Demandante: A'])->esPrivado);
-        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Proceso  Privado'])->esPrivado);
-        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray(['despacho' => 'proceso privado'] + $base)->esPrivado);
-        $this->assertTrue(\App\Fuentes\Cpnu\ProcesoCpnu::desdeArray(['esPrivado' => true] + $base)->esPrivado);
+        $this->assertFalse(ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Demandante: A'])->esPrivado);
+        $this->assertTrue(ProcesoCpnu::desdeArray($base + ['sujetosProcesales' => 'Proceso  Privado'])->esPrivado);
+        $this->assertTrue(ProcesoCpnu::desdeArray(['despacho' => 'proceso privado'] + $base)->esPrivado);
+        $this->assertTrue(ProcesoCpnu::desdeArray(['esPrivado' => true] + $base)->esPrivado);
+    }
+
+    public function test_cambio_de_estructura_en_la_busqueda_es_error_de_formato(): void
+    {
+        Http::fake(['*' => Http::response(['procesos' => [5, 'x'], 'paginacion' => ['cantidadPaginas' => 1]], 200)]);
+
+        try {
+            app(ClienteCpnu::class)->buscarPorRadicado('05001310300120240000100');
+            $this->fail('Se esperaba ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+        }
     }
 }

@@ -15,8 +15,8 @@ use InvalidArgumentException;
  */
 class SondaFuentes
 {
-    /** @return string|null null si la fuente respondió; si no, "tipo: mensaje" */
-    public function probar(string $fuente): ?string
+    /** @return ErrorFuente|null null si la fuente respondió; si no, el error (con httpStatus si lo hubo) */
+    public function probar(string $fuente): ?ErrorFuente
     {
         if (! in_array($fuente, MonitorDisponibilidad::FUENTES, true)) {
             throw new InvalidArgumentException("Fuente desconocida: {$fuente}");
@@ -37,7 +37,7 @@ class SondaFuentes
 
             return null;
         } catch (ErrorFuente $e) {
-            return "{$e->tipo}: {$e->getMessage()}";
+            return $e;
         } finally {
             config(["fuentes.{$fuente}" => $previa]);
         }

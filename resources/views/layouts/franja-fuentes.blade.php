@@ -14,7 +14,7 @@
                         : 'el '.$inicio->format('d/m/Y').' a las '.$inicio->format('H:i');
                 @endphp
                 <p>
-                    <strong>{{ \App\Recoleccion\MonitorDisponibilidad::nombre($incidente['fuente']) }} no responde desde {{ $desde }}.</strong>
+                    <strong>{{ \App\Recoleccion\MonitorDisponibilidad::sujeto($incidente['fuente']) }} {{ \App\Recoleccion\MonitorDisponibilidad::verbo($incidente['fuente'], 'no responde', 'no responden') }} desde {{ $desde }}.</strong>
                     Es un servicio de la Rama Judicial, no de ProcesalIA. Seguimos verificando y nos pondremos al día automáticamente.
                 </p>
             @endforeach

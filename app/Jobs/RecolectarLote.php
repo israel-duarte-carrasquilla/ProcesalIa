@@ -25,7 +25,11 @@ class RecolectarLote implements ShouldQueue
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
      */
-    public function __construct(public array $casoIds, public array $fuentes) {}
+    public function __construct(public array $casoIds, public array $fuentes)
+    {
+        // Cola propia: un lote largo no frena los correos (worker aparte, ver docs/runbook.md §8).
+        $this->onQueue((string) config('fuentes.recoleccion.cola', 'recoleccion'));
+    }
 
     public function handle(PlanificadorRecoleccion $planificador): void
     {

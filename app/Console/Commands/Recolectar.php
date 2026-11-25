@@ -25,7 +25,7 @@ class Recolectar extends Command
 
         $radicado = $this->argument('radicado');
         if ($radicado === null) {
-            $lotes = $planificador->despacharLotes($fuentes);
+            $lotes = $planificador->despacharProgramada($fuentes);
             $this->info("Lotes encolados: {$lotes}.");
 
             return self::SUCCESS;

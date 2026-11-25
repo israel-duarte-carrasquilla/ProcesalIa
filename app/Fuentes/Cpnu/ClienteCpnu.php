@@ -27,9 +27,8 @@ class ClienteCpnu
                 return $procesos;
             }
             $lista = $r['procesos'] ?? [];
-            foreach ($lista as $p) {
-                $procesos[] = ProcesoCpnu::desdeArray($p);
-            }
+            // Un cambio de estructura de la fuente es un error de formato, no un fallo interno.
+            $procesos = [...$procesos, ...$this->formato(fn () => array_map(fn ($p) => ProcesoCpnu::desdeArray($p), $lista))];
             if ($lista === []) {
                 break;
             }
@@ -181,7 +180,7 @@ class ClienteCpnu
                     && ($textoVacio === null || str_contains($resp->body(), $textoVacio))) {
                     return null;
                 }
-                $error = new ErrorFuente(ErrorFuente::HTTP, "CPNU respondió HTTP {$resp->status()} en {$ruta}");
+                $error = new ErrorFuente(ErrorFuente::HTTP, "CPNU respondió HTTP {$resp->status()} en {$ruta}", httpStatus: $resp->status());
                 $reintentable = $resp->status() >= 500;
             }
 

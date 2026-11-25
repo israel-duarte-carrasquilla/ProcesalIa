@@ -21,7 +21,9 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
@@ -191,6 +193,40 @@ class OrquestacionTest extends TestCase
         Event::assertDispatchedTimes(ActuacionNueva::class, 1);
     }
 
+    // ------------------------------------------------------------------ cola propia y atraso
+
+    public function test_los_lotes_van_a_la_cola_recoleccion(): void
+    {
+        Queue::fake();
+        $this->caso();
+
+        $this->artisan('procesalia:recolectar')->assertSuccessful();
+
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class);
+        $this->assertSame('recoleccion', config('fuentes.recoleccion.cola'));
+    }
+
+    public function test_si_quedan_lotes_pendientes_de_la_corrida_anterior_no_encola_y_avisa(): void
+    {
+        config(['queue.default' => 'database']);
+        Queue::fake();
+        Log::spy();
+        $this->caso();
+        foreach ([1, 2] as $i) {
+            DB::table('jobs')->insert(['queue' => 'recoleccion', 'payload' => '{}', 'attempts' => 0, 'available_at' => time(), 'created_at' => time()]);
+        }
+        DB::table('jobs')->insert(['queue' => 'default', 'payload' => '{}', 'attempts' => 0, 'available_at' => time(), 'created_at' => time()]);
+
+        $this->artisan('procesalia:recolectar')->assertSuccessful();
+
+        Queue::assertNothingPushed();
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'pendientes') && ($ctx['pendientes'] ?? null) === 2)->once();
+
+        DB::table('jobs')->where('queue', 'recoleccion')->delete();
+        $this->artisan('procesalia:recolectar')->assertSuccessful();
+        Queue::assertPushed(RecolectarLote::class, 1);
+    }
+
     // ------------------------------------------------------------------ comando y programación
 
     public function test_recolectar_sin_radicado_encola_lotes_del_tamano_configurado(): void
@@ -269,6 +305,8 @@ class OrquestacionTest extends TestCase
         $this->assertSame('* * * * *', $verificar->expression);
         $this->assertTrue($verificar->withoutOverlapping);
         $this->assertSame(2, $verificar->expiresAt);
+        $this->assertSame(10, $this->programado('procesalia:recolectar')->expiresAt);
+        $this->assertSame(5, $this->programado('procesalia:despachar-novedades')->expiresAt);
 
         $recolectar = $this->programado('procesalia:recolectar');
         $this->assertSame('0 * * * *', $recolectar->expression);

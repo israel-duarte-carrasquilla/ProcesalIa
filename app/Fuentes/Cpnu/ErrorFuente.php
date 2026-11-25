@@ -18,6 +18,8 @@ class ErrorFuente extends RuntimeException
         string $mensaje,
         public readonly string $fuente = 'cpnu',
         ?Throwable $previo = null,
+        // Estado HTTP de la respuesta, si la hubo (p. ej. 403/429: posible bloqueo).
+        public readonly ?int $httpStatus = null,
     ) {
         parent::__construct($mensaje, 0, $previo);
     }

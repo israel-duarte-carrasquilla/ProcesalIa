@@ -9,6 +9,8 @@ use App\Models\Caso;
 use App\Models\IncidenteFuente;
 use App\Models\Seguimiento;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Reparte la recolección en lotes para la cola y recolecta cada caso con un lock propio.
@@ -17,10 +19,15 @@ use Illuminate\Support\Facades\Cache;
  * - Una fuente con incidente abierto se salta (se pasa a recolectar() solo lo sano).
  * - Lock por caso ("recolectar-caso:{id}", 600 s): si otra corrida lo tiene, el caso se salta
  *   sin error; así dos corridas simultáneas no duplican filas ni eventos.
+ * - Los lotes van a su propia cola (config fuentes.recoleccion.cola) para no frenar el correo.
+ * - La corrida programada no encola si aún hay lotes de la anterior en la cola (atraso).
+ * - La recolección completa tras un incidente tiene antirrebote de ANTIRREBOTE_SEGUNDOS por fuente.
  */
 class PlanificadorRecoleccion
 {
     public const LOCK_SEGUNDOS = 600;
+
+    public const ANTIRREBOTE_SEGUNDOS = 1800;
 
     public function __construct(private readonly ReconciliadorCaso $reconciliador) {}
 
@@ -37,6 +44,50 @@ class PlanificadorRecoleccion
             ->pluck('caso_id')
             ->map(fn ($id) => (int) $id)
             ->all();
+    }
+
+    /**
+     * Corrida programada: no encola nada si quedan lotes pendientes (o en curso) de la anterior.
+     *
+     * @param  list<string>  $fuentes
+     */
+    public function despacharProgramada(array $fuentes = ReconciliadorCaso::FUENTES): int
+    {
+        $pendientes = $this->lotesPendientes();
+        if ($pendientes > 0) {
+            Log::warning('Recolección programada omitida: quedan lotes pendientes de la corrida anterior.', ['pendientes' => $pendientes]);
+
+            return 0;
+        }
+
+        return $this->despacharLotes($fuentes);
+    }
+
+    /** Recolección completa de una fuente al cerrar su incidente; a lo sumo una cada 30 min. */
+    public function despacharRecuperacion(string $fuente): int
+    {
+        if (! Cache::add("recoleccion-completa:{$fuente}", now()->getTimestamp(), self::ANTIRREBOTE_SEGUNDOS)) {
+            Log::info("Recolección completa de {$fuente} omitida: ya se encoló una en los últimos 30 min.");
+
+            return 0;
+        }
+
+        return $this->despacharLotes([$fuente]);
+    }
+
+    /** Trabajos en la cola de recolección (pendientes o en curso). Solo se mide con la cola database. */
+    public function lotesPendientes(): int
+    {
+        $conexion = (string) config('queue.default');
+        $cfg = (array) config("queue.connections.{$conexion}", []);
+        if (($cfg['driver'] ?? null) !== 'database') {
+            return 0;
+        }
+
+        return DB::connection($cfg['connection'] ?? null)
+            ->table($cfg['table'] ?? 'jobs')
+            ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'))
+            ->count();
     }
 
     /**

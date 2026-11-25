@@ -19,13 +19,15 @@ class VerificarFuentes extends Command
             try {
                 $error = $sonda->probar($fuente);
             } catch (Throwable $e) {
-                // Falla interna (no de la fuente): se reporta y no cuenta ni como éxito ni como fallo.
+                // Falla interna (no de la fuente): se reporta y se cuenta aparte; no es éxito ni fallo.
                 report($e);
+                $monitor->registrarErrorInterno($fuente, $e);
 
                 continue;
             }
-            $monitor->registrar($fuente, $error);
-            $this->line($fuente.': '.($error ?? 'ok'));
+            $texto = $error === null ? null : "{$error->tipo}: {$error->getMessage()}";
+            $monitor->registrar($fuente, $texto, $error?->httpStatus);
+            $this->line($fuente.': '.($texto ?? 'ok'));
         }
         $monitor->procesarAvisos();
 

@@ -146,19 +146,36 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 
 ```
 * * * * * /usr/local/bin/php ~/procesalia/artisan schedule:run >> /dev/null 2>&1
-* * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --stop-when-empty --max-time=50 >> /dev/null 2>&1
+* * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --stop-when-empty --max-time=50 >> /dev/null 2>&1
+* * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --stop-when-empty --max-time=50 --timeout=300 >> /dev/null 2>&1
 15 3 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
+
+**Dos workers.** Desde el Plan 2 hay dos colas: `default` (correos, avisos) y `recoleccion` (lotes del recolector, hasta 300 s cada uno). **Reemplace** el antiguo cron único `queue:work --stop-when-empty --max-time=50` por las dos líneas de arriba; si queda el antiguo, los lotes de recolección pueden volver a frenar el correo.
 
 La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según `APP_DISPLAY_TIMEZONE`. Cree antes `~/backups` (`mkdir -p ~/backups`).
 
 ### 8.1 Cola y recolector
 
 - El worker corre con `--max-time=50` cada minuto, pero un lote de recolección (`RecolectarLote`) puede tardar hasta 300 s. `DB_QUEUE_RETRY_AFTER` debe ser **mayor que 300** (por defecto 360 en `config/queue.php`); si es menor, el siguiente worker toma otra vez el mismo trabajo mientras corre. El lote tiene un solo intento: la siguiente pasada programada lo repite.
+- Los lotes van a la cola `recoleccion` (`RECOLECCION_COLA`), atendida por el segundo worker. Si a la hora siguiente aún quedan lotes de la corrida anterior en `jobs`, la corrida se omite y queda un `warning` en el log con la cantidad pendiente.
 - `schedule:run` lanza cada minuto `procesalia:verificar-fuentes` (sondas a CPNU y al portal, 20 s por fuente sin reintentos) y `procesalia:despachar-novedades` (bandeja de salida), y `procesalia:recolectar` según `RECOLECCION_CRON` (cada hora, todos los días) en lotes de `RECOLECCION_LOTE` casos.
 - Caída: 5 sondas fallidas seguidas abren un incidente; 2 exitosas lo cierran y encolan una recolección completa de esa fuente. Los correos de caída/restablecimiento salen solo en días hábiles de 07:00 a 19:00 (Bogotá), en tandas de `AVISOS_POR_MINUTO`.
 - Recolección manual de un caso: `php artisan procesalia:recolectar {radicado} --fuente=ambas` (21 o 23 dígitos).
-- Novedades que agotan 10 intentos quedan en el log como `critical`.
+- Novedades que agotan 10 intentos quedan en el log como `critical`. También 10 errores internos seguidos de una sonda (falla nuestra, no de la Rama).
+- Los correos de aviso comparten un "siguiente minuto libre" en la caché (`avisos-fuentes:siguiente-minuto-libre`): las tandas de distintos avisos nunca se solapan.
+- Al cerrar un incidente se encola una recolección completa de la fuente, a lo sumo una cada 30 min por fuente.
+
+### 8.2 Verificación previa al despliegue (sondas)
+
+Desde la Terminal del hosting, ambas deben responder **200** (con el radicado de control; por defecto el sintético de `config/fuentes.php`):
+
+```
+curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' 'https://consultaprocesos.ramajudicial.gov.co:448/api/v2/Procesos/Consulta/NumeroRadicacion?numero=11001310300119000000000&SoloActivos=false&pagina=1'
+curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' 'https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q=11001310300119000000000&delta=20&start=1'
+```
+
+Si alguna devuelve 403 o 429, es posible que la Rama esté bloqueando la IP del hosting: no despliegue el monitor hasta aclararlo (abriría incidentes y enviaría avisos). El incidente guarda el último estado HTTP (`ultimo_http_status`).
 
 ## 9. Respaldos y restauración
 

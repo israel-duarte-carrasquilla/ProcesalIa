@@ -24,12 +24,13 @@ class FuenteCaida extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $nombre = MonitorDisponibilidad::nombre($this->fuente);
+        $frase = MonitorDisponibilidad::sujeto($this->fuente).' de la Rama Judicial '
+            .MonitorDisponibilidad::verbo($this->fuente, 'no responde', 'no responden');
 
         return (new MailMessage)
-            ->subject("La {$nombre} de la Rama Judicial no responde")
+            ->subject($frase)
             ->greeting('Hola '.$notifiable->name)
-            ->line("La {$nombre} de la Rama Judicial no responde desde ".self::momento($this->inicio).' (hora de Bogotá).')
+            ->line("{$frase} desde ".self::momento($this->inicio).' (hora de Bogotá).')
             ->line('Es una falla del servicio de la Rama Judicial, no de ProcesalIA.')
             ->line('ProcesalIA sigue verificando cada minuto y, cuando el servicio vuelva, se pondrá al día automáticamente. No tiene que hacer nada.')
             ->salutation('ProcesalIA');

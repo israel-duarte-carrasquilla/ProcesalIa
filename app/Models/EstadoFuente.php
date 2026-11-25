@@ -19,6 +19,7 @@ class EstadoFuente extends Model
         'incidente_abierto_id',
         'primer_fallo_at',
         'primer_exito_at',
+        'errores_internos_consecutivos',
     ];
 
     protected function casts(): array
@@ -28,6 +29,7 @@ class EstadoFuente extends Model
             'ultimo_fallo_at' => 'datetime',
             'primer_fallo_at' => 'datetime',
             'primer_exito_at' => 'datetime',
+            'errores_internos_consecutivos' => 'integer',
         ];
     }
 

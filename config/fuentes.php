@@ -47,6 +47,8 @@ return [
         'cron' => env('RECOLECCION_CRON', '0 * * * *'),
         // Casos por trabajo de la cola (RecolectarLote).
         'lote' => (int) env('RECOLECCION_LOTE', 10),
+        // Cola propia de los lotes (worker aparte, con --timeout=300), para no frenar el correo.
+        'cola' => env('RECOLECCION_COLA', 'recoleccion'),
     ],
 
     'avisos' => [

@@ -40,7 +40,7 @@ class FranjaFuentesTest extends TestCase
 
         $this->actingAs($this->usuario())->get('/dashboard')
             ->assertOk()
-            ->assertSee('Consulta de Procesos no responde desde las 10:42')
+            ->assertSee('La Consulta de Procesos no responde desde las 10:42')
             ->assertSee('Rama Judicial')
             ->assertDontSee('Publicaciones Procesales no responde');
     }
@@ -51,7 +51,7 @@ class FranjaFuentesTest extends TestCase
         IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => Carbon::parse('2026-11-24 22:05', 'America/Bogota')->utc()]);
 
         $this->actingAs($this->usuario())->get('/dashboard')
-            ->assertSee('Publicaciones Procesales no responde desde el 24/11/2026 a las 22:05');
+            ->assertSee('Las Publicaciones Procesales no responden desde el 24/11/2026 a las 22:05');
     }
 
     public function test_incidente_cerrado_no_muestra_franja(): void

@@ -2,11 +2,13 @@
 
 namespace Tests\Feature\Recoleccion;
 
+use App\Fuentes\Cpnu\ErrorFuente;
 use App\Models\EstadoFuente;
 use App\Models\IncidenteFuente;
 use App\Recoleccion\SondaFuentes;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -49,12 +51,53 @@ class VerificarFuentesTest extends TestCase
         $this->assertNull($sonda->probar('portal'));
     }
 
+    public function test_cpnu_200_con_lista_vacia_es_exito(): void
+    {
+        $this->fakeFuentes(
+            Http::response(['tipoConsulta' => 'NumeroRadicacion', 'procesos' => [], 'parametros' => [], 'paginacion' => ['cantidadRegistros' => 0, 'registrosPagina' => 20, 'cantidadPaginas' => 0, 'pagina' => 1, 'paginas' => null]], 200),
+            Http::response('<html><body>0 resultados</body></html>', 200),
+        );
+
+        $this->assertNull(app(SondaFuentes::class)->probar('cpnu'));
+    }
+
+    public function test_429_es_fallo_y_el_incidente_guarda_el_estado_http(): void
+    {
+        $this->fakeFuentes(Http::response('demasiadas', 429), Http::response('<html><body>0 resultados</body></html>', 200));
+
+        $e = app(SondaFuentes::class)->probar('cpnu');
+        $this->assertSame(429, $e->httpStatus);
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->artisan('procesalia:verificar-fuentes')->assertSuccessful();
+        }
+        $this->assertSame(429, IncidenteFuente::sole()->ultimo_http_status);
+    }
+
+    public function test_error_interno_de_la_sonda_se_cuenta_y_no_es_fallo(): void
+    {
+        $this->app->instance(SondaFuentes::class, new class extends SondaFuentes
+        {
+            public function probar(string $fuente): ?ErrorFuente
+            {
+                throw new \RuntimeException('bug nuestro');
+            }
+        });
+        Exceptions::fake();
+
+        $this->artisan('procesalia:verificar-fuentes')->assertSuccessful();
+
+        $e = EstadoFuente::where('fuente', 'cpnu')->first();
+        $this->assertSame(1, $e->errores_internos_consecutivos);
+        $this->assertSame(0, (int) $e->fallos_consecutivos);
+    }
+
     public function test_5xx_conexion_y_formato_son_fallo(): void
     {
         $this->fakeFuentes(Http::response('error', 503), fn () => throw new ConnectionException('timeout'));
         $sonda = app(SondaFuentes::class);
-        $this->assertStringContainsString('503', $sonda->probar('cpnu'));
-        $this->assertStringContainsString('timeout', $sonda->probar('portal'));
+        $this->assertSame(503, $sonda->probar('cpnu')->httpStatus);
+        $this->assertStringContainsString('timeout', $sonda->probar('portal')->getMessage());
     }
 
     public function test_respuesta_ininteligible_es_fallo_de_formato(): void
@@ -62,8 +105,8 @@ class VerificarFuentesTest extends TestCase
         $this->fakeFuentes(Http::response('esto no es json', 200), Http::response('<html></html>', 200));
         $sonda = app(SondaFuentes::class);
 
-        $this->assertStringStartsWith('formato', $sonda->probar('cpnu'));
-        $this->assertStringStartsWith('formato', $sonda->probar('portal'));
+        $this->assertSame('formato', $sonda->probar('cpnu')->tipo);
+        $this->assertSame('formato', $sonda->probar('portal')->tipo);
     }
 
     public function test_la_sonda_usa_el_timeout_configurado_sin_reintentos_y_restaura_la_configuracion(): void

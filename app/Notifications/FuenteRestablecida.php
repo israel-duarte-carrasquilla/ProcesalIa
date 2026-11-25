@@ -28,12 +28,14 @@ class FuenteRestablecida extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $nombre = MonitorDisponibilidad::nombre($this->fuente);
+        $frase = MonitorDisponibilidad::sujeto($this->fuente).' de la Rama Judicial '
+            .MonitorDisponibilidad::verbo($this->fuente, 'volvió a responder', 'volvieron a responder');
+        $estuvo = MonitorDisponibilidad::verbo($this->fuente, 'Estuvo', 'Estuvieron');
 
         return (new MailMessage)
-            ->subject("La {$nombre} de la Rama Judicial volvió a responder")
+            ->subject($frase)
             ->greeting('Hola '.$notifiable->name)
-            ->line("La {$nombre} de la Rama Judicial volvió a responder. Estuvo sin servicio desde "
+            ->line("{$frase}. {$estuvo} sin servicio desde "
                 .FuenteCaida::momento($this->inicio).' (hora de Bogotá), durante '.self::duracion($this->duracionSegundos).'.')
             ->line('ProcesalIA ya consulta de nuevo y se pondrá al día automáticamente. No tiene que hacer nada.')
             ->salutation('ProcesalIA');

@@ -103,7 +103,7 @@ class ClientePortal
                 if ($resp->successful()) {
                     return $resp->body();
                 }
-                $error = new ErrorFuente(ErrorFuente::HTTP, "El portal respondió HTTP {$resp->status()}", self::FUENTE);
+                $error = new ErrorFuente(ErrorFuente::HTTP, "El portal respondió HTTP {$resp->status()}", self::FUENTE, httpStatus: $resp->status());
                 $reintentable = $resp->status() >= 500;
             }
 

@@ -21,6 +21,9 @@ class IncidenteFuente extends Model
         'aviso_caida_at',
         'aviso_restablecimiento_at',
         'usuarios_avisados',
+        'ultimo_http_status',
+        'usuarios_avisados_restablecimiento',
+        'restablecimiento_omitido',
     ];
 
     protected function casts(): array
@@ -32,6 +35,9 @@ class IncidenteFuente extends Model
             'aviso_restablecimiento_at' => 'datetime',
             'duracion_segundos' => 'integer',
             'usuarios_avisados' => 'integer',
+            'ultimo_http_status' => 'integer',
+            'usuarios_avisados_restablecimiento' => 'integer',
+            'restablecimiento_omitido' => 'boolean',
         ];
     }
 
