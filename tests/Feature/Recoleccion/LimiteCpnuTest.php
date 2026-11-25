@@ -7,7 +7,6 @@ use App\Events\ActuacionActualizada;
 use App\Events\ActuacionNueva;
 use App\Events\InstanciaNueva;
 use App\Events\PublicacionNueva;
-use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Portal\ClientePortal;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
