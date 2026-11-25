@@ -158,16 +158,21 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 
 ## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
+**El hosting ejecuta los crons cada 5 minutos como mínimo** (verificado 2026-11-25: una programación `* * * * *` queda en el crontab como `0,5,10,…` y la herramienta la marca `drifted`). Por eso:
+
+- `scripts/cron-cada-minuto.sh` se lanza cada 5 minutos y corre `schedule:run` al inicio de cada uno de esos 5 minutos (con candado: nunca dos instancias). Así la sonda de fuentes y la bandeja de novedades siguen siendo por minuto.
+- Los workers viven ~5 minutos (`--max-time=290`, sin `--stop-when-empty`) en lugar de salir al vaciarse la cola; `flock -n` evita dos del mismo tipo.
+
 ```
-procesalia-schedule      * * * * * /usr/local/bin/php ~/procesalia/artisan schedule:run >> /dev/null 2>&1
-procesalia-queue         * * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --stop-when-empty --max-time=50 >> /dev/null 2>&1
-procesalia-recoleccion   * * * * * flock -n ~/procesalia/storage/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --stop-when-empty --max-time=50 --timeout=300 >> /dev/null 2>&1
+procesalia-schedule      */5 * * * * bash ~/procesalia/scripts/cron-cada-minuto.sh
+procesalia-queue         */5 * * * * flock -n ~/procesalia/storage/queue-default.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --max-time=290 >> /dev/null 2>&1
+procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
 
 (El nombre de la izquierda es el del cron en la herramienta; la línea a cargar es lo que sigue.)
 
-**Dos workers.** Desde el Plan 2 hay dos colas: `default` (correos, avisos) y `recoleccion` (lotes del recolector, hasta 300 s cada uno). **Edite** `procesalia-queue` (antes `queue:work --stop-when-empty --max-time=50`, sin `--queue`) para que atienda solo `default`, y cree `procesalia-recoleccion`; si `procesalia-queue` sigue atendiendo todas las colas, los lotes de recolección pueden volver a frenar el correo.
+**Dos workers.** Desde el Plan 2 hay dos colas: `default` (correos, avisos) y `recoleccion` (lotes del recolector, hasta 300 s cada uno). `procesalia-queue` atiende solo `default`; si atendiera todas, los lotes de recolección podrían frenar el correo.
 
 **Sin apilarse.** Un lote dura hasta 300 s y el cron arranca un worker por minuto. `flock -n` evita que arranque otro worker de recolección mientras uno sigue vivo. Además, en el código, cada lote toma un puesto `recoleccion-worker-slot-{n}` (hasta `RECOLECCION_MAX_WORKERS`, 1 por defecto); si no hay puesto libre, vuelve a la cola en 60 s sin correr (puede esperar hasta 2 h; la primera excepción o el timeout lo marcan fallido).
 
