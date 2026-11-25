@@ -289,14 +289,48 @@ class OrquestacionTest extends TestCase
             ->assertFailed();
     }
 
-    public function test_el_trabajo_tiene_timeout_un_intento_y_falla_por_timeout(): void
+    public function test_el_trabajo_tiene_timeout_falla_a_la_primera_excepcion_y_reintenta_solo_por_espera(): void
     {
+        Carbon::setTestNow('2026-11-25 15:00:00');
         $job = new RecolectarLote([1], ['cpnu']);
 
         $this->assertSame(300, $job->timeout);
-        $this->assertSame(1, $job->tries);
+        $this->assertSame(1, $job->maxExceptions);
         $this->assertTrue($job->failOnTimeout);
+        $this->assertSame('2026-11-25 17:00:00', $job->retryUntil()->format('Y-m-d H:i:s'));
         $this->assertGreaterThan($job->timeout, (int) config('queue.connections.database.retry_after'));
+    }
+
+    public function test_sin_puesto_libre_el_lote_se_libera_y_no_corre(): void
+    {
+        config(['fuentes.recoleccion.max_workers' => 1]);
+        $caso = $this->caso();
+        $ocupado = Cache::lock('recoleccion-worker-slot-1', 600);
+        $this->assertTrue($ocupado->get());
+
+        $job = (new RecolectarLote([$caso->id], ['cpnu', 'portal']))->withFakeQueueInteractions();
+        $job->handle(app(PlanificadorRecoleccion::class));
+
+        $job->assertReleased(60);
+        $this->assertSame(0, Revision::count());
+        $this->assertSame([], $this->cpnu->llamadas);
+        $ocupado->release();
+    }
+
+    public function test_con_dos_puestos_toma_el_libre_y_lo_suelta_al_terminar(): void
+    {
+        config(['fuentes.recoleccion.max_workers' => 2]);
+        $caso = $this->caso();
+        $ocupado = Cache::lock('recoleccion-worker-slot-1', 600);
+        $this->assertTrue($ocupado->get());
+
+        $job = (new RecolectarLote([$caso->id], ['cpnu', 'portal']))->withFakeQueueInteractions();
+        $job->handle(app(PlanificadorRecoleccion::class));
+
+        $job->assertNotReleased();
+        $this->assertSame(2, Revision::count());
+        $this->assertTrue(Cache::lock('recoleccion-worker-slot-2', 10)->get(), 'el puesto 2 quedó libre');
+        $ocupado->release();
     }
 
     public function test_programacion_de_comandos(): void

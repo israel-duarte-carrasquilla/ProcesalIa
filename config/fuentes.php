@@ -53,6 +53,8 @@ return [
         'lote' => (int) env('RECOLECCION_LOTE', 10),
         // Cola propia de los lotes (worker aparte, con --timeout=300), para no frenar el correo.
         'cola' => env('RECOLECCION_COLA', 'recoleccion'),
+        // Lotes que pueden correr a la vez (puestos recoleccion-worker-slot-{n}); el resto espera.
+        'max_workers' => (int) env('RECOLECCION_MAX_WORKERS', 1),
     ],
 
     'avisos' => [
