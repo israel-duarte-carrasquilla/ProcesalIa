@@ -11,12 +11,12 @@ return new class extends Migration
         Schema::create('incidentes_fuente', function (Blueprint $table) {
             $table->id();
             $table->string('fuente'); // cpnu|portal
-            $table->timestamp('inicio_at');
-            $table->timestamp('fin_at')->nullable(); // null mientras dure
+            $table->dateTime('inicio_at');
+            $table->dateTime('fin_at')->nullable(); // null mientras dure
             $table->unsignedInteger('duracion_segundos')->nullable();
             $table->string('ultimo_error', 500)->nullable();
-            $table->timestamp('aviso_caida_enviado_at')->nullable();
-            $table->timestamp('aviso_restablecimiento_enviado_at')->nullable();
+            $table->dateTime('aviso_caida_enviado_at')->nullable();
+            $table->dateTime('aviso_restablecimiento_enviado_at')->nullable();
             $table->unsignedInteger('usuarios_avisados')->default(0);
             $table->timestamps();
 

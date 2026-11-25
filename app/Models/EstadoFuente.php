@@ -9,7 +9,15 @@ class EstadoFuente extends Model
 {
     protected $table = 'estado_fuentes';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'fuente',
+        'fallos_consecutivos',
+        'exitos_consecutivos',
+        'ultimo_ok_at',
+        'ultimo_fallo_at',
+        'ultimo_error',
+        'incidente_abierto_id',
+    ];
 
     protected function casts(): array
     {

@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Models\Actuacion;
 use App\Models\Caso;
 use App\Models\Documento;
+use App\Models\EstadoFuente;
 use App\Models\IncidenteFuente;
 use App\Models\Instancia;
 use App\Models\Publicacion;
@@ -64,7 +65,8 @@ class ModelosTest extends TestCase
         $i = $this->instancia();
         $this->actuacion($i, 5);
         $this->expectException(QueryException::class);
-        $this->actuacion($i, 5);
+        $this->expectExceptionMessageMatches('/cpnu_id_reg_actuacion/');
+        Actuacion::create(['instancia_id' => $i->id, 'cpnu_id_reg_actuacion' => 5, 'nombre' => 'Otro']);
     }
 
     public function test_id_de_publicacion_portal_es_unico(): void
@@ -72,7 +74,11 @@ class ModelosTest extends TestCase
         $i = $this->instancia();
         $this->publicacion($i, 7);
         $this->expectException(QueryException::class);
-        $this->publicacion($i, 7);
+        $this->expectExceptionMessageMatches('/portal_file_entry_id/');
+        Publicacion::create([
+            'caso_id' => $i->caso_id, 'portal_file_entry_id' => 7, 'titulo' => 'Otro', 'tipo' => 'otro',
+            'subida_at' => now(), 'asignacion' => 'por_revisar',
+        ]);
     }
 
     public function test_id_de_sujeto_cpnu_es_unico(): void
@@ -81,7 +87,8 @@ class ModelosTest extends TestCase
         $datos = ['instancia_id' => $i->id, 'cpnu_id_reg_sujeto' => 9, 'nombre' => 'Ana', 'nombre_normalizado' => 'ANA'];
         Sujeto::create($datos);
         $this->expectException(QueryException::class);
-        Sujeto::create($datos);
+        $this->expectExceptionMessageMatches('/cpnu_id_reg_sujeto/');
+        Sujeto::create(['nombre' => 'Beto', 'nombre_normalizado' => 'BETO'] + $datos);
     }
 
     public function test_id_de_documento_cpnu_es_unico(): void
@@ -90,7 +97,8 @@ class ModelosTest extends TestCase
         $datos = ['actuacion_id' => $a->id, 'cpnu_id_reg_documento' => 3, 'nombre' => 'doc.pdf'];
         Documento::create($datos);
         $this->expectException(QueryException::class);
-        Documento::create($datos);
+        $this->expectExceptionMessageMatches('/cpnu_id_reg_documento/');
+        Documento::create(['nombre' => 'otro.pdf'] + $datos);
     }
 
     public function test_relaciones_caso_instancia_actuacion_documento(): void
@@ -136,5 +144,56 @@ class ModelosTest extends TestCase
 
         $inc->update(['fin_at' => now(), 'duracion_segundos' => 60]);
         $this->assertFalse($inc->fresh()->estaAbierto());
+    }
+
+    public function test_pivot_no_permite_vincular_dos_veces_el_mismo_par(): void
+    {
+        $i = $this->instancia();
+        $a = $this->actuacion($i);
+        $p = $this->publicacion($i);
+        $a->publicaciones()->attach($p->id, ['confianza' => 'alta']);
+
+        $this->expectException(QueryException::class);
+        $a->publicaciones()->attach($p->id, ['confianza' => 'por_revisar']);
+    }
+
+    public function test_no_se_borra_instancia_con_actuaciones(): void
+    {
+        $i = $this->instancia();
+        $this->actuacion($i);
+
+        $this->expectException(QueryException::class);
+        $i->delete();
+    }
+
+    public function test_estado_fuente_incidente_abierto_y_null_al_borrar_incidente(): void
+    {
+        $inc = IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => now()]);
+        $e = EstadoFuente::create(['fuente' => 'portal', 'incidente_abierto_id' => $inc->id]);
+
+        $this->assertTrue($e->incidenteAbierto->is($inc));
+
+        $inc->delete();
+        $this->assertNull($e->fresh()->incidente_abierto_id);
+    }
+
+    public function test_caso_publicaciones_y_revisiones(): void
+    {
+        $i = $this->instancia();
+        $p = $this->publicacion($i);
+        $r = Revision::create(['fuente' => 'portal', 'caso_id' => $i->caso_id, 'inicio' => now(), 'resultado' => 'ok']);
+
+        $this->assertTrue($i->caso->publicaciones->first()->is($p));
+        $this->assertTrue($i->caso->revisiones->first()->is($r));
+        $this->assertTrue($p->caso->is($i->caso));
+    }
+
+    public function test_sujeto_pertenece_a_instancia(): void
+    {
+        $i = $this->instancia();
+        $s = Sujeto::create(['instancia_id' => $i->id, 'cpnu_id_reg_sujeto' => 1, 'nombre' => 'Ana', 'nombre_normalizado' => 'ANA']);
+
+        $this->assertTrue($s->instancia->is($i));
+        $this->assertTrue($i->sujetos->first()->is($s));
     }
 }

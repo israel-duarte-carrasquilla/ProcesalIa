@@ -10,7 +10,15 @@ class Sujeto extends Model
 {
     protected $table = 'sujetos';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'instancia_id',
+        'cpnu_id_reg_sujeto',
+        'tipo_sujeto',
+        'nombre',
+        'nombre_normalizado',
+        'es_emplazado',
+        'identificacion_fuente',
+    ];
 
     protected function casts(): array
     {

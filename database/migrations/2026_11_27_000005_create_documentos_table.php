@@ -15,11 +15,10 @@ return new class extends Migration
             $table->string('nombre');
             $table->string('descripcion')->nullable();
             $table->string('tipo')->nullable();
-            $table->timestamp('fecha_carga')->nullable();
+            $table->dateTime('fecha_carga')->nullable();
             $table->text('url_descarga')->nullable();
             $table->timestamps();
 
-            $table->index('actuacion_id');
         });
     }
 

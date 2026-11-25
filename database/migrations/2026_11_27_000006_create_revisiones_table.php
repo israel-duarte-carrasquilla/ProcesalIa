@@ -12,7 +12,7 @@ return new class extends Migration
             $table->id();
             $table->string('fuente'); // cpnu|portal
             $table->foreignId('caso_id')->constrained('casos')->restrictOnDelete();
-            $table->timestamp('inicio');
+            $table->dateTime('inicio');
             $table->unsignedInteger('duracion_ms')->nullable();
             $table->string('resultado'); // ok|error|sin_cambios
             $table->string('error_tipo')->nullable();

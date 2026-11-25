@@ -12,7 +12,15 @@ class Revision extends Model
 {
     protected $table = 'revisiones';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'fuente',
+        'caso_id',
+        'inicio',
+        'duracion_ms',
+        'resultado',
+        'error_tipo',
+        'error_mensaje',
+    ];
 
     protected function casts(): array
     {

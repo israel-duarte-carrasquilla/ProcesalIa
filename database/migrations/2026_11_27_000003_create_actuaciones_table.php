@@ -23,8 +23,8 @@ return new class extends Migration
             $table->boolean('es_fijacion_estado')->default(false);
             $table->date('fecha_fijacion')->nullable();
             $table->string('fecha_fijacion_origen')->nullable(); // cpnu_fijacion|portal_estado|por_confirmar
-            $table->timestamp('vista_primera_vez_at')->nullable();
-            $table->timestamp('actualizada_at')->nullable();
+            $table->dateTime('vista_primera_vez_at')->nullable();
+            $table->dateTime('actualizada_at')->nullable();
             $table->timestamps();
 
             $table->index(['instancia_id', 'fecha_fijacion']);

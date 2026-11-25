@@ -12,7 +12,23 @@ class Actuacion extends Model
 {
     protected $table = 'actuaciones';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'instancia_id',
+        'cpnu_id_reg_actuacion',
+        'cons_actuacion',
+        'fecha_actuacion',
+        'nombre',
+        'anotacion',
+        'fecha_inicial',
+        'fecha_final',
+        'fecha_registro',
+        'con_documentos',
+        'es_fijacion_estado',
+        'fecha_fijacion',
+        'fecha_fijacion_origen',
+        'vista_primera_vez_at',
+        'actualizada_at',
+    ];
 
     protected function casts(): array
     {

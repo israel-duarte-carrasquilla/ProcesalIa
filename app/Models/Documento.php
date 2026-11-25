@@ -10,7 +10,15 @@ class Documento extends Model
 {
     protected $table = 'documentos';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'actuacion_id',
+        'cpnu_id_reg_documento',
+        'nombre',
+        'descripcion',
+        'tipo',
+        'fecha_carga',
+        'url_descarga',
+    ];
 
     protected function casts(): array
     {

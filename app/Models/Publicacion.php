@@ -11,7 +11,22 @@ class Publicacion extends Model
 {
     protected $table = 'publicaciones';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'caso_id',
+        'instancia_id',
+        'portal_file_entry_id',
+        'titulo',
+        'tipo',
+        'numero_estado',
+        'fecha_fijacion',
+        'subida_at',
+        'subida_por',
+        'url_vista',
+        'url_pdf',
+        'extracto',
+        'asignacion',
+        'vista_primera_vez_at',
+    ];
 
     protected function casts(): array
     {

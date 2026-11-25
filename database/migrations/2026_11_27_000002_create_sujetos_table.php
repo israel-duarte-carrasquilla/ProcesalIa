@@ -14,12 +14,11 @@ return new class extends Migration
             $table->unsignedBigInteger('cpnu_id_reg_sujeto')->unique();
             $table->string('tipo_sujeto')->nullable();
             $table->string('nombre');
-            $table->string('nombre_normalizado');
+            $table->string('nombre_normalizado', 191);
             $table->boolean('es_emplazado')->default(false);
             $table->string('identificacion_fuente')->nullable();
             $table->timestamps();
 
-            $table->index('instancia_id');
             $table->index('nombre_normalizado');
         });
     }

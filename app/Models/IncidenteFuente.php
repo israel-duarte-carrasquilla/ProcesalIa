@@ -8,7 +8,16 @@ class IncidenteFuente extends Model
 {
     protected $table = 'incidentes_fuente';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'fuente',
+        'inicio_at',
+        'fin_at',
+        'duracion_segundos',
+        'ultimo_error',
+        'aviso_caida_enviado_at',
+        'aviso_restablecimiento_enviado_at',
+        'usuarios_avisados',
+    ];
 
     protected function casts(): array
     {

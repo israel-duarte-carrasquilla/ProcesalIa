@@ -13,8 +13,8 @@ return new class extends Migration
             $table->string('fuente')->unique(); // cpnu|portal
             $table->unsignedInteger('fallos_consecutivos')->default(0);
             $table->unsignedInteger('exitos_consecutivos')->default(0);
-            $table->timestamp('ultimo_ok_at')->nullable();
-            $table->timestamp('ultimo_fallo_at')->nullable();
+            $table->dateTime('ultimo_ok_at')->nullable();
+            $table->dateTime('ultimo_fallo_at')->nullable();
             $table->string('ultimo_error', 500)->nullable();
             $table->foreignId('incidente_abierto_id')->nullable()->constrained('incidentes_fuente')->nullOnDelete();
             $table->timestamps();
