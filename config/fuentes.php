@@ -55,6 +55,11 @@ return [
         'cola' => env('RECOLECCION_COLA', 'recoleccion'),
         // Lotes que pueden correr a la vez (puestos recoleccion-worker-slot-{n}); el resto espera.
         'max_workers' => (int) env('RECOLECCION_MAX_WORKERS', 1),
+        // Tope por radicado y por corrida de consultas secundarias (primera carga de un caso con
+        // mucho historial): documentos de actuaciones en CPNU y vistas del portal (url del PDF).
+        // Lo que pasa del tope se completa en las corridas siguientes.
+        'max_documentos_por_corrida' => (int) env('RECOLECCION_MAX_DOCUMENTOS', 20),
+        'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
     'avisos' => [

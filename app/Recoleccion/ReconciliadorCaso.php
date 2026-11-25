@@ -47,7 +47,11 @@ use Throwable;
  *   hay un error interno (error_tipo 'interno'; no es caída de la fuente). Las fallas
  *   secundarias (detalle, sujetos, actuaciones, documentos, PDF) dejan 'ok'/'sin_cambios' con
  *   error_tipo 'secundario'.
- * - Sin lock por caso: lo agrega la tarea 7 (quien programa las corridas).
+ * - Tope por radicado y por corrida de consultas secundarias (fuentes.recoleccion.
+ *   max_documentos_por_corrida y max_vistas_por_corrida): lo que pasa del tope se guarda igual
+ *   (fila nueva y evento, una sola vez) pero sin documentos / url_pdf, con intentos = 0 y sin
+ *   fecha de intento, y los reintentos de las corridas siguientes lo completan.
+ * - El lock por caso lo pone PlanificadorRecoleccion (quien programa las corridas).
  */
 class ReconciliadorCaso
 {
@@ -66,6 +70,12 @@ class ReconciliadorCaso
 
     /** @var array<int, true> ids de actuaciones creadas en esta corrida */
     private array $actuacionesCreadas = [];
+
+    /** Consultas de documentos de CPNU que aún se pueden hacer para el radicado en curso. */
+    private int $cupoDocumentos = 0;
+
+    /** Vistas del portal (url del PDF) que aún se pueden pedir para el radicado en curso. */
+    private int $cupoVistas = 0;
 
     public function __construct(
         private readonly DespachadorNovedades $despachador,
@@ -229,6 +239,8 @@ class ReconciliadorCaso
             return;
         }
 
+        $this->cupoDocumentos = max(0, (int) config('fuentes.recoleccion.max_documentos_por_corrida', 20));
+
         if ($procesos === []) {
             $r->soloPortal[] = $radicado;
             $this->transaccion(function () use ($caso, $radicado) {
@@ -260,14 +272,16 @@ class ReconciliadorCaso
     /**
      * Pide a CPNU lo que haga falta para un proceso.
      *
-     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, reintentos: array<int, ?array>, urls: array<int, string>}
+     * diferidos: idRegActuacion cuyos documentos no se pidieron por el tope de la corrida.
+     *
+     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, diferidos: array<int, true>, reintentos: array<int, ?array>, urls: array<int, string>}
      */
     private function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r): array
     {
         $instancia = Instancia::where('cpnu_id_proceso', (string) $p->idProceso)->first();
         $plan = [
             'proceso' => $p, 'instancia' => $instancia, 'detalle' => null, 'sujetos' => null,
-            'actuaciones' => null, 'documentos' => [], 'reintentos' => [], 'urls' => [],
+            'actuaciones' => null, 'documentos' => [], 'diferidos' => [], 'reintentos' => [], 'urls' => [],
         ];
 
         $refrescarDetalle = $instancia === null
@@ -338,6 +352,12 @@ class ReconciliadorCaso
             if (! $a->conDocumentos) {
                 continue;
             }
+            if ($this->cupoDocumentos <= 0) {
+                $plan['diferidos'][$a->idRegActuacion] = true;
+
+                continue;
+            }
+            $this->cupoDocumentos--;
             try {
                 $plan['documentos'][$a->idRegActuacion] = $this->documentosConUrl($a->idRegActuacion, $cpnu, $plan);
             } catch (ErrorFuente $e) {
@@ -354,9 +374,14 @@ class ReconciliadorCaso
             ->where('documentos_intentos', '<', self::MAX_INTENTOS_DOCUMENTOS)
             ->where(fn ($q) => $q->whereNull('documentos_revisados_at')->orWhere('documentos_revisados_at', '<=', self::hace(self::REINTENTO_HORAS)))
             ->whereDoesntHave('documentos')
+            ->orderBy('id')
             ->get(['id', 'cpnu_id_reg_actuacion']);
 
         foreach ($pendientes as $a) {
+            if ($this->cupoDocumentos <= 0) {
+                return;
+            }
+            $this->cupoDocumentos--;
             try {
                 $plan['reintentos'][$a->id] = $this->documentosConUrl((int) $a->cpnu_id_reg_actuacion, $cpnu, $plan);
             } catch (ErrorFuente $e) {
@@ -451,7 +476,8 @@ class ReconciliadorCaso
 
         foreach ($plan['actuaciones'] ?? [] as $a) {
             $esFijacion = VinculadorPublicaciones::normalizar($a->actuacion) === 'fijacion estado';
-            $docsPedidos = $a->conDocumentos;
+            // Sobre el tope: sin intento registrado, para que el reintento la tome en la próxima corrida.
+            $docsPedidos = $a->conDocumentos && ! isset($plan['diferidos'][$a->idRegActuacion]);
             $act = Actuacion::firstOrCreate(['cpnu_id_reg_actuacion' => $a->idRegActuacion], [
                 'instancia_id' => $instancia->id,
                 'cons_actuacion' => $a->consActuacion,
@@ -561,17 +587,27 @@ class ReconciliadorCaso
         $enCaso = array_flip(DB::table('caso_publicacion')->where('caso_id', $caso->id)
             ->whereIn('publicacion_id', $existentes->pluck('id'))->pluck('publicacion_id')->map(fn ($id) => (int) $id)->all());
 
-        // 1. Consultar la fuente: PDF de las publicaciones nuevas y reintento con espera de las que quedaron sin él.
+        // 1. Consultar la fuente: PDF de las publicaciones nuevas y reintento con espera de las que
+        //    quedaron sin él, hasta el tope de vistas por corrida.
+        $this->cupoVistas = max(0, (int) config('fuentes.recoleccion.max_vistas_por_corrida', 20));
         $nuevas = [];
         $pdfs = [];
+        $diferidas = [];
         $reintentos = [];
         $paraCaso = [];
         foreach ($resultados as $res) {
             $existente = $existentes->get($res->fileEntryId);
             if ($existente === null && ! isset($nuevas[$res->fileEntryId])) {
                 $nuevas[$res->fileEntryId] = $res;
-                $pdfs[$res->fileEntryId] = $this->pedirPdf($portal, $res, $r);
-            } elseif ($existente !== null && ! isset($reintentos[$existente->id]) && $this->tocaReintentarPdf($existente)) {
+                if ($this->cupoVistas > 0) {
+                    $this->cupoVistas--;
+                    $pdfs[$res->fileEntryId] = $this->pedirPdf($portal, $res, $r);
+                } else {
+                    $pdfs[$res->fileEntryId] = null;
+                    $diferidas[$res->fileEntryId] = true;
+                }
+            } elseif ($existente !== null && ! isset($reintentos[$existente->id]) && $this->cupoVistas > 0 && $this->tocaReintentarPdf($existente)) {
+                $this->cupoVistas--;
                 $reintentos[$existente->id] = $this->pedirPdf($portal, $res, $r);
             }
             if ($existente === null || ! isset($enCaso[$existente->id])) {
@@ -585,7 +621,7 @@ class ReconciliadorCaso
 
         // 2. Escribir.
         $instancias = Instancia::where('caso_id', $caso->id)->get();
-        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $reintentos, $paraCaso, $instancias, $r) {
+        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r) {
             foreach ($reintentos as $id => $url) {
                 Publicacion::whereKey($id)->update(array_filter([
                     'url_pdf' => $url,
@@ -596,7 +632,7 @@ class ReconciliadorCaso
 
             foreach ($paraCaso as $fileEntryId => $res) {
                 $pub = isset($nuevas[$fileEntryId])
-                    ? $this->crearPublicacion($res, $radicado, $pdfs[$fileEntryId])
+                    ? $this->crearPublicacion($res, $radicado, $pdfs[$fileEntryId], isset($diferidas[$fileEntryId]))
                     : Publicacion::where('portal_file_entry_id', $fileEntryId)->firstOrFail();
 
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
@@ -633,8 +669,8 @@ class ReconciliadorCaso
         return true;
     }
 
-    /** Hechos del PDF (globales: no dependen del caso). */
-    private function crearPublicacion(ResultadoPortal $res, string $radicado, ?string $urlPdf): Publicacion
+    /** Hechos del PDF (globales: no dependen del caso). $diferida: la vista no se pidió por el tope. */
+    private function crearPublicacion(ResultadoPortal $res, string $radicado, ?string $urlPdf, bool $diferida = false): Publicacion
     {
         $tipo = $this->parser->clasificar($res->titulo, $res->extracto, $radicado);
 
@@ -647,8 +683,8 @@ class ReconciliadorCaso
             'subida_por' => self::corto($res->subidaPor),
             'url_vista' => $res->urlVista,
             'url_pdf' => $urlPdf,
-            'url_pdf_intentos' => 1,
-            'url_pdf_intentado_at' => now(),
+            'url_pdf_intentos' => $diferida ? 0 : 1,
+            'url_pdf_intentado_at' => $diferida ? null : now(),
             'extracto' => $res->extracto,
             'vista_primera_vez_at' => now(),
         ]);
