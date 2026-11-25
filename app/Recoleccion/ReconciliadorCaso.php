@@ -466,9 +466,22 @@ class ReconciliadorCaso
             // puede no ser el actual si el proceso se trasladó.
             $provisional = $detalle === null;
             $cod = $provisional ? substr($radInst, 0, 12) : trim((string) $detalle->codDespachoCompleto);
-            // Una instancia con la misma identidad (radicado + despacho) sin id de CPNU se adopta.
-            $instancia = Instancia::where('radicado', $radInst)->where('cod_despacho', $cod)->first()
-                ?? new Instancia(['caso_id' => $caso->id, 'radicado' => $radInst, 'cod_despacho' => $cod, 'cod_despacho_provisional' => $provisional]);
+            // Una instancia con la misma identidad (radicado + despacho) que aún no es de ningún
+            // proceso de CPNU se adopta; la de otro proceso nunca.
+            $instancia = Instancia::where('radicado', $radInst)->where('cod_despacho', $cod)->whereNull('cpnu_id_proceso')->first();
+            if ($instancia === null) {
+                if ($provisional) {
+                    // El código provisional nunca choca: si el prefijo ya está tomado, P{idProceso}.
+                    if ($this->ocupante($radInst, $cod) !== null) {
+                        $cod = self::codigoProvisional($p->idProceso);
+                    }
+                } elseif (! $this->liberarCodigo($radInst, $cod, null, $r)) {
+                    $r->secundario('cpnu', ErrorFuente::FORMATO, "Proceso {$p->idProceso}: otro proceso de CPNU ya tiene el radicado {$radInst} en el despacho {$cod}; no se crea la instancia.");
+
+                    return;
+                }
+                $instancia = new Instancia(['caso_id' => $caso->id, 'radicado' => $radInst, 'cod_despacho' => $cod, 'cod_despacho_provisional' => $provisional]);
+            }
         }
 
         $instancia->fill([
@@ -586,9 +599,7 @@ class ReconciliadorCaso
 
             return;
         }
-        $ocupado = Instancia::where('radicado', $instancia->radicado)->where('cod_despacho', $cod)
-            ->whereKeyNot($instancia->id)->exists();
-        if ($ocupado) {
+        if (! $this->liberarCodigo($instancia->radicado, $cod, $instancia->id, $r)) {
             $r->aviso('cpnu', "Proceso {$p->idProceso}: CPNU informa el despacho {$cod}, pero otra instancia ya lo tiene; se conserva el provisional {$instancia->cod_despacho}.");
 
             return;
@@ -596,6 +607,40 @@ class ReconciliadorCaso
         $r->aviso('cpnu', "Proceso {$p->idProceso}: despacho provisional {$instancia->cod_despacho} corregido a {$cod} según el Detalle de CPNU.");
         $instancia->cod_despacho = $cod;
         $instancia->cod_despacho_provisional = false;
+    }
+
+    /** Instancia que ya tiene la identidad (radicado, cod_despacho), salvo $excepto. */
+    private function ocupante(string $radicado, string $cod, ?int $excepto = null): ?Instancia
+    {
+        return Instancia::where('radicado', $radicado)->where('cod_despacho', $cod)
+            ->when($excepto !== null, fn ($q) => $q->whereKeyNot($excepto))
+            ->first();
+    }
+
+    /**
+     * Deja libre (radicado, cod) para un código real del Detalle: si lo ocupa un código
+     * provisional de otro proceso, ese pasa a P{idProceso}. false si lo ocupa un código real.
+     */
+    private function liberarCodigo(string $radicado, string $cod, ?int $excepto, ResultadoRecoleccion $r): bool
+    {
+        $ocupante = $this->ocupante($radicado, $cod, $excepto);
+        if ($ocupante === null) {
+            return true;
+        }
+        if (! $ocupante->cod_despacho_provisional || $ocupante->cpnu_id_proceso === null) {
+            return false;
+        }
+        $nuevo = self::codigoProvisional((int) $ocupante->cpnu_id_proceso);
+        $r->aviso('cpnu', "Proceso {$ocupante->cpnu_id_proceso}: su despacho provisional {$cod} es el de otro proceso según CPNU; pasa a {$nuevo}.");
+        $ocupante->forceFill(['cod_despacho' => $nuevo])->save();
+
+        return true;
+    }
+
+    /** Código provisional sin choque posible: "P" + id del proceso, al largo de cod_despacho (12). */
+    private static function codigoProvisional(int $idProceso): string
+    {
+        return substr('P'.$idProceso, 0, 12);
     }
 
     /** @return int documentos nuevos */

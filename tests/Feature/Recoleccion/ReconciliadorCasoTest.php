@@ -553,6 +553,85 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertFalse($i->cod_despacho_provisional);
     }
 
+    /** @return array<string, array{cod: string, provisional: bool, privado: bool}> por cpnu_id_proceso */
+    private function instanciasPorProceso(): array
+    {
+        return Instancia::orderBy('cpnu_id_proceso')->get()->mapWithKeys(fn (Instancia $i) => [
+            $i->cpnu_id_proceso => ['cod' => trim($i->cod_despacho), 'provisional' => $i->cod_despacho_provisional, 'privado' => $i->es_privado],
+        ])->all();
+    }
+
+    public function test_dos_procesos_privados_del_mismo_radicado_son_dos_instancias_estables(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado(900101), $this->procesoPrivado(900102)];
+
+        $this->correr($caso);
+        $primera = $this->instanciasPorProceso();
+        $ids = Instancia::orderBy('id')->pluck('id', 'cpnu_id_proceso')->all();
+        $r2 = $this->correr($caso);
+
+        $this->assertSame([
+            '900101' => ['cod' => '080013110001', 'provisional' => true, 'privado' => true],
+            '900102' => ['cod' => 'P900102', 'provisional' => true, 'privado' => true],
+        ], $primera);
+        $this->assertSame($primera, $this->instanciasPorProceso());
+        $this->assertSame($ids, Instancia::orderBy('id')->pluck('id', 'cpnu_id_proceso')->all());
+        $this->assertSame(0, $r2->nuevasInstancias);
+        $this->assertSame([], $r2->errores['cpnu'] ?? []);
+    }
+
+    /** @return list<array{0: bool}> */
+    public static function ordenPublicoPrivado(): array
+    {
+        return ['público primero' => [true], 'privado primero' => [false]];
+    }
+
+    #[DataProvider('ordenPublicoPrivado')]
+    public function test_privado_y_juzgado_publico_con_el_codigo_del_prefijo_son_dos_instancias(bool $publicoPrimero): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $publico = CpnuFalso::nuevoProceso(900201, self::RFAM);
+        $privado = $this->procesoPrivado(900202);
+        $this->cpnu->procesos[self::RFAM] = $publicoPrimero ? [$publico, $privado] : [$privado, $publico];
+        $this->cpnu->detalles[900201] = CpnuFalso::nuevoDetalle(900201, self::RFAM, '080013110001', self::FAMILIA);
+
+        $this->correr($caso);
+        $primera = $this->instanciasPorProceso();
+        $r2 = $this->correr($caso);
+
+        $this->assertCount(2, $primera);
+        $this->assertSame(['cod' => '080013110001', 'provisional' => false, 'privado' => false], $primera['900201']);
+        $this->assertTrue($primera['900202']['privado']);
+        $this->assertTrue($primera['900202']['provisional']);
+        $this->assertNotSame('080013110001', $primera['900202']['cod']);
+        $this->assertSame($primera, $this->instanciasPorProceso());
+        $this->assertSame(0, $r2->nuevasInstancias);
+        $this->assertSame([], $r2->errores['cpnu'] ?? []);
+    }
+
+    public function test_correccion_por_detalle_posterior_no_choca_con_otra_instancia(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado(900101), $this->procesoPrivado(900102)];
+        $this->correr($caso);
+
+        // El segundo se vuelve público y su Detalle da el código que ya tiene el primero (provisional).
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado(900101), CpnuFalso::nuevoProceso(900102, self::RFAM)];
+        $this->cpnu->detalles[900102] = CpnuFalso::nuevoDetalle(900102, self::RFAM, '080013110001', self::FAMILIA);
+        $this->correr($caso);
+        $primera = $this->instanciasPorProceso();
+        $r2 = $this->correr($caso);
+
+        $this->assertCount(2, $primera);
+        $this->assertSame('080013110001', $primera['900102']['cod']);
+        $this->assertFalse($primera['900102']['provisional']);
+        $this->assertFalse($primera['900102']['privado']);
+        $this->assertSame(['cod' => 'P900101', 'provisional' => true, 'privado' => true], $primera['900101']);
+        $this->assertSame($primera, $this->instanciasPorProceso());
+        $this->assertSame([], $r2->errores['cpnu'] ?? []);
+    }
+
     public function test_detalle_404_proceso_privado_sin_marca_de_privado_se_trata_como_privado(): void
     {
         $caso = $this->caso(self::RFAM);
