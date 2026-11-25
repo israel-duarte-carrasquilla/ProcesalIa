@@ -1,0 +1,3 @@
+{"tipoConsulta":"NumeroRadicacion","procesos":[
+{"idProceso":900101,"idConexion":260,"llaveProceso":"08001311000120240000100","fechaProceso":null,"fechaUltimaActuacion":null,"despacho":"JUZGADO 001 DE FAMILIA  DE BARRANQUILLA ","departamento":"ATLÁNTICO","sujetosProcesales":"","esPrivado":true,"cantFilas":-1}
+],"parametros":{"numero":"08001311000120240000100","nombre":null,"tipoPersona":null,"idSujeto":null,"ponente":null,"claseProceso":null,"codificacionDespacho":null,"soloActivos":false},"paginacion":{"cantidadRegistros":1,"registrosPagina":20,"cantidadPaginas":1,"pagina":1,"paginas":null}}

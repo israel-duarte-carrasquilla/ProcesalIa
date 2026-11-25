@@ -16,6 +16,7 @@ use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Cpnu\DetalleCpnu;
 use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Cpnu\ProcesoCpnu;
+use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use App\Fuentes\Portal\ClientePortal;
 use App\Fuentes\Portal\ParserPortal;
 use App\Fuentes\Portal\ResultadoPortal;
@@ -274,29 +275,41 @@ class ReconciliadorCaso
      *
      * diferidos: idRegActuacion cuyos documentos no se pidieron por el tope de la corrida.
      *
-     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, diferidos: array<int, true>, reintentos: array<int, ?array>, urls: array<int, string>}
+     * privado: proceso privado en CPNU (por la búsqueda o porque el Detalle respondió 404
+     * "proceso privado"); no se pide nada más y la instancia se crea con los datos de la búsqueda.
+     *
+     * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, privado: bool, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, diferidos: array<int, true>, reintentos: array<int, ?array>, urls: array<int, string>}
      */
     private function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r): array
     {
         $instancia = Instancia::where('cpnu_id_proceso', (string) $p->idProceso)->first();
         $plan = [
-            'proceso' => $p, 'instancia' => $instancia, 'detalle' => null, 'sujetos' => null,
+            'proceso' => $p, 'instancia' => $instancia, 'privado' => $p->esPrivado, 'detalle' => null, 'sujetos' => null,
             'actuaciones' => null, 'documentos' => [], 'diferidos' => [], 'reintentos' => [], 'urls' => [],
         ];
+
+        // Privado: CPNU niega Detalle, Sujetos, Actuaciones y Documentos (404). No se piden.
+        if ($p->esPrivado) {
+            return $plan;
+        }
 
         $refrescarDetalle = $instancia === null
             || $instancia->detalle_revisado_at === null
             || $instancia->detalle_revisado_at->lt(self::hace(24));
 
         if ($refrescarDetalle) {
-            $plan['detalle'] = $cpnu->detalle($p->idProceso);
+            try {
+                $plan['detalle'] = $cpnu->detalle($p->idProceso);
+            } catch (ProcesoPrivadoCpnu $e) {
+                $r->aviso('cpnu', "Proceso {$p->idProceso}: la búsqueda no lo marca privado pero CPNU niega su detalle por ser privado; se vigila en el portal.");
+                $plan['privado'] = true;
+                $plan['detalleNegado'] = true;
+
+                return $plan;
+            }
             if ($instancia === null && trim((string) $plan['detalle']->codDespachoCompleto) === '') {
                 throw new ErrorFuente(ErrorFuente::FORMATO, 'Detalle sin codDespachoCompleto; no se crea la instancia (identidad = radicado + despacho).');
             }
-        }
-
-        if ($p->esPrivado) {
-            return $plan;
         }
 
         if ($refrescarDetalle) {
@@ -410,16 +423,19 @@ class ReconciliadorCaso
 
         if ($instancia === null) {
             $radInst = $this->radicadoDeProceso($p, $radicado, $caso);
-            $cod = trim((string) $detalle->codDespachoCompleto);
+            // Privado (sin Detalle): el juzgado de radicación (12 primeros dígitos) es provisional;
+            // puede no ser el actual si el proceso se trasladó.
+            $provisional = $detalle === null;
+            $cod = $provisional ? substr($radInst, 0, 12) : trim((string) $detalle->codDespachoCompleto);
             // Una instancia con la misma identidad (radicado + despacho) sin id de CPNU se adopta.
             $instancia = Instancia::where('radicado', $radInst)->where('cod_despacho', $cod)->first()
-                ?? new Instancia(['caso_id' => $caso->id, 'radicado' => $radInst, 'cod_despacho' => $cod]);
+                ?? new Instancia(['caso_id' => $caso->id, 'radicado' => $radInst, 'cod_despacho' => $cod, 'cod_despacho_provisional' => $provisional]);
         }
 
         $instancia->fill([
             'cpnu_id_proceso' => (string) $p->idProceso,
             'cpnu_id_conexion' => $p->idConexion === null ? null : (string) $p->idConexion,
-            'es_privado' => $p->esPrivado,
+            'es_privado' => $plan['privado'],
             'solo_portal' => false,
             'departamento' => self::corto($p->departamento) ?? $instancia->departamento,
             'despacho_nombre' => $instancia->despacho_nombre ?? self::corto($p->despacho !== '' ? $p->despacho : null),
@@ -438,9 +454,16 @@ class ReconciliadorCaso
                 'detalle_revisado_at' => now(),
             ]);
             $cod = trim((string) $detalle->codDespachoCompleto);
-            if ($cod !== '' && $instancia->exists && $instancia->cod_despacho !== $cod) {
+            if ($cod !== '' && $instancia->exists && $instancia->cod_despacho_provisional) {
+                $this->confirmarCodDespacho($instancia, $cod, $p, $r);
+            } elseif ($cod !== '' && $instancia->exists && $instancia->cod_despacho !== $cod) {
                 $r->aviso('cpnu', "Proceso {$p->idProceso}: CPNU informa otro despacho ({$cod}); se conserva {$instancia->cod_despacho}.");
             }
+        }
+
+        if ($plan['detalleNegado'] ?? false) {
+            // Se vuelve a intentar el Detalle a las 24 h, no en cada corrida.
+            $instancia->detalle_revisado_at = now();
         }
 
         if ($plan['actuaciones'] !== null) {
@@ -510,6 +533,30 @@ class ReconciliadorCaso
             ]);
             $r->nuevosDocumentos += $this->guardarDocumentos($actuacionId, $docs ?? [], $plan['urls']);
         }
+    }
+
+    /**
+     * Instancia creada como privada (cod_despacho provisional = juzgado de radicación) que ahora
+     * tiene Detalle: se toma el codDespachoCompleto. La instancia se halló por cpnu_id_proceso,
+     * así que es la misma; si otra instancia ya tiene esa identidad, se conserva el provisional.
+     */
+    private function confirmarCodDespacho(Instancia $instancia, string $cod, ProcesoCpnu $p, ResultadoRecoleccion $r): void
+    {
+        if ($instancia->cod_despacho === $cod) {
+            $instancia->cod_despacho_provisional = false;
+
+            return;
+        }
+        $ocupado = Instancia::where('radicado', $instancia->radicado)->where('cod_despacho', $cod)
+            ->whereKeyNot($instancia->id)->exists();
+        if ($ocupado) {
+            $r->aviso('cpnu', "Proceso {$p->idProceso}: CPNU informa el despacho {$cod}, pero otra instancia ya lo tiene; se conserva el provisional {$instancia->cod_despacho}.");
+
+            return;
+        }
+        $r->aviso('cpnu', "Proceso {$p->idProceso}: despacho provisional {$instancia->cod_despacho} corregido a {$cod} según el Detalle de CPNU.");
+        $instancia->cod_despacho = $cod;
+        $instancia->cod_despacho_provisional = false;
     }
 
     /** @return int documentos nuevos */

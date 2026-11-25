@@ -6,6 +6,7 @@ use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Cpnu\Normaliza;
 use App\Fuentes\Cpnu\ProcesoCpnu;
+use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -106,6 +107,32 @@ class ClienteCpnuTest extends TestCase
             $this->assertSame('http', $e->tipo);
         }
         Http::assertSentCount(1);
+    }
+
+    public function test_detalle_404_de_proceso_privado_es_proceso_privado(): void
+    {
+        Http::fake(['*' => $this->resp('detalle_privado_404', 404)]);
+        try {
+            app(ClienteCpnu::class)->detalle(1);
+            $this->fail('Debía lanzar ProcesoPrivadoCpnu');
+        } catch (ProcesoPrivadoCpnu $e) {
+            $this->assertSame('http', $e->tipo);
+            $this->assertSame(404, $e->httpStatus);
+        }
+        Http::assertSentCount(1);
+    }
+
+    public function test_busqueda_de_proceso_privado_con_nulos_y_cant_filas_negativa(): void
+    {
+        Http::fake(['*' => $this->resp('busqueda_privado')]);
+
+        $r = app(ClienteCpnu::class)->buscarPorRadicado('08001311000120240000100');
+
+        $this->assertCount(1, $r);
+        $this->assertTrue($r[0]->esPrivado);
+        $this->assertNull($r[0]->fechaProceso);
+        $this->assertNull($r[0]->fechaUltimaActuacion);
+        $this->assertSame('JUZGADO 001 DE FAMILIA DE BARRANQUILLA', $r[0]->despacho);
     }
 
     public function test_sujetos_colapsan_espacios_y_saltos(): void

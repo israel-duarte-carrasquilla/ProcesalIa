@@ -7,8 +7,11 @@ use App\Events\ActuacionActualizada;
 use App\Events\ActuacionNueva;
 use App\Events\InstanciaNueva;
 use App\Events\PublicacionNueva;
+use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Cpnu\DocumentoCpnu;
 use App\Fuentes\Cpnu\ErrorFuente;
+use App\Fuentes\Cpnu\ProcesoCpnu;
+use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use App\Fuentes\Cpnu\SujetoCpnu;
 use App\Models\Actuacion;
 use App\Models\Caso;
@@ -20,9 +23,11 @@ use App\Models\Sujeto;
 use App\Recoleccion\ReconciliadorCaso;
 use App\Recoleccion\ResultadoRecoleccion;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Concerns\CreaEscenarios;
@@ -405,6 +410,132 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertSame([], $this->cpnu->llamadasDe('sujetos'));
         $this->assertSame([], $this->cpnu->llamadasDe('actuaciones'));
         $this->assertSame(0, Actuacion::count());
+    }
+
+    // --- Procesos privados (producción 2026-11-25) ---
+
+    private const RFAM = '08001311000120240000100';
+
+    private const FAMILIA = 'JUZGADO 001 DE FAMILIA DE BARRANQUILLA';
+
+    /** Como lo da la búsqueda real: esPrivado, fechas nulas, cantFilas -1 y despacho con espacios. */
+    private function procesoPrivado(int $id = 900101, string $radicado = self::RFAM): ProcesoCpnu
+    {
+        return ProcesoCpnu::desdeArray([
+            'idProceso' => $id, 'idConexion' => 260, 'llaveProceso' => $radicado, 'fechaProceso' => null,
+            'fechaUltimaActuacion' => null, 'despacho' => 'JUZGADO 001 DE FAMILIA  DE BARRANQUILLA ',
+            'departamento' => 'ATLÁNTICO', 'sujetosProcesales' => '', 'esPrivado' => true, 'cantFilas' => -1,
+        ]);
+    }
+
+    public function test_proceso_privado_crea_la_instancia_con_los_datos_de_la_busqueda_sin_pedir_detalle(): void
+    {
+        config(['fuentes.cpnu.pausa_ms' => 0, 'fuentes.cpnu.reintento_ms' => 0]);
+        $caso = $this->caso(self::RFAM);
+        Http::fake([
+            '*/Procesos/Consulta/NumeroRadicacion*' => Http::response(file_get_contents(base_path('tests/Fixtures/cpnu/busqueda_privado.json')), 200),
+            '*/Proceso/Detalle/*' => Http::response(file_get_contents(base_path('tests/Fixtures/cpnu/detalle_privado_404.json')), 404),
+            '*' => Http::response('{}', 200),
+        ]);
+
+        $r = app(ReconciliadorCaso::class)->recolectar($caso, app(ClienteCpnu::class), $this->portal, ['cpnu']);
+
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (HttpRequest $q) => str_contains($q->url(), '/Proceso/'));
+        $i = Instancia::sole();
+        $this->assertSame('900101', $i->cpnu_id_proceso);
+        $this->assertSame(self::RFAM, $i->radicado);
+        $this->assertSame(self::FAMILIA, $i->despacho_nombre);
+        $this->assertTrue($i->es_privado);
+        $this->assertSame('080013110001', $i->cod_despacho);
+        $this->assertTrue($i->cod_despacho_provisional);
+        $this->assertSame(1, $r->nuevasInstancias);
+        $this->assertSame([], $r->secundarios['cpnu'] ?? []);
+        $this->assertSame('ok', $this->ultimaRevision('cpnu')->resultado);
+    }
+
+    public function test_publicacion_del_portal_se_asigna_a_la_instancia_privada(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado()];
+        $this->portal->resultados[self::RFAM] = [PortalFalso::resultado(7001, 'AUTO 08001311000120240000100', '2026-11-18 13:48', 'Juzgado 001 de Familia de Barranquilla - auto que admite')];
+
+        $this->correr($caso);
+
+        $this->assertSame([], $this->cpnu->llamadasDe('detalle'));
+        $this->assertSame([], $this->cpnu->llamadasDe('sujetos'));
+        $this->assertSame([], $this->cpnu->llamadasDe('actuaciones'));
+        $pivote = $this->pivote(7001);
+        $this->assertSame(Instancia::sole()->id, (int) $pivote->instancia_id);
+        $this->assertSame('automatica', $pivote->asignacion);
+    }
+
+    public function test_detalle_posterior_con_otro_despacho_corrige_el_codigo_provisional(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado()];
+        $this->correr($caso);
+        $this->assertTrue(Instancia::sole()->cod_despacho_provisional);
+
+        // El proceso se volvió público y ahora lo conoce otro juzgado (se trasladó).
+        $this->cpnu->procesos[self::RFAM] = [CpnuFalso::nuevoProceso(900101, self::RFAM)];
+        $this->cpnu->detalles[900101] = CpnuFalso::nuevoDetalle(900101, self::RFAM, '080013110005', 'JUZGADO 005 DE FAMILIA DE BARRANQUILLA');
+        $r = $this->correr($caso);
+
+        $i = Instancia::sole();
+        $this->assertSame('080013110005', $i->cod_despacho);
+        $this->assertFalse($i->cod_despacho_provisional);
+        $this->assertFalse($i->es_privado);
+        $this->assertSame('JUZGADO 005 DE FAMILIA DE BARRANQUILLA', $i->despacho_nombre);
+        $this->assertSame(0, $r->nuevasInstancias);
+        $this->assertStringContainsString('080013110005', implode(' ', $r->avisos['cpnu'] ?? []));
+    }
+
+    public function test_detalle_posterior_con_el_mismo_despacho_confirma_el_codigo(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $this->cpnu->procesos[self::RFAM] = [$this->procesoPrivado()];
+        $this->correr($caso);
+
+        $this->cpnu->procesos[self::RFAM] = [CpnuFalso::nuevoProceso(900101, self::RFAM)];
+        $this->cpnu->detalles[900101] = CpnuFalso::nuevoDetalle(900101, self::RFAM, '080013110001', self::FAMILIA);
+        $this->correr($caso);
+
+        $i = Instancia::sole();
+        $this->assertSame('080013110001', $i->cod_despacho);
+        $this->assertFalse($i->cod_despacho_provisional);
+    }
+
+    public function test_detalle_404_proceso_privado_sin_marca_de_privado_se_trata_como_privado(): void
+    {
+        $caso = $this->caso(self::RFAM);
+        $p = ProcesoCpnu::desdeArray(['esPrivado' => false] + [
+            'idProceso' => 900101, 'idConexion' => 260, 'llaveProceso' => self::RFAM, 'fechaProceso' => '2024-03-01T00:00:00',
+            'fechaUltimaActuacion' => '2026-11-18T00:00:00', 'despacho' => self::FAMILIA.' ', 'departamento' => 'ATLÁNTICO',
+            'sujetosProcesales' => 'Demandante: A', 'cantFilas' => 3,
+        ]);
+        $this->cpnu->procesos[self::RFAM] = [$p];
+        $this->cpnu->detalleError[900101] = new ProcesoPrivadoCpnu('CPNU respondió HTTP 404 en /Proceso/Detalle/900101: No se puede ver el detalle de un proceso privado');
+
+        $r = $this->correr($caso);
+
+        $i = Instancia::sole();
+        $this->assertTrue($i->es_privado);
+        $this->assertSame('080013110001', $i->cod_despacho);
+        $this->assertTrue($i->cod_despacho_provisional);
+        $this->assertSame(self::FAMILIA, $i->despacho_nombre);
+        $this->assertSame([], $this->cpnu->llamadasDe('sujetos'));
+        $this->assertSame([], $this->cpnu->llamadasDe('actuaciones'));
+        $this->assertSame([], $r->errores['cpnu'] ?? []);
+        $this->assertStringContainsString('privado', implode(' ', $r->avisos['cpnu'] ?? []));
+        $rev = $this->ultimaRevision('cpnu');
+        $this->assertSame('ok', $rev->resultado);
+        $this->assertSame('aviso', $rev->error_tipo);
+
+        // El Detalle negado no se vuelve a pedir en cada corrida (sí a las 24 h).
+        $this->correr($caso);
+        $this->assertCount(1, $this->cpnu->llamadasDe('detalle'));
+        $this->assertSame(1, Instancia::count());
     }
 
     public function test_textos_largos_de_las_fuentes_se_truncan_al_largo_de_la_columna(): void

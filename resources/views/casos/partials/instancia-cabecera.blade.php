@@ -23,7 +23,7 @@
     </dl>
     <div class="mt-2 flex flex-wrap gap-2">
         @if ($instancia->es_privado)
-            <span class="inline-block rounded bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-800">Proceso privado</span>
+            <span class="inline-block rounded bg-gray-200 px-2 py-0.5 text-xs font-medium text-gray-800">Proceso privado en Consulta de Procesos: sus actuaciones no son públicas; se vigila en Publicaciones Procesales.</span>
         @endif
         @if ($instancia->solo_portal)
             <span class="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Solo portal: la Consulta de Procesos no devuelve este proceso; se sigue por las publicaciones.</span>

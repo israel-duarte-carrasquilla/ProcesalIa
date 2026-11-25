@@ -141,6 +141,7 @@ class FichaCasoTest extends TestCase
             ->assertSee('Verbal')
             ->assertSee('Declarativo')
             ->assertSee('Proceso privado')
+            ->assertSee('Proceso privado en Consulta de Procesos: sus actuaciones no son públicas; se vigila en Publicaciones Procesales.')
             ->assertSee('Solo portal')
             ->assertSeeInOrder(['Demandante', 'PERSONA FICTICIA UNO', 'CC 0000'])
             ->assertSee('25/11/2026 10:00')

@@ -181,6 +181,9 @@ class ClienteCpnu
                     && ($textoVacio === null || str_contains($resp->body(), $textoVacio))) {
                     return null;
                 }
+                if ($resp->status() === 404 && stripos($resp->body(), 'proceso privado') !== false) {
+                    throw new ProcesoPrivadoCpnu("CPNU respondió HTTP 404 en {$ruta}: no se puede ver el detalle de un proceso privado");
+                }
                 $error = new ErrorFuente(ErrorFuente::HTTP, "CPNU respondió HTTP {$resp->status()} en {$ruta}", httpStatus: $resp->status());
                 $reintentable = $resp->status() >= 500;
             }

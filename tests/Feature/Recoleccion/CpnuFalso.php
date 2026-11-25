@@ -20,6 +20,9 @@ class CpnuFalso extends ClienteCpnu
     /** @var array<int, DetalleCpnu> */
     public array $detalles = [];
 
+    /** @var array<int, ErrorFuente> error que lanza detalle() para ese proceso */
+    public array $detalleError = [];
+
     /** @var array<int, list<SujetoCpnu>> */
     public array $sujetos = [];
 
@@ -49,6 +52,9 @@ class CpnuFalso extends ClienteCpnu
     public function detalle(int $idProceso): DetalleCpnu
     {
         $this->llamadas[] = "detalle:{$idProceso}";
+        if (isset($this->detalleError[$idProceso])) {
+            throw $this->detalleError[$idProceso];
+        }
 
         return $this->detalles[$idProceso] ?? throw new ErrorFuente(ErrorFuente::HTTP, "sin detalle {$idProceso}");
     }
