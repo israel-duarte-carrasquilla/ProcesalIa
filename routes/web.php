@@ -5,6 +5,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\PublicoController;
 use App\Http\Controllers\CuentaController;
 use App\Http\Controllers\Plataforma\OrganizacionesController;
+use App\Http\Controllers\Plataforma\RecolectorController;
 use App\Http\Controllers\Plataforma\UsuariosOrganizacionController;
 use App\Http\Controllers\Plataforma\UsuariosPlataformaController;
 use App\Http\Controllers\CasosController;
@@ -32,6 +33,8 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('casos')->name('casos
     Route::post('/', [CasosController::class, 'store'])->name('store');
     // {seguimiento} se resuelve con la consulta con alcance (OrganizacionScope): otro tenant => 404.
     Route::get('/{seguimiento}', [CasosController::class, 'show'])->name('show');
+    // {instancia} debe estar en Seguimiento::instancias() (terminación seguida); si no, 404.
+    Route::get('/{seguimiento}/instancias/{instancia}', [CasosController::class, 'instancia'])->whereNumber('instancia')->name('instancias.show');
     Route::post('/{seguimiento}/asignaciones', [CasosController::class, 'asignar'])->name('asignaciones.store');
 });
 
@@ -54,6 +57,7 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('usuarios')->name('us
 Route::middleware('auth')->get('/cuenta/estado', [CuentaController::class, 'estado'])->name('cuenta.estado');
 
 Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
+    Route::get('/recolector', [RecolectorController::class, 'index'])->name('recolector');
     Route::get('/organizaciones', [OrganizacionesController::class, 'index'])->name('organizaciones.index');
     Route::get('/organizaciones/crear', [OrganizacionesController::class, 'create'])->name('organizaciones.create');
     Route::post('/organizaciones', [OrganizacionesController::class, 'store'])->name('organizaciones.store');

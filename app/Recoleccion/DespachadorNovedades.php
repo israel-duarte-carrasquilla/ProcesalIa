@@ -63,6 +63,15 @@ class DespachadorNovedades
         return $this->despacharIds($ids);
     }
 
+    /** Novedades sin despachar que aún se reintentarán (para la página del recolector). */
+    public function pendientes(): int
+    {
+        return DB::table('novedades_pendientes')
+            ->whereNull('despachada_at')
+            ->where('intentos', '<', self::MAX_INTENTOS)
+            ->count();
+    }
+
     /** Novedades que agotaron los intentos sin despacharse (para la página del recolector). */
     public function agotadas(): int
     {

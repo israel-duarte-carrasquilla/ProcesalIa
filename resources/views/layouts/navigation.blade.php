@@ -35,6 +35,9 @@
                         <x-nav-link :href="route('plataforma.usuarios.index')" :active="request()->routeIs('plataforma.usuarios.*')">
                             Usuarios de plataforma
                         </x-nav-link>
+                        <x-nav-link :href="route('plataforma.recolector')" :active="request()->routeIs('plataforma.recolector')">
+                            Recolector
+                        </x-nav-link>
                     @endif
                 </div>
             </div>
@@ -110,6 +113,9 @@
                         </x-responsive-nav-link>
                         <x-responsive-nav-link :href="route('plataforma.usuarios.index')" :active="request()->routeIs('plataforma.usuarios.*')">
                             Usuarios de plataforma
+                        </x-responsive-nav-link>
+                        <x-responsive-nav-link :href="route('plataforma.recolector')" :active="request()->routeIs('plataforma.recolector')">
+                            Recolector
                         </x-responsive-nav-link>
                     @endif
         </div>
