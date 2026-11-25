@@ -20,4 +20,3 @@ Schedule::command('procesalia:recolectar')->cron((string) config('fuentes.recole
     ->when(fn () => (bool) config('fuentes.recoleccion.activa', false))
     ->withoutOverlapping(10)->onOneServer();
 // Depuración diaria de revisiones y novedades despachadas, después del respaldo de las 08:30 UTC.
-Schedule::command('procesalia:depurar-recoleccion')->dailyAt('09:15')->withoutOverlapping(60)->onOneServer();

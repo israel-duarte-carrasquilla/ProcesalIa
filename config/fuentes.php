@@ -64,10 +64,6 @@ return [
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
-    // Retención de la bitácora del recolector (procesalia:depurar-recoleccion, diario).
-    'retencion' => [
-        'revisiones_dias' => (int) env('RECOLECCION_RETENCION_REVISIONES_DIAS', 30),
-    ],
 
     'avisos' => [
         // Interruptor de los correos de caída/restablecimiento. Apagado: el monitor sigue

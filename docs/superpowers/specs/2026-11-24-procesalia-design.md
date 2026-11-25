@@ -226,12 +226,12 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
   nuestra, `secundario` = falló algo después de la búsqueda (detalle, sujetos, actuaciones,
   documentos, PDF) con `resultado` ok/sin_cambios, `aviso` = observación sin falla),
   `error_mensaje` (≤ 500). Las revisiones **no** abren ni cierran incidentes: solo las sondas.
-  Se depuran a los 30 días (`procesalia:depurar-recoleccion`).
+  Se conservan siempre (decisión del dueño 2026-11-25: historial completo; un caso puede durar años).
 - `novedades_pendientes`: bandeja de salida transaccional de eventos (`InstanciaNueva`,
   `ActuacionNueva`, `PublicacionNueva`, `ActuacionActualizada`). `tipo`, `payload` (JSON, incluye
   `cargaInicial` en actuaciones y publicaciones), `created_at`, `despachada_at`, `reclamada_at`,
   `intentos` (máx. 10), `ultimo_error`. Se escribe en la misma transacción que la fila nueva;
-  entrega al menos una vez. Las despachadas se borran a los 30 días.
+  entrega al menos una vez. Las despachadas se conservan (historial de avisos).
 - `incidentes_fuente`: historial de caídas. `fuente`, `inicio_at` (primer fallo), `fin_at`
   (primer éxito; null mientras dure), `duracion_segundos`, `ultimo_error`, `ultimo_http_status`,
   `aviso_caida_at`, `aviso_restablecimiento_at`, `usuarios_avisados`,
