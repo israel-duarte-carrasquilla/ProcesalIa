@@ -32,7 +32,14 @@ class UserFactory extends Factory
             'password' => static::$password ??= Hash::make('password'),
             'remember_token' => Str::random(10),
             'rol' => Rol::AdminOrganizacion,
+            'invitacion_aceptada_at' => now(),
         ];
+    }
+
+    /** Usuario invitado que aún no define su contraseña. */
+    public function invitado(): static
+    {
+        return $this->state(fn (array $attributes) => ['invitacion_aceptada_at' => null]);
     }
 
     /**

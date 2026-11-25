@@ -416,6 +416,24 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
 - Respaldos diarios de la base de datos (cPanel/JetBackup) y prueba de restauración documentada.
 - Runbook: incluye la regla de **puerto saliente 448** y qué hacer si una fuente cambia de formato.
 
+### 6.11.1 Gestión de usuarios y correo (Plan 1b, aprobado por el dueño 2026-11-25)
+
+- **Correo:** SMTP de Spacemail (`mail.spacemail.com`, puerto 465, SSL) con el buzón
+  `procesalia@solutiontech.lat` como remitente. La contraseña solo vive en el `.env` del servidor
+  (la pone el dueño desde la Terminal). Comando `procesalia:probar-correo {email}` para verificar.
+- **Invitaciones:** al crear un usuario se le envía un enlace para que **él mismo** defina su
+  contraseña (vence en 7 días; se puede reenviar). Nadie elige contraseñas por otro.
+- **Superadministrador:** en una organización existente puede agregar/invitar su primer
+  administrador; puede invitar y desactivar usuarios de plataforma (`superadmin`, `finanzas_plataforma`).
+- **Administrador de la organización:** lista los usuarios de su organización, invita (correo +
+  nombre + rol de organización), cambia roles y desactiva/reactiva. No puede asignar roles de plataforma.
+- **Desactivar, nunca borrar:** `users.desactivado_at`. Un usuario desactivado no puede iniciar
+  sesión y sus sesiones abiertas se cierran en la siguiente petición. Se conservan su historial y su
+  auditoría. Nadie puede desactivarse a sí mismo; no se puede desactivar al último administrador
+  activo de una organización ni al último superadministrador activo.
+- Todo cambio de usuario o rol se audita (`usuario.invitado`, `usuario.rol_cambiado`,
+  `usuario.desactivado`, `usuario.reactivado`).
+
 ### 6.12 Etapa 2 (fuera de esta entrega, para que el diseño no la impida)
 
 - **Identificación asistida:** propuestas de cédula/NIT para sujetos, con fuente citada

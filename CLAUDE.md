@@ -29,6 +29,8 @@ php artisan test --filter=NombreDeLaPrueba
 
 Las pruebas usan SQLite en memoria (`phpunit.xml`). El CI corre la suite contra MySQL 8.0 para detectar diferencias entre motores.
 
+Trampa: al probar en un git worktree separado, NO enlace `vendor/` con un symlink (el classmap de composer cargaría el `app/` del checkout principal); ejecute `composer install` dentro del worktree.
+
 ## Estructura
 
 - `app/Dominio/`: lógica pura de dominio, sin I/O (sin base de datos, HTTP ni archivos).

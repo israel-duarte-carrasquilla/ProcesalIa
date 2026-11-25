@@ -33,9 +33,9 @@ class SeguirCaso
             }
 
             if ($ids !== []) {
-                $validos = User::where('organizacion_id', $org->id)->whereIn('id', $ids)->count();
+                $validos = User::activos()->where('organizacion_id', $org->id)->whereIn('id', $ids)->count();
                 if ($validos !== count($ids)) {
-                    throw new InvalidArgumentException('Solo se puede asignar a usuarios de la misma organización.');
+                    throw new InvalidArgumentException('Solo se puede asignar a usuarios activos de la misma organización.');
                 }
             }
 

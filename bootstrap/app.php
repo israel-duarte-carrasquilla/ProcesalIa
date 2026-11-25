@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'organizacion.activa' => \App\Http\Middleware\OrganizacionActiva::class,
             'superadmin' => \App\Http\Middleware\SoloSuperadmin::class,
         ]);
+
+        $middleware->appendToGroup('web', \App\Http\Middleware\UsuarioActivo::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

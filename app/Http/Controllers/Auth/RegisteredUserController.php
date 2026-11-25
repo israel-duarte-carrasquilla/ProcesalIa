@@ -58,6 +58,7 @@ class RegisteredUserController extends Controller
             ]);
             $user->rol = Rol::AdminOrganizacion;
             $user->organizacion_id = $organizacion->id;
+            $user->invitacion_aceptada_at = now();
             $user->save();
 
             return $user;

@@ -19,6 +19,7 @@
                             <th class="p-3">Nombre</th>
                             <th class="p-3">Origen</th>
                             <th class="p-3">Estado</th>
+                            <th class="p-3">Usuarios activos</th>
                             <th class="p-3">Acciones</th>
                         </tr>
                     </thead>
@@ -28,6 +29,13 @@
                                 <td class="p-3">{{ $org->nombre }}</td>
                                 <td class="p-3">{{ $org->origen }}</td>
                                 <td class="p-3">{{ $org->estado->value }}</td>
+                                <td class="p-3">
+                                    Usuarios activos: {{ $org->usuarios_activos_count }}
+                                    <a href="{{ route('plataforma.organizaciones.usuarios.index', $org) }}" class="underline ms-2">Usuarios</a>
+                                    @if ($org->usuarios_activos_count === 0)
+                                        <span class="block text-xs text-amber-700">Sin usuarios: invita al primer administrador</span>
+                                    @endif
+                                </td>
                                 <td class="p-3 flex gap-2">
                                     @foreach (['aprobar' => ['pendiente_aprobacion', 'suspendida'], 'rechazar' => ['pendiente_aprobacion'], 'suspender' => ['activa']] as $accion => $desde)
                                         @if (in_array($org->estado->value, $desde, true))

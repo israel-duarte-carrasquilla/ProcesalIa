@@ -24,10 +24,16 @@
                         <x-nav-link :href="route('importacion.create')" :active="request()->routeIs('importacion.*')">
                             Importar casos
                         </x-nav-link>
+                        <x-nav-link :href="route('usuarios.index')" :active="request()->routeIs('usuarios.*')">
+                            Usuarios
+                        </x-nav-link>
                     @endif
                     @if (Auth::user()->rol === \App\Enums\Rol::Superadmin)
-                        <x-nav-link :href="route('plataforma.organizaciones.index')" :active="request()->routeIs('plataforma.*')">
+                        <x-nav-link :href="route('plataforma.organizaciones.index')" :active="request()->routeIs('plataforma.organizaciones.*')">
                             Organizaciones
+                        </x-nav-link>
+                        <x-nav-link :href="route('plataforma.usuarios.index')" :active="request()->routeIs('plataforma.usuarios.*')">
+                            Usuarios de plataforma
                         </x-nav-link>
                     @endif
                 </div>
@@ -94,10 +100,16 @@
                         <x-responsive-nav-link :href="route('importacion.create')" :active="request()->routeIs('importacion.*')">
                             Importar casos
                         </x-responsive-nav-link>
+                        <x-responsive-nav-link :href="route('usuarios.index')" :active="request()->routeIs('usuarios.*')">
+                            Usuarios
+                        </x-responsive-nav-link>
                     @endif
                     @if (Auth::user()->rol === \App\Enums\Rol::Superadmin)
-                        <x-responsive-nav-link :href="route('plataforma.organizaciones.index')" :active="request()->routeIs('plataforma.*')">
+                        <x-responsive-nav-link :href="route('plataforma.organizaciones.index')" :active="request()->routeIs('plataforma.organizaciones.*')">
                             Organizaciones
+                        </x-responsive-nav-link>
+                        <x-responsive-nav-link :href="route('plataforma.usuarios.index')" :active="request()->routeIs('plataforma.usuarios.*')">
+                            Usuarios de plataforma
                         </x-responsive-nav-link>
                     @endif
         </div>

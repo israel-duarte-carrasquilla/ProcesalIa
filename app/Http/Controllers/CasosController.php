@@ -67,7 +67,7 @@ class CasosController extends Controller
         $seguimiento->load(['caso', 'asignados']);
 
         $candidatos = $request->user()->rol === Rol::AdminOrganizacion
-            ? User::where('organizacion_id', $request->user()->organizacion_id)
+            ? User::activos()->where('organizacion_id', $request->user()->organizacion_id)
                 ->whereIn('rol', $this->rolesAsignables())
                 ->orderBy('name')->get()
             : collect();
@@ -88,6 +88,7 @@ class CasosController extends Controller
         $datos = $request->validate([
             'user_id' => ['required', 'integer', Rule::exists('users', 'id')
                 ->where('organizacion_id', $seguimiento->organizacion_id)
+                ->whereNull('desactivado_at')
                 ->whereIn('rol', $this->rolesAsignables())],
         ], ['user_id.exists' => 'El usuario no pertenece a su organización o su rol no puede ver casos.']);
 

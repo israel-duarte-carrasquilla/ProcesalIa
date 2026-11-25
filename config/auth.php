@@ -99,6 +99,15 @@ return [
             'expire' => 60,
             'throttle' => 60,
         ],
+
+        // Invitaciones: tabla de tokens propia, para que un token de restablecimiento (60 min)
+        // nunca valga como invitación (7 días) ni al revés.
+        'invitaciones' => [
+            'provider' => 'users',
+            'table' => 'invitacion_tokens',
+            'expire' => 10080, // 7 días
+            'throttle' => 60,
+        ],
     ],
 
     /*

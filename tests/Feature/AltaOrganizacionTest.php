@@ -2,14 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Acciones\InvitarUsuario;
 use App\Enums\EstadoOrganizacion;
 use App\Enums\Rol;
+use App\Models\Auditoria;
 use App\Models\Organizacion;
 use App\Models\User;
-use Illuminate\Auth\Notifications\ResetPassword;
+use App\Notifications\InvitacionUsuario;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class AltaOrganizacionTest extends TestCase
@@ -118,7 +121,7 @@ class AltaOrganizacionTest extends TestCase
         $admin = User::where('email', 'beto@bufete.test')->first();
         $this->assertSame(Rol::AdminOrganizacion, $admin->rol);
         $this->assertSame($org->id, $admin->organizacion_id);
-        Notification::assertSentTo($admin, ResetPassword::class);
+        Notification::assertSentTo($admin, InvitacionUsuario::class);
         $this->assertDatabaseHas('auditoria', ['accion' => 'organizacion.creada', 'entidad_id' => $org->id]);
     }
 
@@ -179,5 +182,28 @@ class AltaOrganizacionTest extends TestCase
 
         User::factory()->create(['email' => 'root@procesalia.test']);
         $this->artisan('procesalia:crear-superadmin', ['email' => 'root@procesalia.test'])->assertExitCode(1);
+    }
+
+    public function test_si_falla_la_creacion_del_admin_no_queda_organizacion(): void
+    {
+        Notification::fake();
+        $super = $this->superadmin();
+        $antes = Organizacion::count();
+
+        $this->app->instance(InvitarUsuario::class, new class extends InvitarUsuario
+        {
+            public function crear(?Organizacion $org, User $por, string $nombre, string $email, Rol $rol): User
+            {
+                throw ValidationException::withMessages(['email' => 'Ese correo ya está registrado en ProcesalIA.']);
+            }
+        });
+
+        $this->actingAs($super)->post('/plataforma/organizaciones', [
+            'organizacion' => 'Nueva SAS', 'nit' => '900', 'name' => 'Beto', 'email' => 'beto@nueva.test',
+        ])->assertSessionHasErrors('email');
+
+        $this->assertSame($antes, Organizacion::count());
+        $this->assertSame(0, Auditoria::where('accion', 'organizacion.creada')->count());
+        Notification::assertNothingSent();
     }
 }

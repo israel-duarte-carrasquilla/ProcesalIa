@@ -12,6 +12,19 @@ enum Rol: string
     case Analista = 'analista';
     case Finanzas = 'finanzas';
 
+    public function etiqueta(): string
+    {
+        return match ($this) {
+            self::Superadmin => 'Superadministrador',
+            self::FinanzasPlataforma => 'Finanzas plataforma',
+            self::AdminOrganizacion => 'Administrador',
+            self::Abogado => 'Abogado',
+            self::Asistente => 'Asistente',
+            self::Analista => 'Analista',
+            self::Finanzas => 'Finanzas',
+        };
+    }
+
     public function esDePlataforma(): bool
     {
         return in_array($this, [self::Superadmin, self::FinanzasPlataforma], true);

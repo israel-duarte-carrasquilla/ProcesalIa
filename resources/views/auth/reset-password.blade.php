@@ -2,6 +2,12 @@
     <form method="POST" action="{{ route('password.store') }}">
         @csrf
 
+        @php($esInvitacion = $request->boolean('invitacion'))
+        @if ($esInvitacion)
+            <input type="hidden" name="invitacion" value="1">
+            <h1 class="text-lg font-semibold text-gray-900 mb-4">Define tu contraseña</h1>
+        @endif
+
         <!-- Password Reset Token -->
         <input type="hidden" name="token" value="{{ $request->route('token') }}">
 
@@ -32,7 +38,7 @@
 
         <div class="flex items-center justify-end mt-4">
             <x-primary-button>
-                {{ __('Reset Password') }}
+                {{ $esInvitacion ? 'Definir mi contraseña' : __('Reset Password') }}
             </x-primary-button>
         </div>
     </form>

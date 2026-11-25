@@ -109,7 +109,7 @@ class ImportadorCasos
             return [[], null];
         }
 
-        $user = User::where('organizacion_id', $org->id)->where('email', $email)
+        $user = User::activos()->where('organizacion_id', $org->id)->where('email', $email)
             ->get()->first(fn (User $u) => $u->rol?->puedeSerAsignado());
 
         return $user === null

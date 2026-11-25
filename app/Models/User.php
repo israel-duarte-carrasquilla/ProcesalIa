@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Enums\Rol;
 use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -48,11 +49,24 @@ class User extends Authenticatable
             'password' => 'hashed',
             'rol' => Rol::class,
             'organizacion_id' => 'integer',
+            'desactivado_at' => 'datetime',
+            'invitacion_aceptada_at' => 'datetime',
         ];
     }
 
     public function organizacion(): BelongsTo
     {
         return $this->belongsTo(Organizacion::class);
+    }
+
+    public function estaActivo(): bool
+    {
+        return $this->desactivado_at === null;
+    }
+
+    /** @param  Builder<User>  $query */
+    public function scopeActivos(Builder $query): void
+    {
+        $query->whereNull('desactivado_at');
     }
 }

@@ -12,7 +12,7 @@ Servidor: git, ssh-keygen, PHP 8.2 (`/usr/local/bin/php`, el binario PHP 8.2 ver
 - La base de datos es **MariaDB** (no MySQL); `mysqldump` funciona pero avisa que está obsoleto (usar `mariadb-dump` en el futuro). Base y usuario: `oroillznoi_pcia` (la contraseña solo está en `~/procesalia/.env`).
 - El subdominio se creó como dominio adicional con document root `~/procesalia.solutiontech.lat`; esa carpeta es un **enlace simbólico** a `~/procesalia/public`.
 - Crons creados con la herramienta de cron de Spaceship (no en cPanel → Cron Jobs): `procesalia-schedule` y `procesalia-queue` (cada minuto) y `procesalia-respaldo-bd` (08:30 UTC = 03:30 Bogotá).
-- Correo: `MAIL_MAILER=log` (aún sin SMTP). Configurarlo antes de usar restablecimiento de contraseña o avisos.
+- Correo: Spacemail por SMTP (ver sección 6.1). Los puertos salientes 465 y 587 están verificados como abiertos.
 
 Comando de despliegue usado:
 
@@ -95,6 +95,39 @@ rm ~/listado.md
 - `LOG_LEVEL` = `warning`
 
 Nunca registre valores de estas variables en el repositorio, tickets ni chats. El `.env` no se versiona.
+
+### 6.1 Correo (Spacemail)
+
+Configuración en `.env` (todo menos la contraseña):
+
+```
+MAIL_MAILER=smtp
+MAIL_HOST=mail.spacemail.com
+MAIL_PORT=465
+MAIL_SCHEME=smtps
+MAIL_USERNAME=procesalia@solutiontech.lat
+MAIL_FROM_ADDRESS=procesalia@solutiontech.lat
+MAIL_FROM_NAME="ProcesalIA"
+```
+
+Los puertos salientes 465 y 587 están verificados como abiertos en el hosting.
+
+La contraseña del buzón la pone el dueño desde cPanel → Terminal, sin que quede en el historial ni en el chat. Primero copie `scripts/poner-clave-correo.php` a `~/bin/` (el script escribe `MAIL_PASSWORD` en `/home/oroillznoi/procesalia/.env`, la ruta del `.env` de producción, y fija permisos 0600). Luego:
+
+```bash
+read -rsp "Contraseña del buzón: " P; echo; printf '%s' "$P" | /usr/local/bin/php ~/bin/poner-clave-correo.php; unset P; cd ~/procesalia && /usr/local/bin/php artisan config:cache
+```
+
+La contraseña no puede contener comillas simples. Para verificar el envío:
+
+```bash
+cd ~/procesalia && /usr/local/bin/php artisan procesalia:probar-correo correo@ejemplo.com
+```
+
+## 6.2 Primeros usuarios
+
+1. Apruebe primero las organizaciones pendientes (`pendiente_aprobacion` a `activa`): las invitaciones a organizaciones que no están activas se rechazan.
+2. Invite al primer administrador desde `/plataforma/organizaciones/{id}/usuarios` (rol Administrador). Recibe un correo con un enlace (vigente 7 días) para definir su contraseña; si no llega, use «Reenviar invitación» (máximo una vez por minuto).
 
 ## 7. Despliegues posteriores
 

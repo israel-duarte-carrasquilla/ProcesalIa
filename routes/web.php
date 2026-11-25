@@ -3,13 +3,16 @@
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\CuentaController;
 use App\Http\Controllers\Plataforma\OrganizacionesController;
+use App\Http\Controllers\Plataforma\UsuariosOrganizacionController;
+use App\Http\Controllers\Plataforma\UsuariosPlataformaController;
 use App\Http\Controllers\CasosController;
 use App\Http\Controllers\ImportacionController;
+use App\Http\Controllers\UsuariosController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return view('welcome');
-});
+    return auth()->check() ? redirect()->route('dashboard') : redirect()->route('login');
+})->name('inicio');
 
 Route::get('/dashboard', function () {
     return view('dashboard');
@@ -34,6 +37,17 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('importacion')->name(
     Route::post('/', [ImportacionController::class, 'store'])->name('store');
 });
 
+Route::middleware(['auth', 'organizacion.activa'])->prefix('usuarios')->name('usuarios.')->group(function () {
+    Route::get('/', [UsuariosController::class, 'index'])->name('index');
+    Route::get('/invitar', [UsuariosController::class, 'create'])->name('create');
+    Route::post('/', [UsuariosController::class, 'store'])->name('store');
+    // {usuario} se resuelve en el controlador, acotado a la organización del actor: otra organización => 404.
+    Route::patch('/{usuario}/rol', [UsuariosController::class, 'rol'])->whereNumber('usuario')->name('rol');
+    Route::post('/{usuario}/desactivar', [UsuariosController::class, 'desactivar'])->whereNumber('usuario')->name('desactivar');
+    Route::post('/{usuario}/reactivar', [UsuariosController::class, 'reactivar'])->whereNumber('usuario')->name('reactivar');
+    Route::post('/{usuario}/reenviar', [UsuariosController::class, 'reenviar'])->whereNumber('usuario')->name('reenviar');
+});
+
 Route::middleware('auth')->get('/cuenta/estado', [CuentaController::class, 'estado'])->name('cuenta.estado');
 
 Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
@@ -43,6 +57,24 @@ Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataform
     Route::post('/organizaciones/{organizacion}/aprobar', [OrganizacionesController::class, 'aprobar'])->name('organizaciones.aprobar');
     Route::post('/organizaciones/{organizacion}/rechazar', [OrganizacionesController::class, 'rechazar'])->name('organizaciones.rechazar');
     Route::post('/organizaciones/{organizacion}/suspender', [OrganizacionesController::class, 'suspender'])->name('organizaciones.suspender');
+
+    // Usuarios de una organización; {usuario} debe pertenecer a {organizacion} (si no, 404).
+    Route::prefix('/organizaciones/{organizacion}/usuarios')->name('organizaciones.usuarios.')->group(function () {
+        Route::get('/', [UsuariosOrganizacionController::class, 'index'])->name('index');
+        Route::post('/', [UsuariosOrganizacionController::class, 'store'])->name('store');
+        Route::patch('/{usuario}/rol', [UsuariosOrganizacionController::class, 'rol'])->whereNumber('usuario')->name('rol');
+        Route::post('/{usuario}/desactivar', [UsuariosOrganizacionController::class, 'desactivar'])->whereNumber('usuario')->name('desactivar');
+        Route::post('/{usuario}/reactivar', [UsuariosOrganizacionController::class, 'reactivar'])->whereNumber('usuario')->name('reactivar');
+        Route::post('/{usuario}/reenviar', [UsuariosOrganizacionController::class, 'reenviar'])->whereNumber('usuario')->name('reenviar');
+    });
+
+    Route::prefix('/usuarios')->name('usuarios.')->group(function () {
+        Route::get('/', [UsuariosPlataformaController::class, 'index'])->name('index');
+        Route::post('/', [UsuariosPlataformaController::class, 'store'])->name('store');
+        Route::post('/{usuario}/desactivar', [UsuariosPlataformaController::class, 'desactivar'])->whereNumber('usuario')->name('desactivar');
+        Route::post('/{usuario}/reactivar', [UsuariosPlataformaController::class, 'reactivar'])->whereNumber('usuario')->name('reactivar');
+        Route::post('/{usuario}/reenviar', [UsuariosPlataformaController::class, 'reenviar'])->whereNumber('usuario')->name('reenviar');
+    });
 });
 
 require __DIR__.'/auth.php';

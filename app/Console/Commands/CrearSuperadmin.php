@@ -53,6 +53,7 @@ class CrearSuperadmin extends Command
         $user->rol = Rol::Superadmin;
         $user->organizacion_id = null;
         $user->email_verified_at = now();
+        $user->invitacion_aceptada_at = now();
         $user->save();
 
         $this->info("Superadministrador {$email} creado.");
