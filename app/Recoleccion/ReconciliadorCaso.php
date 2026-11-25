@@ -105,9 +105,11 @@ class ReconciliadorCaso
         }
 
         if (in_array('portal', $fuentes, true)) {
-            $this->conRevision($caso, 'portal', $r, function () use ($caso, $portal, $radicados, $r) {
+            // Primera corrida del portal para el caso: ninguna revisión anterior sin error.
+            $cargaInicial = ! Revision::where('caso_id', $caso->id)->where('fuente', 'portal')->where('resultado', '!=', 'error')->exists();
+            $this->conRevision($caso, 'portal', $r, function () use ($caso, $portal, $radicados, $r, $cargaInicial) {
                 foreach ($radicados as $radicado) {
-                    $this->protegido($r, 'portal', $radicado, fn () => $this->portalRadicado($caso, $radicado, $portal, $r));
+                    $this->protegido($r, 'portal', $radicado, fn () => $this->portalRadicado($caso, $radicado, $portal, $r, $cargaInicial));
                 }
             });
         }
@@ -496,7 +498,8 @@ class ReconciliadorCaso
             }
             $r->nuevasActuaciones++;
             $this->actuacionesCreadas[$act->id] = true;
-            $this->encolar(new ActuacionNueva($act->id, $esFijacion));
+            // Instancia creada en esta corrida: su historial es carga inicial.
+            $this->encolar(new ActuacionNueva($act->id, $esFijacion, $nueva));
             $r->nuevosDocumentos += $this->guardarDocumentos($act->id, $plan['documentos'][$a->idRegActuacion] ?? [], $plan['urls']);
         }
 
@@ -570,7 +573,7 @@ class ReconciliadorCaso
 
     // ------------------------------------------------------------------ portal
 
-    private function portalRadicado(Caso $caso, string $radicado, ClientePortal $portal, ResultadoRecoleccion $r): void
+    private function portalRadicado(Caso $caso, string $radicado, ClientePortal $portal, ResultadoRecoleccion $r, bool $cargaInicial = false): void
     {
         try {
             $resultados = $portal->buscar($radicado);
@@ -619,7 +622,7 @@ class ReconciliadorCaso
 
         // 2. Escribir.
         $instancias = Instancia::where('caso_id', $caso->id)->get();
-        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r) {
+        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r, $cargaInicial) {
             foreach ($reintentos as $id => $url) {
                 Publicacion::whereKey($id)->update(array_filter([
                     'url_pdf' => $url,
@@ -636,7 +639,7 @@ class ReconciliadorCaso
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
                 if ($this->vincularConCaso($pub->id, $caso->id, $instancia)) {
                     $r->nuevasPublicaciones++;
-                    $this->encolar(new PublicacionNueva($pub->id, $caso->id));
+                    $this->encolar(new PublicacionNueva($pub->id, $caso->id, $cargaInicial));
                 }
             }
         });

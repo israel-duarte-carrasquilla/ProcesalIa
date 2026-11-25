@@ -52,7 +52,7 @@ class NovedadesPendientesTest extends TestCase
         $this->assertNull($fila->despachada_at);
         $this->assertSame(1, (int) $fila->intentos);
         $this->assertStringContainsString('listener caído', $fila->ultimo_error);
-        $this->assertSame(['actuacionId' => $actuacionId, 'esFijacionEstado' => false], json_decode($fila->payload, true));
+        $this->assertSame(['actuacionId' => $actuacionId, 'esFijacionEstado' => false, 'cargaInicial' => true], json_decode($fila->payload, true));
         // La instancia sí se despachó.
         $this->assertNotNull(DB::table('novedades_pendientes')->where('tipo', InstanciaNueva::class)->value('despachada_at'));
 
