@@ -26,10 +26,14 @@ class ClienteCpnu
             if ($r === null) {
                 return $procesos;
             }
-            foreach ($r['procesos'] ?? [] as $p) {
+            $lista = $r['procesos'] ?? [];
+            foreach ($lista as $p) {
                 $procesos[] = ProcesoCpnu::desdeArray($p);
             }
-            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
+            if ($lista === []) {
+                break;
+            }
+            $total = $this->totalPaginas($r);
             $pagina++;
         } while ($pagina <= $total);
 
@@ -48,10 +52,14 @@ class ClienteCpnu
         $pagina = 1;
         do {
             $r = $this->pedir("/Proceso/Sujetos/{$idProceso}", ['pagina' => $pagina]);
+            $lista = $r['sujetos'] ?? [];
             $out = array_merge($out, $this->formato(
-                fn () => array_map(SujetoCpnu::desdeArray(...), $r['sujetos'] ?? [])
+                fn () => array_map(SujetoCpnu::desdeArray(...), $lista)
             ));
-            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
+            if ($lista === []) {
+                break;
+            }
+            $total = $this->totalPaginas($r);
             $pagina++;
         } while ($pagina <= $total);
 
@@ -61,27 +69,48 @@ class ClienteCpnu
     /**
      * Actuaciones nuevas (la fuente las da en orden descendente, 40 por página).
      * Con $ultimoIdConocido se detiene al verlo y no lo incluye; con null trae todas.
-     *
-     * @return list<ActuacionCpnu> en orden cronológico ascendente
+     * Se deduplica por idRegActuacion (la paginación puede desplazarse entre peticiones).
      */
-    public function actuacionesHasta(int $idProceso, ?int $ultimoIdConocido): array
+    public function actuacionesHasta(int $idProceso, ?int $ultimoIdConocido): ResultadoActuaciones
     {
         $nuevas = [];
+        $vistos = [];
+        $encontro = $ultimoIdConocido === null;
         $pagina = 1;
         do {
             $r = $this->pedir("/Proceso/Actuaciones/{$idProceso}", ['pagina' => $pagina]);
-            $total = (int) ($r['paginacion']['cantidadPaginas'] ?? 1);
-            foreach ($r['actuaciones'] ?? [] as $a) {
+            $total = $this->totalPaginas($r);
+            $lista = $r['actuaciones'] ?? [];
+            foreach ($lista as $a) {
                 $act = $this->formato(fn () => ActuacionCpnu::desdeArray($a));
                 if ($ultimoIdConocido !== null && $act->idRegActuacion === $ultimoIdConocido) {
-                    return array_reverse($nuevas);
+                    $encontro = true;
+                    break 2;
                 }
+                if (isset($vistos[$act->idRegActuacion])) {
+                    continue;
+                }
+                $vistos[$act->idRegActuacion] = true;
                 $nuevas[] = $act;
+            }
+            if ($lista === []) {
+                break;
             }
             $pagina++;
         } while ($pagina <= $total);
 
-        return array_reverse($nuevas);
+        return new ResultadoActuaciones(array_reverse($nuevas), $encontro);
+    }
+
+    /** Total de páginas (mínimo 1) con tope duro configurable. */
+    private function totalPaginas(array $r): int
+    {
+        $total = max(1, (int) ($r['paginacion']['cantidadPaginas'] ?? 1));
+        if ($total > (int) config('fuentes.cpnu.max_paginas', 200)) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, "CPNU reporta demasiadas páginas ({$total}).");
+        }
+
+        return $total;
     }
 
     /** Convierte errores de estructura inesperada en ErrorFuente(formato). */

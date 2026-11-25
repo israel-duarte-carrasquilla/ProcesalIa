@@ -132,7 +132,9 @@ class ClienteCpnuTest extends TestCase
     public function test_actuaciones_sin_id_conocido_trae_todas_en_orden_ascendente(): void
     {
         $this->fakeActuaciones();
-        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, null);
+        $res = app(ClienteCpnu::class)->actuacionesHasta(900001, null);
+        $a = $res->actuaciones;
+        $this->assertTrue($res->encontroConocido);
 
         $this->assertCount(90, $a);
         $this->assertSame(1001, $a[0]->idRegActuacion);
@@ -144,7 +146,9 @@ class ClienteCpnuTest extends TestCase
     {
         $this->fakeActuaciones();
         // pagina 1 = ids 1090..1051; pagina 2 = 1050..1011. Conocido 1045 no existe; usar 1060 (pagina 1).
-        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, 1060);
+        $res = app(ClienteCpnu::class)->actuacionesHasta(900001, 1060);
+        $a = $res->actuaciones;
+        $this->assertTrue($res->encontroConocido);
 
         $this->assertCount(30, $a);
         $this->assertSame(1061, $a[0]->idRegActuacion);
@@ -155,7 +159,7 @@ class ClienteCpnuTest extends TestCase
     public function test_actuaciones_corta_en_pagina_posterior(): void
     {
         $this->fakeActuaciones();
-        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, 1030);
+        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, 1030)->actuaciones;
 
         $this->assertCount(60, $a);
         $this->assertSame(1031, $a[0]->idRegActuacion);
@@ -165,7 +169,7 @@ class ClienteCpnuTest extends TestCase
     public function test_actuacion_normaliza_campos(): void
     {
         $this->fakeActuaciones();
-        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, 1085);
+        $a = app(ClienteCpnu::class)->actuacionesHasta(900001, 1085)->actuaciones;
         $u = $a[count($a) - 1]; // id 1090, i=90
         $this->assertSame('00', $u->codRegla);
         $this->assertSame('2026-05-19', $u->fechaInicial);
@@ -236,5 +240,77 @@ class ClienteCpnuTest extends TestCase
             $this->assertSame('red', $e->tipo);
         }
         $this->assertSame(3, $intentos);
+    }
+
+    public function test_id_conocido_ausente_devuelve_todo_y_encontro_false(): void
+    {
+        $this->fakeActuaciones();
+        $res = app(ClienteCpnu::class)->actuacionesHasta(900001, 5);
+        $this->assertCount(90, $res->actuaciones);
+        $this->assertFalse($res->encontroConocido);
+    }
+
+    public function test_actuaciones_se_deduplican_por_id(): void
+    {
+        $mk = fn (int $id) => ['idRegActuacion' => $id, 'actuacion' => "A$id"];
+        Http::fake([
+            '*pagina=1*' => Http::response(['actuaciones' => [$mk(3), $mk(2)], 'paginacion' => ['cantidadPaginas' => 2]]),
+            '*pagina=2*' => Http::response(['actuaciones' => [$mk(2), $mk(1)], 'paginacion' => ['cantidadPaginas' => 2]]),
+        ]);
+        $a = app(ClienteCpnu::class)->actuacionesHasta(1, null)->actuaciones;
+        $this->assertSame([1, 2, 3], array_map(fn ($x) => $x->idRegActuacion, $a));
+    }
+
+    public function test_tope_de_paginas_lanza_error_formato(): void
+    {
+        config(['fuentes.cpnu.max_paginas' => 2]);
+        Http::fake(['*' => Http::response(['actuaciones' => [['idRegActuacion' => 1, 'actuacion' => 'A']], 'sujetos' => [['idRegSujeto' => 1]], 'procesos' => [['idProceso' => 1, 'llaveProceso' => 'x', 'despacho' => 'D']], 'paginacion' => ['cantidadPaginas' => 3]])]);
+        foreach ([
+            fn () => app(ClienteCpnu::class)->actuacionesHasta(1, null),
+            fn () => app(ClienteCpnu::class)->sujetos(1),
+            fn () => app(ClienteCpnu::class)->buscarPorRadicado('05001310300120240000100'),
+        ] as $f) {
+            try {
+                $f();
+                $this->fail('Debía lanzar ErrorFuente');
+            } catch (ErrorFuente $e) {
+                $this->assertSame('formato', $e->tipo);
+                $this->assertStringContainsString('demasiadas páginas', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_pagina_vacia_corta_y_cantidad_paginas_ausente_es_una(): void
+    {
+        $n = 0;
+        Http::fake(['*' => function () use (&$n) {
+            $n++;
+
+            return Http::response(['actuaciones' => $n === 1 ? [['idRegActuacion' => 1, 'actuacion' => 'A']] : [], 'paginacion' => ['cantidadPaginas' => 50]]);
+        }]);
+        $a = app(ClienteCpnu::class)->actuacionesHasta(1, null)->actuaciones;
+        $this->assertCount(1, $a);
+        $this->assertSame(2, $n);
+    }
+
+    public function test_cantidad_paginas_cero_se_trata_como_una(): void
+    {
+        Http::fake(['*' => Http::response(['sujetos' => [['idRegSujeto' => 1, 'tipoSujeto' => 'X', 'nombreRazonSocial' => 'N']], 'paginacion' => ['cantidadPaginas' => 0]])]);
+        $this->assertCount(1, app(ClienteCpnu::class)->sujetos(1));
+    }
+
+    public function test_fecha_basura_es_error_formato_y_vacia_es_null(): void
+    {
+        Http::fake(['*' => Http::response(['actuaciones' => [['idRegActuacion' => 1, 'actuacion' => 'A', 'fechaActuacion' => 'ayer']], 'paginacion' => ['cantidadPaginas' => 1]])]);
+        try {
+            app(ClienteCpnu::class)->actuacionesHasta(1, null);
+            $this->fail('Debía lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame('formato', $e->tipo);
+        }
+        $this->assertNull(\App\Fuentes\Cpnu\Normaliza::fecha('  '));
+        $this->assertNull(\App\Fuentes\Cpnu\Normaliza::fecha(null));
+        $this->expectException(ErrorFuente::class);
+        \App\Fuentes\Cpnu\Normaliza::fecha('2026-02-31T00:00:00');
     }
 }
