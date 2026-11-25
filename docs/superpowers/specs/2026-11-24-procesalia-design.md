@@ -457,6 +457,19 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
   tokens de API con hash, URLs de webhook validadas (solo `https`, sin IPs privadas).
 - El "modo soporte" del superadministrador es temporal, explícito y queda auditado.
 
+### 6.10.1 Retención: historial completo y eliminación de casos cerrados (dueño, 2026-11-25)
+
+- Nunca se depura el historial de un caso activo: revisiones, actuaciones, publicaciones, documentos
+  y novedades se conservan completos (un caso puede durar años y pasar meses sin actuaciones).
+- Cuando un caso pasa a **cerrado**, se avisa al cliente (la organización) que será **eliminado
+  automáticamente a los 90 días**, salvo que pida conservarlo. Pasados los 90 días sin esa
+  solicitud, se elimina.
+- Pendiente de definir con el dueño antes de implementarlo (no está en el Plan 2):
+  qué marca un caso como cerrado (la organización, una actuación de CPNU como "archivo" o ambas);
+  a quién se avisa y si hay recordatorios antes de los 90 días; qué se elimina (el seguimiento de
+  esa organización y, si ninguna otra organización sigue el caso, sus datos públicos); si el caso
+  cerrado deja de cobrarse; y si "conservar" es indefinido o por un plazo.
+
 ### 6.11 Despliegue
 
 - Código en GitHub (`israel-duarte-carrasquilla/ProcesalIa`), rama por tarea, PR a `main`.
