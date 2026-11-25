@@ -156,6 +156,19 @@ class ClientePortalTest extends TestCase
         $this->assertSame('https://publicacionesprocesales.ramajudicial.gov.co/documents/6098902/221653199/ESTADO%20047%20ejemplo_19-05-2026.pdf/84227bfd-0000-1111-2222-333333333333?version=1.0&t=1778431547137', $u);
     }
 
+    /** Producción (2026-11-25): Guzzle reemplazaba la query de la URL con la de 'query' aunque fuera []. */
+    public function test_url_pdf_conserva_la_query_de_la_url_de_vista(): void
+    {
+        Http::fake(['*' => $this->html('vista')]);
+        $vista = 'https://publicacionesprocesales.ramajudicial.gov.co/c/document_library/find_file_entry?p_l_id=123456&fileEntryId=7654321';
+
+        app(ClientePortal::class)->urlPdf($this->resultado($vista));
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $q) => $q->url() === $vista
+            && str_contains($q->url(), 'fileEntryId=7654321') && str_contains($q->url(), 'p_l_id=123456'));
+    }
+
     public function test_url_pdf_decodifica_escapes_js(): void
     {
         Http::fake(['*' => $this->html('vista_escapada')]);

@@ -160,12 +160,13 @@ class ClienteCpnu
         for ($intento = 0; ; $intento++) {
             $reintentable = true;
             try {
-                $resp = Http::baseUrl(config('fuentes.cpnu.base'))
+                $http = Http::baseUrl(config('fuentes.cpnu.base'))
                     ->connectTimeout((int) config('fuentes.cpnu.timeout_conexion'))
                     ->timeout((int) config('fuentes.cpnu.timeout'))
                     ->withUserAgent((string) config('fuentes.cpnu.user_agent'))
-                    ->acceptJson()
-                    ->get($ruta, $query);
+                    ->acceptJson();
+                // Con 'query' (aunque sea []) Guzzle reemplaza la query de la ruta.
+                $resp = $query === [] ? $http->get($ruta) : $http->get($ruta, $query);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;

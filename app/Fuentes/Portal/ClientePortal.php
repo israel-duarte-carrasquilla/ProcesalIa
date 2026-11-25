@@ -92,7 +92,9 @@ class ClientePortal
                     ->timeout((int) config('fuentes.portal.timeout'))
                     ->withUserAgent((string) config('fuentes.portal.user_agent'));
                 $url = str_starts_with($urlOruta, 'http') ? $urlOruta : rtrim((string) config('fuentes.portal.base'), '/').$urlOruta;
-                $resp = $http->get($url, $query);
+                // Con 'query' (aunque sea []) Guzzle REEMPLAZA la query de la URL: la vista
+                // find_file_entry?p_l_id=…&fileEntryId=… se pedía sin parámetros y daba 404.
+                $resp = $query === [] ? $http->get($url) : $http->get($url, $query);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;

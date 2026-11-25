@@ -216,6 +216,17 @@ class ClienteCpnuTest extends TestCase
         }
     }
 
+    /** Una ruta con query propia no debe perderla (Guzzle la reemplaza si se pasa 'query' => []). */
+    public function test_pedir_sin_query_conserva_la_query_de_la_ruta(): void
+    {
+        Http::fake(['*' => Http::response('{}', 200)]);
+        $pedir = new \ReflectionMethod(ClienteCpnu::class, 'pedir');
+
+        $pedir->invoke(app(ClienteCpnu::class), '/Proceso/Detalle/1?x=1');
+
+        Http::assertSent(fn (Request $q) => $q->url() === self::BASE.'/Proceso/Detalle/1?x=1');
+    }
+
     public function test_json_roto_es_error_formato(): void
     {
         Http::fake(['*' => Http::response('<html>no es json', 200)]);
