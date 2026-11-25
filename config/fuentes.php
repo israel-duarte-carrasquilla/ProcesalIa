@@ -7,8 +7,11 @@ return [
         'base' => env('CPNU_BASE', 'https://consultaprocesos.ramajudicial.gov.co:448/api/v2'),
         'timeout_conexion' => 10,
         'timeout' => 25,
-        // Pausa entre peticiones consecutivas, para no saturar la fuente.
-        'pausa_ms' => 300,
+        // Pausa entre peticiones consecutivas, para no saturar la fuente (en producción, con 300 ms
+        // CPNU respondió ráfagas de 403 en la primera carga).
+        'pausa_ms' => (int) env('CPNU_PAUSA_MS', 1000),
+        // Tras un 403/429 (límite de CPNU), minutos sin pedirle nada a CPNU en la recolección.
+        'enfriamiento_min' => (int) env('CPNU_ENFRIAMIENTO_MIN', 15),
         // Espera base del reintento; la k-ésima espera es base * 3^k (500 ms, 1500 ms).
         'reintento_ms' => 500,
         'reintentos' => 2,
@@ -22,7 +25,7 @@ return [
         'timeout_conexion' => 10,
         // Una búsqueda por radicado responde en 1-2 s (una vez 26 s); las genéricas pueden pasar de 60 s.
         'timeout' => 45,
-        'pausa_ms' => 300,
+        'pausa_ms' => (int) env('PORTAL_PAUSA_MS', 500),
         'reintento_ms' => 500,
         'reintentos' => 2,
         // Resultados por página y tope duro de páginas por consulta.

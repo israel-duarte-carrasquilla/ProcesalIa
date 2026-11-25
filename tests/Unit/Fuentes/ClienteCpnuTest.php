@@ -10,6 +10,7 @@ use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class ClienteCpnuTest extends TestCase
@@ -35,7 +36,8 @@ class ClienteCpnuTest extends TestCase
     public function test_config_por_defecto(): void
     {
         $this->assertSame(self::BASE, config('fuentes.cpnu.base'));
-        $this->assertSame(300, (require config_path('fuentes.php'))['cpnu']['pausa_ms']);
+        $this->assertSame(1000, (require config_path('fuentes.php'))['cpnu']['pausa_ms']);
+        $this->assertSame(15, (require config_path('fuentes.php'))['cpnu']['enfriamiento_min']);
         $this->assertSame(10, (int) config('fuentes.cpnu.timeout_conexion'));
         $this->assertSame(25, (int) config('fuentes.cpnu.timeout'));
     }
@@ -252,6 +254,21 @@ class ClienteCpnuTest extends TestCase
         $pedir->invoke(app(ClienteCpnu::class), '/Proceso/Detalle/1?x=1');
 
         Http::assertSent(fn (Request $q) => $q->url() === self::BASE.'/Proceso/Detalle/1?x=1');
+    }
+
+    #[TestWith([403])]
+    #[TestWith([429])]
+    public function test_403_y_429_son_limitado_sin_reintento(int $status): void
+    {
+        Http::fake(['*' => Http::response('', $status)]);
+        try {
+            app(ClienteCpnu::class)->buscarPorRadicado('05001310300120240000100');
+            $this->fail('Debía lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::LIMITADO, $e->tipo);
+            $this->assertSame($status, $e->httpStatus);
+        }
+        Http::assertSentCount(1);
     }
 
     public function test_json_roto_es_error_formato(): void

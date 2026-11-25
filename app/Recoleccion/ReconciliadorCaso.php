@@ -96,6 +96,12 @@ class ReconciliadorCaso
         if (in_array('cpnu', $fuentes, true)) {
             $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r) {
                 foreach ($radicados as $radicado) {
+                    // Tras un 403/429 de CPNU (en esta corrida o en otra), no se le pide nada más.
+                    if (LimiteCpnu::activo()) {
+                        $r->error('cpnu', ErrorFuente::LIMITADO, "{$radicado}: ".LimiteCpnu::MENSAJE_OMITIDO);
+
+                        continue;
+                    }
                     $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnuRadicado($caso, $radicado, $cpnu, $r));
                 }
                 $this->protegido($r, 'cpnu', 'solo portal', fn () => $this->actualizarSoloPortal($caso, $r));
@@ -146,10 +152,33 @@ class ReconciliadorCaso
         try {
             $trabajo();
         } catch (ErrorFuente $e) {
+            if ($e->tipo === ErrorFuente::LIMITADO) {
+                $this->limitado($r, $contexto, $e);
+
+                return;
+            }
             $r->secundario($fuente, $e->tipo, "{$contexto}: {$e->getMessage()}");
         } catch (Throwable $e) {
             report($e);
             $r->error($fuente, 'interno', "{$contexto}: ".$e::class.': '.$e->getMessage());
+        }
+    }
+
+    /**
+     * CPNU respondió 403/429: cuenta como falla de la fuente (error 'limitado') y empieza el
+     * enfriamiento (LimiteCpnu): ni esta corrida ni las siguientes le piden nada hasta que venza.
+     */
+    private function limitado(ResultadoRecoleccion $r, string $contexto, ErrorFuente $e): void
+    {
+        LimiteCpnu::activar();
+        $r->error('cpnu', ErrorFuente::LIMITADO, "{$contexto}: {$e->getMessage()}");
+    }
+
+    /** Un límite de CPNU no es una falla secundaria: corta la consulta del proceso. */
+    private static function relanzarSiLimitado(ErrorFuente $e): void
+    {
+        if ($e->tipo === ErrorFuente::LIMITADO) {
+            throw $e;
         }
     }
 
@@ -235,7 +264,9 @@ class ReconciliadorCaso
         try {
             $procesos = $cpnu->buscarPorRadicado($radicado);
         } catch (ErrorFuente $e) {
-            $r->error('cpnu', $e->tipo, "{$radicado}: {$e->getMessage()}");
+            $e->tipo === ErrorFuente::LIMITADO
+                ? $this->limitado($r, $radicado, $e)
+                : $r->error('cpnu', $e->tipo, "{$radicado}: {$e->getMessage()}");
 
             return;
         }
@@ -258,6 +289,11 @@ class ReconciliadorCaso
             try {
                 $planes[] = $this->planProceso($p, $cpnu, $r);
             } catch (ErrorFuente $e) {
+                if ($e->tipo === ErrorFuente::LIMITADO) {
+                    // Se guarda lo ya consultado y no se le pide nada más a CPNU.
+                    $this->limitado($r, "{$radicado} proceso {$p->idProceso}", $e);
+                    break;
+                }
                 $r->secundario('cpnu', $e->tipo, "{$radicado} proceso {$p->idProceso}: {$e->getMessage()}");
             }
         }
@@ -316,6 +352,7 @@ class ReconciliadorCaso
             try {
                 $plan['sujetos'] = $cpnu->sujetos($p->idProceso);
             } catch (ErrorFuente $e) {
+                self::relanzarSiLimitado($e);
                 $r->secundario('cpnu', $e->tipo, "Sujetos del proceso {$p->idProceso}: {$e->getMessage()}");
             }
         }
@@ -374,6 +411,7 @@ class ReconciliadorCaso
             try {
                 $plan['documentos'][$a->idRegActuacion] = $this->documentosConUrl($a->idRegActuacion, $cpnu, $plan);
             } catch (ErrorFuente $e) {
+                self::relanzarSiLimitado($e);
                 $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->idRegActuacion}: {$e->getMessage()}");
             }
         }
@@ -398,6 +436,7 @@ class ReconciliadorCaso
             try {
                 $plan['reintentos'][$a->id] = $this->documentosConUrl((int) $a->cpnu_id_reg_actuacion, $cpnu, $plan);
             } catch (ErrorFuente $e) {
+                self::relanzarSiLimitado($e);
                 $plan['reintentos'][$a->id] = null;
                 $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->cpnu_id_reg_actuacion}: {$e->getMessage()}");
             }

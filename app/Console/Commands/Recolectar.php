@@ -54,6 +54,11 @@ class Recolectar extends Command
         foreach (array_diff($fuentes, $sanas) as $caida) {
             $this->warn("Se salta {$caida}: tiene un incidente abierto.");
         }
+        $antes = $sanas;
+        $sanas = $planificador->sinCpnuSiLimitada($sanas);
+        if ($sanas !== $antes) {
+            $this->warn('Se salta cpnu: enfriamiento por límite de CPNU (HTTP 403/429) en curso.');
+        }
         if ($sanas === []) {
             return self::SUCCESS;
         }

@@ -13,6 +13,9 @@ class ErrorFuente extends RuntimeException
 
     public const FORMATO = 'formato';
 
+    /** CPNU respondió 403 o 429 (límite de peticiones). No se reintenta. */
+    public const LIMITADO = 'limitado';
+
     public function __construct(
         public readonly string $tipo,
         string $mensaje,

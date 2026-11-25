@@ -41,6 +41,7 @@ class ClientePortalTest extends TestCase
         $this->assertSame(45, $c['timeout']);
         $this->assertSame(50, $c['max_paginas']);
         $this->assertSame(20, $c['delta']);
+        $this->assertSame(500, $c['pausa_ms']);
         $this->assertSame('https://publicacionesprocesales.ramajudicial.gov.co', $c['base']);
     }
 

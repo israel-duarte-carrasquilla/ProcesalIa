@@ -114,10 +114,12 @@ class PlanificadorRecoleccion
     public function recolectarLote(array $casoIds, array $fuentes): array
     {
         $out = ['recolectados' => 0, 'saltados' => 0];
-        $sanas = $this->fuentesSanas($fuentes);
+        $sanas = $this->sinCpnuSiLimitada($this->fuentesSanas($fuentes));
         if ($sanas === []) {
             return $out;
         }
+        // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
+        // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
         foreach (Caso::whereIn('id', $casoIds)->orderBy('id')->get() as $caso) {
             $this->recolectarCaso($caso, $sanas) === null ? $out['saltados']++ : $out['recolectados']++;
         }
@@ -141,6 +143,22 @@ class PlanificadorRecoleccion
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Quita CPNU mientras dure el enfriamiento por límite (LimiteCpnu); el portal sigue.
+     *
+     * @param  list<string>  $fuentes
+     * @return list<string>
+     */
+    public function sinCpnuSiLimitada(array $fuentes): array
+    {
+        if (! in_array('cpnu', $fuentes, true) || ! LimiteCpnu::activo()) {
+            return $fuentes;
+        }
+        Log::info('Recolección sin CPNU: enfriamiento por límite de CPNU (403/429) en curso.');
+
+        return array_values(array_diff($fuentes, ['cpnu']));
     }
 
     /**
