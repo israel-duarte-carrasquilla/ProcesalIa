@@ -476,6 +476,11 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
     información se guarda 1 año; el protocolo de eliminación empieza el día 275 (≈ mes 9) y se
     elimina el día 366.
   - **Últimos avisos:** un aviso diario los días **88, 89 y 90**; el **día 91** se elimina.
+  - **Tres motivos de eliminación, todos con el mismo protocolo:** (1) por **solicitud del cliente**;
+    (2) por **caso finalizado** (cerrado por sentencia); (3) por **caso archivado** (al cumplir su año).
+  - **Texto de la advertencia:** en todos los casos se informa que la información seguirá en la
+    herramienta y **se eliminará el día 90**; la eliminación real se ejecuta el **día 91** (un día de
+    margen).
   - **Toda eliminación pasa por el protocolo de 90 días** (aviso inicial, recordatorio cada 30 días,
     a los 60 días también al administrador, avisos diarios los días 88-90, eliminación el día 91).
   - **Archivados y conservados (1 año):** la eliminación ocurre el **día 366**; por eso el protocolo
