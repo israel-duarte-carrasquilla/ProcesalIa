@@ -182,6 +182,20 @@ class ClientePortalTest extends TestCase
             && str_contains($q->url(), 'fileEntryId=7654321') && str_contains($q->url(), 'p_l_id=123456'));
     }
 
+    public function test_query_de_la_url_y_query_extra_se_combinan(): void
+    {
+        Http::fake(['*' => Http::response('ok', 200)]);
+        $pedir = new \ReflectionMethod(ClientePortal::class, 'pedir');
+
+        $pedir->invoke(app(ClientePortal::class), 'https://publicacionesprocesales.ramajudicial.gov.co/web/x?a=1', ['b' => 3]);
+
+        Http::assertSent(function (Request $q) {
+            parse_str((string) parse_url($q->url(), PHP_URL_QUERY), $query);
+
+            return str_starts_with($q->url(), 'https://publicacionesprocesales.ramajudicial.gov.co/web/x?') && $query == ['a' => '1', 'b' => '3'];
+        });
+    }
+
     public function test_url_pdf_decodifica_escapes_js(): void
     {
         Http::fake(['*' => $this->html('vista_escapada')]);

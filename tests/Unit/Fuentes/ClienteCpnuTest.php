@@ -271,6 +271,20 @@ class ClienteCpnuTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_query_de_la_ruta_y_query_extra_se_combinan(): void
+    {
+        Http::fake(['*' => Http::response('{}', 200)]);
+        $pedir = new \ReflectionMethod(ClienteCpnu::class, 'pedir');
+
+        $pedir->invoke(app(ClienteCpnu::class), '/Proceso/Detalle/1?a=1', ['b' => 3]);
+
+        Http::assertSent(function (Request $q) {
+            parse_str((string) parse_url($q->url(), PHP_URL_QUERY), $query);
+
+            return str_starts_with($q->url(), self::BASE.'/Proceso/Detalle/1?') && $query == ['a' => '1', 'b' => '3'];
+        });
+    }
+
     public function test_json_roto_es_error_formato(): void
     {
         Http::fake(['*' => Http::response('<html>no es json', 200)]);

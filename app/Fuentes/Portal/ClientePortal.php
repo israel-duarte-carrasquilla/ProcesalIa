@@ -99,9 +99,9 @@ class ClientePortal
                     ->timeout((int) config('fuentes.portal.timeout'))
                     ->withUserAgent((string) config('fuentes.portal.user_agent'));
                 $url = str_starts_with($urlOruta, 'http') ? $urlOruta : rtrim((string) config('fuentes.portal.base'), '/').$urlOruta;
-                // Con 'query' (aunque sea []) Guzzle REEMPLAZA la query de la URL: la vista
-                // find_file_entry?p_l_id=…&fileEntryId=… se pedía sin parámetros y daba 404.
-                $resp = $query === [] ? $http->get($url) : $http->get($url, $query);
+                // La vista find_file_entry?p_l_id=…&fileEntryId=… se pedía sin parámetros (404).
+                [$url, $q] = self::unirQuery($url, $query);
+                $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
@@ -121,6 +121,23 @@ class ClientePortal
             }
             usleep($espera * (3 ** $intento) * 1000);
         }
+    }
+
+    /**
+     * Guzzle REEMPLAZA la query de la URL con la opción 'query' (aunque sea []): sin query extra
+     * se pide la URL tal cual; con ella, se combina con la de la URL (la extra prevalece).
+     *
+     * @return array{0: string, 1: array<string, mixed>}
+     */
+    private static function unirQuery(string $url, array $query): array
+    {
+        if ($query === [] || ! str_contains($url, '?')) {
+            return [$url, $query];
+        }
+        [$base, $propia] = explode('?', $url, 2);
+        parse_str($propia, $previa);
+
+        return [$base, array_merge($previa, $query)];
     }
 
     private function pausar(): void

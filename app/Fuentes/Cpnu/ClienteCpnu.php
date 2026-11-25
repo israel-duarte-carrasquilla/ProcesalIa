@@ -165,8 +165,8 @@ class ClienteCpnu
                     ->timeout((int) config('fuentes.cpnu.timeout'))
                     ->withUserAgent((string) config('fuentes.cpnu.user_agent'))
                     ->acceptJson();
-                // Con 'query' (aunque sea []) Guzzle reemplaza la query de la ruta.
-                $resp = $query === [] ? $http->get($ruta) : $http->get($ruta, $query);
+                [$url, $q] = self::unirQuery($ruta, $query);
+                $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
@@ -204,6 +204,23 @@ class ClienteCpnu
         }
 
         return $json;
+    }
+
+    /**
+     * Guzzle REEMPLAZA la query de la URL con la opción 'query' (aunque sea []): sin query extra
+     * se pide la URL tal cual; con ella, se combina con la de la URL (la extra prevalece).
+     *
+     * @return array{0: string, 1: array<string, mixed>}
+     */
+    private static function unirQuery(string $url, array $query): array
+    {
+        if ($query === [] || ! str_contains($url, '?')) {
+            return [$url, $query];
+        }
+        [$base, $propia] = explode('?', $url, 2);
+        parse_str($propia, $previa);
+
+        return [$base, array_merge($previa, $query)];
     }
 
     private function pausar(): void
