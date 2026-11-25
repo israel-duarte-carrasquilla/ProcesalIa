@@ -28,4 +28,29 @@ return [
         'max_paginas' => 50,
         'user_agent' => 'ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)',
     ],
+
+    // Monitor de disponibilidad (procesalia:verificar-fuentes, cada minuto). Solo estas sondas abren
+    // o cierran incidentes; las revisiones de la recolección no cuentan.
+    'monitor' => [
+        // Radicado que se busca en cada sonda. El valor por defecto es SINTÉTICO (año 1900, no existe):
+        // la sonda solo exige una respuesta interpretable, aunque sea sin resultados.
+        'radicado_control' => env('FUENTES_RADICADO_CONTROL', '11001310300119000000000'),
+        // Tope por fuente en cada sonda, en segundos, sin reintentos.
+        'timeout' => (int) env('FUENTES_SONDA_TIMEOUT', 20),
+        // Caída confirmada con 5 fallos seguidos (uno por minuto); restablecimiento con 2 éxitos.
+        'fallos_para_caida' => 5,
+        'exitos_para_restablecer' => 2,
+    ],
+
+    'recoleccion' => [
+        // Expresión cron de la recolección programada (todos los días). Por defecto, cada hora.
+        'cron' => env('RECOLECCION_CRON', '0 * * * *'),
+        // Casos por trabajo de la cola (RecolectarLote).
+        'lote' => (int) env('RECOLECCION_LOTE', 10),
+    ],
+
+    'avisos' => [
+        // Correos de caída/restablecimiento por minuto (tandas en la cola, por el límite del SMTP).
+        'por_minuto' => (int) env('AVISOS_POR_MINUTO', 50),
+    ],
 ];

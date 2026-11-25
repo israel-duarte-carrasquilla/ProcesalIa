@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
@@ -161,6 +162,38 @@ class NovedadesPendientesTest extends TestCase
 
         $this->travel(9)->minutes();
         $this->assertSame(1, $despachador->despacharPendientes(10));
+        Event::assertDispatchedTimes(InstanciaNueva::class, 1);
+    }
+
+    public function test_agotadas_cuenta_las_que_llegaron_al_maximo_y_se_reporta_una_sola_vez(): void
+    {
+        Exceptions::fake();
+        Log::spy();
+        $id = DespachadorNovedades::encolar(new InstanciaNueva(7));
+        DespachadorNovedades::encolar(new InstanciaNueva(8));
+        DB::table('novedades_pendientes')->where('id', $id)->update(['intentos' => DespachadorNovedades::MAX_INTENTOS - 1]);
+        Event::listen(InstanciaNueva::class, function (InstanciaNueva $e) {
+            if ($e->instanciaId === 7) {
+                throw new RuntimeException('siempre');
+            }
+        });
+        $despachador = app(DespachadorNovedades::class);
+
+        $this->assertSame(0, $despachador->agotadas());
+        $despachador->despacharPendientes(10);
+        $despachador->despacharPendientes(10);
+
+        $this->assertSame(1, $despachador->agotadas());
+        Log::shouldHaveReceived('critical')->once();
+    }
+
+    public function test_el_comando_despacha_pendientes(): void
+    {
+        Event::fake([InstanciaNueva::class]);
+        DespachadorNovedades::encolar(new InstanciaNueva(1));
+
+        $this->artisan('procesalia:despachar-novedades')->expectsOutputToContain('1')->assertSuccessful();
+
         Event::assertDispatchedTimes(InstanciaNueva::class, 1);
     }
 }

@@ -7,6 +7,7 @@ use App\Events\ActuacionNueva;
 use App\Events\InstanciaNueva;
 use App\Events\PublicacionNueva;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -15,7 +16,7 @@ use Throwable;
  *
  * El reconciliador llama a encolar() dentro de la misma transacción que crea la fila nueva y,
  * al confirmar, despacharIds() con ese lote. despacharPendientes() recoge lo que quedó sin
- * despachar (falla de un listener, caída del proceso); la programa la tarea 7.
+ * despachar (falla de un listener, caída del proceso); la corre procesalia:despachar-novedades.
  * Entrega "al menos una vez" (ver despacharUna): los listeners deben ser idempotentes.
  */
 class DespachadorNovedades
@@ -62,6 +63,15 @@ class DespachadorNovedades
         return $this->despacharIds($ids);
     }
 
+    /** Novedades que agotaron los intentos sin despacharse (para la página del recolector). */
+    public function agotadas(): int
+    {
+        return DB::table('novedades_pendientes')
+            ->whereNull('despachada_at')
+            ->where('intentos', '>=', self::MAX_INTENTOS)
+            ->count();
+    }
+
     /** @param  list<int>  $ids */
     public function despacharIds(array $ids): int
     {
@@ -104,6 +114,12 @@ class DespachadorNovedades
                 'reclamada_at' => null,
                 'ultimo_error' => mb_substr($e::class.': '.$e->getMessage(), 0, 2000),
             ]);
+            if ((int) $fila->intentos >= self::MAX_INTENTOS) {
+                // Último intento: se avisa una sola vez (no se vuelve a reclamar).
+                Log::critical("Novedad {$id} ({$fila->tipo}) agotó ".self::MAX_INTENTOS.' intentos y no se despachará.', [
+                    'error' => mb_substr($e->getMessage(), 0, 500),
+                ]);
+            }
 
             return false;
         }

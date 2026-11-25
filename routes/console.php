@@ -9,3 +9,11 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('procesalia:depurar-contactos')->daily();
+
+// Recolector (Plan 2). La caché por defecto (database) admite locks, así que onOneServer es seguro.
+// Sondas de disponibilidad de la Rama Judicial y avisos de caída/restablecimiento.
+Schedule::command('procesalia:verificar-fuentes')->everyMinute()->withoutOverlapping(2)->onOneServer();
+// Bandeja de salida: novedades que no se despacharon al confirmar.
+Schedule::command('procesalia:despachar-novedades')->everyMinute()->withoutOverlapping()->onOneServer();
+// Recolección de todos los casos con seguimiento activo, todos los días.
+Schedule::command('procesalia:recolectar')->cron((string) config('fuentes.recoleccion.cron', '0 * * * *'))->withoutOverlapping()->onOneServer();
