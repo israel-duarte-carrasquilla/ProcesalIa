@@ -7,7 +7,7 @@ ProcesalIA es una plataforma web en la nube, multi-organización, que vigila los
 ## Stack
 
 - Laravel 12, PHP 8.2 (producción: 8.2.36), Blade + Tailwind (Laravel Breeze), Vite.
-- MySQL 8 en producción; pruebas locales con SQLite en memoria; CI con MySQL.
+- MariaDB 11.4 en producción (Spaceship); pruebas locales con SQLite en memoria; CI con MySQL 8.0 (compatible para lo que usamos; no hay CI con MariaDB).
 
 ## Cómo correr
 

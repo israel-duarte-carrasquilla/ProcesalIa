@@ -98,6 +98,14 @@ Observaciones clave del caso de prueba:
 - La fecha/hora de **audiencia** solo aparece en el texto de la `anotacion`
   ("Fíjese el día CUATRO (04) DE AGOSTO … A LAS 09:00 A.M.").
 
+
+**Actualización 2026-11-25 (verificado desde el hosting):**
+- CPNU entrega los documentos de cada actuación: `GET /Proceso/DocumentosActuacion/{idRegActuacion}` (lista con `idRegDocumento, nombre, descripcion, tipo, fechaCarga`) y el PDF en `GET /Descarga/Documento/{idRegDocumento}` (`application/pdf`). Es la fuente preferida del vínculo PDF↔actuación (seguro); el portal complementa (número de estado, fecha de fijación, actuaciones sin documento en CPNU).
+- Procesos privados en CPNU aparecen con el texto `--- [ PROCESO PRIVADO ] ---`.
+- Portal: paginación con `delta` y `start` (`start=1,2,...` = número de página); cada resultado `li.list-group-item` contiene `h4 > a` (título y enlace de vista), `h6` (autor y "el día dd-mmm-yyyy H:MM") y `h6.search-document-content` (extracto); el total aparece como "N resultados". Una búsqueda genérica (p. ej. "ESTADO") puede tardar más de 60 s: siempre buscar por radicado.
+- Disponibilidad (decisión del dueño): verificación cada minuto, caída confirmada a los 5 minutos, avisos a todos los usuarios activos solo en días hábiles 07:00–19:00, historial de caídas con duración.
+- User-Agent (decisión 2026-11-25): se usa el User-Agent honesto de ProcesalIA (`ProcesalIA/1.0 (+https://procesalia.solutiontech.lat)`), configurable con `FUENTES_USER_AGENT`. Solo se cambia si la Rama Judicial lo bloquea.
+
 ### 4.2 Portal de Publicaciones Procesales (Liferay, HTML)
 
 Búsqueda: `https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q={rad}&delta=N`.
@@ -175,12 +183,17 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 
 - `casos`: `id`, `radicado_base` CHAR(21) **único** (los 21 primeros dígitos), timestamps. Agrupa todas
   las terminaciones (dos últimos dígitos: recursos / segunda instancia) de un mismo proceso.
+  Plan 2: `solo_portal` (bool; algún radicado seguido no aparece en CPNU y se vigila solo en el
+  portal; la ficha lo avisa) y `fijacion_recalculada_at` (último recálculo completo de fechas de
+  fijación del caso, a lo sumo uno cada 24 h salvo novedades).
 - `instancias`: un proceso del caso en un despacho judicial. `caso_id`, `radicado` CHAR(23) (completo,
   con su terminación), `cpnu_id_proceso` (único),
   `cpnu_id_conexion`, `cod_despacho` CHAR(12), `despacho_nombre`, `ciudad`, `departamento`,
   `ponente`, `tipo_proceso`, `clase_proceso`, `subclase_proceso`, `fecha_proceso`, `es_privado`,
   `estado_proceso` (`activo|terminado|archivado|desconocido`) + `estado_proceso_origen`,
-  `fuente_ultima_actualizacion` (de CPNU), `ultima_revision_at`, `ultima_actuacion_fecha`.
+  `fuente_ultima_actualizacion` (de CPNU), `ultima_revision_at`, `ultima_actuacion_fecha`,
+  `solo_portal` (la terminación dejó de aparecer en CPNU), `detalle_revisado_at` (Detalle/Sujetos
+  se refrescan una vez al día).
   Restricción única adicional: (`radicado`, `cod_despacho`). Identidad = **radicado completo + despacho**.
 - `sujetos`: `instancia_id`, `cpnu_id_reg_sujeto` (único), `tipo_sujeto`, `nombre`,
   `nombre_normalizado` (sin tildes, espacios colapsados, mayúsculas), `es_emplazado`,
@@ -188,14 +201,44 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 - `actuaciones`: `instancia_id`, `cpnu_id_reg_actuacion` (único), `cons_actuacion`,
   `fecha_actuacion`, `nombre`, `anotacion`, `fecha_inicial`, `fecha_final`, `fecha_registro`,
   `con_documentos`, `es_fijacion_estado`, `fecha_fijacion`, `fecha_fijacion_origen`
-  (`cpnu_fijacion|portal_estado|por_confirmar`), `vista_primera_vez_at`, `actualizada_at`.
-- `publicaciones`: PDF del portal (solo metadatos y enlaces). `caso_id`, `instancia_id` (nullable),
-  `portal_file_entry_id` (único), `titulo`, `tipo` (`estado|providencia|otro`), `numero_estado`,
-  `fecha_fijacion` (del nombre del estado), `subida_at`, `subida_por`, `url_vista`, `url_pdf`,
-  `extracto`, `asignacion` (`automatica|por_revisar`), `vista_primera_vez_at`.
+  (`cpnu_fijacion|portal_estado|por_confirmar|propia`), `fecha_fijacion_ambigua`, `numero_estado`,
+  `termino_inicio`, `termino_fin`, `documentos_revisados_at`, `documentos_intentos` (reintento de
+  documentos de CPNU, máx. 3, cada 6 h), `vista_primera_vez_at`, `actualizada_at`.
+- `documentos`: documentos de una actuación en CPNU. `actuacion_id`, `cpnu_id_reg_documento` (único),
+  `nombre`, `descripcion`, `tipo`, `fecha_carga`, `url_descarga`.
+- `publicaciones`: PDF del portal (solo metadatos y enlaces), **global**: un mismo estado lista
+  muchos casos, así que no lleva `caso_id` ni `instancia_id`. `portal_file_entry_id` (único),
+  `titulo`, `tipo` (`estado|providencia|otro`), `numero_estado`, `fecha_fijacion` (del nombre del
+  estado), `subida_at` (UTC), `subida_por`, `url_vista`, `url_pdf`, `url_pdf_intentos` y
+  `url_pdf_intentado_at` (reintento del enlace al PDF, máx. 5, cada 6 h), `extracto`,
+  `vista_primera_vez_at`.
+- `caso_publicacion`: pivote publicación ↔ caso, único (`publicacion_id`, `caso_id`). `instancia_id`
+  (nullable = sin asignar) y `asignacion` (`automatica|por_revisar`). Una fila nueva emite
+  `PublicacionNueva` para ese caso.
+- `actuacion_publicacion`: vínculo PDF ↔ actuación, único (`actuacion_id`, `publicacion_id`),
+  `confianza` (`alta|por_revisar`).
 - `audiencias_detectadas`: `actuacion_id`, `fecha_hora`, `texto_origen` (detección por patrones
   sobre la anotación; ver 6.6).
-- `revisiones`: bitácora del recolector (fuente, caso, inicio, duración, resultado, error).
+- `revisiones`: bitácora del recolector, una fila por caso, fuente y corrida: `fuente`
+  (`cpnu|portal`; `fijacion` para errores del recálculo de fechas), `caso_id`, `inicio`,
+  `duracion_ms`, `resultado` (`ok` = hubo novedades, `sin_cambios`, `error` = falló la búsqueda
+  o hubo un error interno), `error_tipo` (`red|http|formato` de la fuente, `interno` = falla
+  nuestra, `secundario` = falló algo después de la búsqueda (detalle, sujetos, actuaciones,
+  documentos, PDF) con `resultado` ok/sin_cambios, `aviso` = observación sin falla),
+  `error_mensaje` (≤ 500). Las revisiones **no** abren ni cierran incidentes: solo las sondas.
+  Se conservan siempre (decisión del dueño 2026-11-25: historial completo; un caso puede durar años).
+- `novedades_pendientes`: bandeja de salida transaccional de eventos (`InstanciaNueva`,
+  `ActuacionNueva`, `PublicacionNueva`, `ActuacionActualizada`). `tipo`, `payload` (JSON, incluye
+  `cargaInicial` en actuaciones y publicaciones), `created_at`, `despachada_at`, `reclamada_at`,
+  `intentos` (máx. 10), `ultimo_error`. Se escribe en la misma transacción que la fila nueva;
+  entrega al menos una vez. Las despachadas se conservan (historial de avisos).
+- `incidentes_fuente`: historial de caídas. `fuente`, `inicio_at` (primer fallo), `fin_at`
+  (primer éxito; null mientras dure), `duracion_segundos`, `ultimo_error`, `ultimo_http_status`,
+  `aviso_caida_at`, `aviso_restablecimiento_at`, `usuarios_avisados`,
+  `usuarios_avisados_restablecimiento`, `restablecimiento_omitido`.
+- `estado_fuentes`: una fila por fuente con las rachas del monitor. `fallos_consecutivos`,
+  `exitos_consecutivos`, `primer_fallo_at`, `primer_exito_at`, `ultimo_ok_at`, `ultimo_fallo_at`,
+  `ultimo_error`, `incidente_abierto_id`, `errores_internos_consecutivos`.
 
 **Privados (por organización)**
 
@@ -239,7 +282,8 @@ Las horas son configurables.
 **Cortesía con la Rama Judicial.** Máximo 3 solicitudes simultáneas por host, pausa
 configurable entre lotes, reintento con espera exponencial en errores 5xx/timeouts, y
 "cortacircuito": si una fuente falla N veces seguidas se pausa y se alerta al superadministrador
-(equivalente al monitor de salud del sistema anterior). User‑Agent de navegador (igual que hoy).
+(equivalente al monitor de salud del sistema anterior). User‑Agent honesto de ProcesalIA
+(decisión 2026-11-25; ver 4.1).
 
 **Ejecución en hosting compartido.** `* * * * * php artisan schedule:run` en cron; el scheduler
 encola lotes pequeños (p. ej. 25 casos) en la cola `database`, procesada por un segundo cron con
@@ -289,6 +333,15 @@ día en que se avisó; en ese caso se envía una sola corrección.
 **Casos sin resultado en CPNU** (privados o aún no cargados) *(decisión del asistente)*: se siguen
 solo por el portal, se marcan "solo portal" en el panel y la API, y se cobran igual (el servicio
 de vigilancia se presta). Cada día se reintenta CPNU.
+
+**Paso 2 se alcanza a través de los documentos de CPNU** *(Plan 2, tarea 5)*: el vinculador solo
+propone vínculos para actuaciones que ya tienen fecha por el paso 1, así que una actuación sin
+"Fijacion Estado" solo llega al paso 2 si su documento de CPNU corresponde a una providencia del
+portal (mapa actuación → publicaciones que recibe la calculadora). Reglas de prudencia: si las
+fijaciones candidatas dan fechas distintas, se toma la más temprana marcada `ambigua` y todos sus
+vínculos quedan `por_revisar`; se descartan fijaciones anteriores a la `fechaActuacion` del auto;
+una "Fijacion Estado" sin `fechaInicial` no se propaga; un lote con estados de fechas distintas no
+da fecha (`por_confirmar`). Las fechas son días calendario de Bogotá.
 
 ### 6.6 Audiencias
 

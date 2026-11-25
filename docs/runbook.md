@@ -11,7 +11,7 @@ Servidor: git, ssh-keygen, PHP 8.2 (`/usr/local/bin/php`, el binario PHP 8.2 ver
 - Node/npm **no** están en el PATH por defecto: use `export PATH=/opt/alt/alt-nodejs22/root/usr/bin:$PATH` antes de `desplegar.sh`.
 - La base de datos es **MariaDB** (no MySQL); `mysqldump` funciona pero avisa que está obsoleto (usar `mariadb-dump` en el futuro). Base y usuario: `oroillznoi_pcia` (la contraseña solo está en `~/procesalia/.env`).
 - El subdominio se creó como dominio adicional con document root `~/procesalia.solutiontech.lat`; esa carpeta es un **enlace simbólico** a `~/procesalia/public`.
-- Crons creados con la herramienta de cron de Spaceship (no en cPanel → Cron Jobs): `procesalia-schedule` y `procesalia-queue` (cada minuto) y `procesalia-respaldo-bd` (08:30 UTC = 03:30 Bogotá).
+- Crons creados con la herramienta de cron de Spaceship (no en cPanel → Cron Jobs): `procesalia-schedule` y `procesalia-queue` (cada minuto) y `procesalia-respaldo-bd` (08:30 UTC = 03:30 Bogotá). Desde el Plan 2 se suma `procesalia-recoleccion` (sección 8). Todos se editan en esa misma herramienta.
 - Correo: Spacemail por SMTP (ver sección 6.1). Los puertos salientes 465 y 587 están verificados como abiertos.
 
 Comando de despliegue usado:
@@ -90,7 +90,9 @@ rm ~/listado.md
 - `APP_DISPLAY_TIMEZONE`
 - `DB_CONNECTION` = `mysql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`
 - `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` (y `MAIL_SCHEME` si aplica)
-- `QUEUE_CONNECTION` = `database`
+- `QUEUE_CONNECTION` = `database`, `DB_QUEUE_RETRY_AFTER` = `360` (mayor que 300; ver sección 8.1)
+- Interruptores del recolector (sección 7.1): `RECOLECCION_ACTIVA`, `FUENTES_AVISOS_ACTIVOS` (`false` hasta terminar la validación)
+- Opcionales del recolector: `FUENTES_RADICADO_CONTROL`, `FUENTES_SONDA_TIMEOUT`, `FUENTES_USER_AGENT`, `RECOLECCION_CRON`, `RECOLECCION_LOTE`, `RECOLECCION_MAX_WORKERS`, `RECOLECCION_MAX_DOCUMENTOS`, `RECOLECCION_MAX_VISTAS`, `AVISOS_POR_MINUTO`
 - `SESSION_DRIVER` = `database`, `SESSION_SECURE_COOKIE` = `true`
 - `LOG_LEVEL` = `warning`
 
@@ -141,15 +143,61 @@ Si falla **antes de iniciar** las migraciones, la app se levanta de nuevo. Si fa
 
 Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPTIONS=--max-old-space-size=512`, ajustable), compile los assets en otro equipo o CI y suba `public/build` al servidor.
 
-## 8. Crons (cPanel → Cron Jobs, cada minuto)
+### 7.1 Despliegue del Plan 2 (recolector), en este orden
+
+1. **Respaldo**: `bash ~/procesalia/scripts/respaldar-bd.sh` (sección 9) y confirme el archivo en `~/backups`.
+2. En `~/procesalia/.env`: `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false` y `DB_QUEUE_RETRY_AFTER=360`. Escriba los interruptores solo como `true` o `false` (valores como `off` o `no` se leen como verdadero). Con los interruptores apagados no corre la recolección programada ni salen correos de caída; el monitor sí sondea y guarda el historial de incidentes.
+3. `/usr/local/bin/php -m | grep pcntl`: debe aparecer `pcntl` (sin él, `--timeout=300` del worker no puede cortar un lote colgado). `which flock`: debe existir (lo usa el cron de `recoleccion`).
+4. Sondas con `curl` (sección 8.2): ambas deben dar 200.
+5. `bash ~/procesalia/scripts/desplegar.sh main`: corre **11 migraciones nuevas**. Para deshacerlas haría falta `migrate:rollback --step=11`, que **destruye datos** (actuaciones, publicaciones, revisiones, incidentes); prefiera restaurar el respaldo del paso 1.
+6. A mano: `/usr/local/bin/php ~/procesalia/artisan procesalia:verificar-fuentes`; debe imprimir `cpnu: ok` y `portal: ok`.
+7. En la herramienta de cron de Spaceship: edite `procesalia-queue` para que use `--queue=default` y cree `procesalia-recoleccion` con `flock` (líneas de la sección 8).
+8. Validación de la Task 9 del plan (20 radicados elegidos con el dueño, `procesalia:recolectar {radicado}` a mano; funciona con los interruptores apagados). Anote cuánto tarda cada radicado.
+9. Encienda los interruptores: `RECOLECCION_ACTIVA=true` y `FUENTES_AVISOS_ACTIVOS=true` en `.env`, y luego `/usr/local/bin/php ~/procesalia/artisan config:cache` (sin él, la configuración cacheada sigue con los valores viejos). Un incidente que siga abierto al encender los avisos se avisa con las reglas normales; los ya cerrados no envían correo.
+10. Vigile `/plataforma/recolector` durante 2 días hábiles (corridas omitidas, novedades pendientes o agotadas, incidentes).
+
+## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
 ```
-* * * * * /usr/local/bin/php ~/procesalia/artisan schedule:run >> /dev/null 2>&1
-* * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --stop-when-empty --max-time=50 >> /dev/null 2>&1
-15 3 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
+procesalia-schedule      * * * * * /usr/local/bin/php ~/procesalia/artisan schedule:run >> /dev/null 2>&1
+procesalia-queue         * * * * * /usr/local/bin/php ~/procesalia/artisan queue:work --queue=default --stop-when-empty --max-time=50 >> /dev/null 2>&1
+procesalia-recoleccion   * * * * * flock -n ~/procesalia/storage/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --stop-when-empty --max-time=50 --timeout=300 >> /dev/null 2>&1
+procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
 
-La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según `APP_DISPLAY_TIMEZONE`. Cree antes `~/backups` (`mkdir -p ~/backups`).
+(El nombre de la izquierda es el del cron en la herramienta; la línea a cargar es lo que sigue.)
+
+**Dos workers.** Desde el Plan 2 hay dos colas: `default` (correos, avisos) y `recoleccion` (lotes del recolector, hasta 300 s cada uno). **Edite** `procesalia-queue` (antes `queue:work --stop-when-empty --max-time=50`, sin `--queue`) para que atienda solo `default`, y cree `procesalia-recoleccion`; si `procesalia-queue` sigue atendiendo todas las colas, los lotes de recolección pueden volver a frenar el correo.
+
+**Sin apilarse.** Un lote dura hasta 300 s y el cron arranca un worker por minuto. `flock -n` evita que arranque otro worker de recolección mientras uno sigue vivo. Además, en el código, cada lote toma un puesto `recoleccion-worker-slot-{n}` (hasta `RECOLECCION_MAX_WORKERS`, 1 por defecto); si no hay puesto libre, vuelve a la cola en 60 s sin correr (puede esperar hasta 2 h; la primera excepción o el timeout lo marcan fallido).
+
+La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según `APP_DISPLAY_TIMEZONE`. El respaldo corre a las 08:30 UTC (03:30 Bogotá). Cree antes `~/backups` (`mkdir -p ~/backups`).
+
+### 8.1 Cola y recolector
+
+- El worker corre con `--max-time=50` cada minuto, pero un lote de recolección (`RecolectarLote`) puede tardar hasta 300 s. `DB_QUEUE_RETRY_AFTER` debe ser **mayor que 300** (por defecto 360 en `config/queue.php`); si es menor, el siguiente worker toma otra vez el mismo trabajo mientras corre. El lote falla a la primera excepción o timeout (`maxExceptions=1`): la siguiente pasada programada lo repite. Solo las esperas por puesto ocupado se reintentan (hasta 2 h).
+- Los lotes van a la cola `recoleccion` (`RECOLECCION_COLA`), atendida por el segundo worker. Si a la hora siguiente aún quedan lotes de la corrida anterior en `jobs`, la corrida se omite y queda un `warning` en el log con la cantidad pendiente.
+- `schedule:run` lanza cada minuto `procesalia:verificar-fuentes` (sondas a CPNU y al portal, 20 s por fuente sin reintentos) y `procesalia:despachar-novedades` (bandeja de salida), y `procesalia:recolectar` según `RECOLECCION_CRON` (cada hora, todos los días) en lotes de `RECOLECCION_LOTE` casos, **solo con `RECOLECCION_ACTIVA=true`**. No se borra nada automáticamente: revisiones, novedades e historial de cada caso se conservan completos (decisión del dueño 2026-11-25).
+- Interruptores: con `FUENTES_AVISOS_ACTIVOS=false` el monitor sigue abriendo y cerrando incidentes pero no envía ni marca avisos; con `RECOLECCION_ACTIVA=false` tampoco se encola la recolección completa al cerrar un incidente. Tras cambiarlos, `config:cache`.
+- Primera carga de un caso con mucho historial: por radicado y corrida se piden a lo sumo `RECOLECCION_MAX_DOCUMENTOS` (20) documentos de CPNU y `RECOLECCION_MAX_VISTAS` (20) vistas del portal; el resto se completa en las corridas siguientes.
+- Caída: 5 sondas fallidas seguidas abren un incidente; 2 exitosas lo cierran y (con la recolección activa) encolan una recolección completa de esa fuente. Los correos de caída/restablecimiento salen solo en días hábiles de 07:00 a 19:00 (Bogotá), en tandas de `AVISOS_POR_MINUTO`.
+- Recolección manual de un caso: `php artisan procesalia:recolectar {radicado} --fuente=ambas` (21 o 23 dígitos).
+- Novedades que agotan 10 intentos quedan en el log como `critical`. También 10 errores internos seguidos de una sonda (falla nuestra, no de la Rama).
+- Los correos de aviso comparten un "siguiente minuto libre" en la caché (`avisos-fuentes:siguiente-minuto-libre`): las tandas de distintos avisos nunca se solapan.
+- Al cerrar un incidente se encola una recolección completa de la fuente, a lo sumo una cada 30 min por fuente.
+- Los avisos se marcan y encolan en una sola transacción (exactamente una vez). Esto exige que la cola use la **misma** base de datos: no defina `DB_QUEUE_CONNECTION` apuntando a otra conexión ni active `after_commit` en `config/queue.php`.
+- Capacidad aproximada: ~10 casos por minuto (~600 por hora). Si el log muestra corridas omitidas por lotes pendientes, aumente `RECOLECCION_CRON` o el número de workers.
+
+### 8.2 Verificación previa al despliegue (sondas)
+
+Desde la Terminal del hosting, ambas deben responder **200** (con el radicado de control; por defecto el sintético de `config/fuentes.php`):
+
+```
+curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' 'https://consultaprocesos.ramajudicial.gov.co:448/api/v2/Procesos/Consulta/NumeroRadicacion?numero=11001310300119000000000&SoloActivos=false&pagina=1'
+curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' 'https://publicacionesprocesales.ramajudicial.gov.co/web/publicaciones-procesales/search?q=11001310300119000000000&delta=20&start=1'
+```
+
+Si alguna devuelve 403 o 429, es posible que la Rama esté bloqueando la IP del hosting: no despliegue el monitor hasta aclararlo (abriría incidentes y enviaría avisos). El incidente guarda el último estado HTTP (`ultimo_http_status`).
 
 ## 9. Respaldos y restauración
 

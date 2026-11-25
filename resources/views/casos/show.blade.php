@@ -20,16 +20,28 @@
                 </ul>
             </div>
 
-            <div class="bg-white shadow-sm sm:rounded-lg p-6">
-                <h3 class="font-semibold">Instancias</h3>
-                <ul class="list-disc ml-6">
-                    @forelse ($instancias as $i)
-                        <li>{{ $i->radicado }} {{ $i->despacho_nombre }}</li>
-                    @empty
-                        <li>Aún sin información de instancias.</li>
-                    @endforelse
-                </ul>
-            </div>
+            @forelse ($instancias as $instancia)
+                @include('casos.partials.instancia', ['instancia' => $instancia])
+            @empty
+                @if ($soloPortal)
+                    <div class="bg-amber-50 border border-amber-200 sm:rounded-lg p-6 text-sm text-amber-900" data-aviso="solo-portal">
+                        No encontrado en Consulta de Procesos (CPNU); se vigila solo en Publicaciones Procesales.
+                    </div>
+                @else
+                    <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm text-gray-600">Aún sin información de instancias.</div>
+                @endif
+            @endforelse
+
+            @if ($sinAsignar->isNotEmpty())
+                <section class="bg-white shadow-sm sm:rounded-lg p-6">
+                    <h3 class="font-semibold text-gray-800">Publicaciones sin asignar</h3>
+                    <p class="text-sm text-gray-600">Publicaciones del portal que mencionan este caso pero no se pudieron asignar con certeza a una instancia. Por revisar.</p>
+                    @include('casos.partials.publicaciones', ['publicaciones' => $sinAsignar])
+                    @if ($sinAsignarTotal > $sinAsignar->count())
+                        <a href="{{ route('casos.publicaciones.sin-asignar', $seguimiento) }}" class="mt-2 inline-block text-sm underline text-indigo-700">Ver todas ({{ $sinAsignarTotal }})</a>
+                    @endif
+                </section>
+            @endif
 
             <div class="bg-white shadow-sm sm:rounded-lg p-6">
                 <h3 class="font-semibold">Asignados</h3>

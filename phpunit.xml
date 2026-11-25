@@ -28,6 +28,10 @@
         <env name="DB_URL" value=""/>
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <!-- Las pruebas corren con el recolector y los avisos encendidos; las que prueban el
+             interruptor apagado lo fijan con config(). En producción vienen apagados. -->
+        <env name="RECOLECCION_ACTIVA" value="true"/>
+        <env name="FUENTES_AVISOS_ACTIVOS" value="true"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

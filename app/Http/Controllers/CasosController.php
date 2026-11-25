@@ -8,6 +8,7 @@ use App\Dominio\RadicadoInvalido;
 use App\Enums\Rol;
 use App\Models\Seguimiento;
 use App\Models\User;
+use App\Presentacion\LectorFicha;
 use App\Support\Auditar;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -60,7 +61,7 @@ class CasosController extends Controller
         return redirect()->route('casos.show', $seguimiento)->with('status', 'Caso en seguimiento.');
     }
 
-    public function show(Request $request, Seguimiento $seguimiento): View
+    public function show(Request $request, Seguimiento $seguimiento, LectorFicha $lector): View
     {
         $this->autorizarVista($request, $seguimiento);
 
@@ -75,9 +76,26 @@ class CasosController extends Controller
         return view('casos.show', [
             'seguimiento' => $seguimiento,
             'radicados' => $seguimiento->radicados(),
-            'instancias' => $seguimiento->instancias()->get(),
             'candidatos' => $candidatos,
-        ]);
+        ] + $lector->ficha($seguimiento));
+    }
+
+    /** Publicaciones del caso sin instancia asignada (por revisar), paginadas. */
+    public function sinAsignar(Request $request, Seguimiento $seguimiento, LectorFicha $lector): View
+    {
+        $this->autorizarVista($request, $seguimiento);
+        $seguimiento->load('caso');
+
+        return view('casos.sin-asignar', ['seguimiento' => $seguimiento, 'publicaciones' => $lector->sinAsignar($seguimiento)]);
+    }
+
+    /** Todas las actuaciones y publicaciones de una instancia seguida, paginadas. Instancia no seguida => 404. */
+    public function instancia(Request $request, Seguimiento $seguimiento, string $instancia, LectorFicha $lector): View
+    {
+        $this->autorizarVista($request, $seguimiento);
+        $seguimiento->load('caso');
+
+        return view('casos.instancia', ['seguimiento' => $seguimiento] + $lector->instancia($seguimiento, (int) $instancia));
     }
 
     public function asignar(Request $request, Seguimiento $seguimiento): RedirectResponse

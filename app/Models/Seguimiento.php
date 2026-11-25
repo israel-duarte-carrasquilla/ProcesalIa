@@ -26,6 +26,17 @@ class Seguimiento extends Model
         ];
     }
 
+    /**
+     * Seguimientos activos hoy (fecha de Bogotá, app.display_timezone): activo_desde <= hoy y
+     * sin activo_hasta o activo_hasta >= hoy. Lo usan el planificador y el reconciliador.
+     */
+    public function scopeActivoHoy(Builder $query): void
+    {
+        $hoy = now(config('app.display_timezone'))->toDateString();
+        $query->whereDate('activo_desde', '<=', $hoy)
+            ->where(fn (Builder $q) => $q->whereNull('activo_hasta')->orWhereDate('activo_hasta', '>=', $hoy));
+    }
+
     public function caso(): BelongsTo
     {
         return $this->belongsTo(Caso::class);
