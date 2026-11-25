@@ -64,7 +64,6 @@ return [
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
-
     'avisos' => [
         // Interruptor de los correos de caída/restablecimiento. Apagado: el monitor sigue
         // sondeando y abriendo/cerrando incidentes (historial), pero no envía ni marca avisos.
