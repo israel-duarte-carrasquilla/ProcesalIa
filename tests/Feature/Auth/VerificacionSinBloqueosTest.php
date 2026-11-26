@@ -92,4 +92,33 @@ class VerificacionSinBloqueosTest extends TestCase
         $this->assertNull($pendiente->fresh()->email_verified_at);
         $this->assertSame('2026-01-02 03:04:05', $yaVerificado->fresh()->email_verified_at->format('Y-m-d H:i:s'));
     }
+
+    public function test_migracion_no_verifica_a_quien_se_registro_y_sigue_pendiente(): void
+    {
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Solo en SQLite (la prueba reejecuta la migración).');
+        }
+        // El registro siempre fijó invitacion_aceptada_at: eso no prueba el correo.
+        $pendiente = \App\Models\Organizacion::create(['nombre' => 'Registrada pendiente', 'origen' => 'registro']);
+        $registrante = $this->usuarioDe($pendiente, Rol::AdminOrganizacion);
+        $registrante->forceFill(['email_verified_at' => null])->save();
+
+        $aprobada = \App\Models\Organizacion::create(['nombre' => 'Registrada aprobada', 'origen' => 'registro']);
+        $aprobada->forceFill(['estado' => 'activa'])->save();
+        $yaAprobado = $this->usuarioDe($aprobada, Rol::AdminOrganizacion);
+        $yaAprobado->forceFill(['email_verified_at' => null])->save();
+
+        $superadmin = User::factory()->unverified()->create();
+        $superadmin->forceFill(['rol' => Rol::Superadmin, 'organizacion_id' => null])->save();
+
+        (require database_path('migrations/'.self::MIGRACION))->up();
+
+        $this->assertNull($registrante->fresh()->email_verified_at);
+        $this->assertNotNull($yaAprobado->fresh()->email_verified_at);
+        $this->assertNotNull($superadmin->fresh()->email_verified_at);
+
+        // Ve la pantalla de verificación con su botón de reenvío.
+        $this->actingAs($registrante->fresh())->get('/dashboard')->assertRedirect(route('verification.notice'));
+        $this->get('/verify-email')->assertOk()->assertSee('Reenviar el enlace');
+    }
 }
