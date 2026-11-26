@@ -77,9 +77,19 @@ class PlanificadorRecoleccion
         return $this->despacharLotes($fuentes);
     }
 
-    /** Recolección completa de una fuente al cerrar su incidente; a lo sumo una cada 30 min. */
+    /**
+     * Recolección completa de una fuente al cerrar su incidente; a lo sumo una cada 30 min. No
+     * se apila sobre lotes pendientes (incluidos los seguimientos ya disponibles): esos ya van a
+     * consultar la fuente, y los seguimientos aún en espera saltan los casos ya consultados.
+     */
     public function despacharRecuperacion(string $fuente): int
     {
+        $pendientes = $this->lotesPendientes();
+        if ($pendientes > 0) {
+            Log::info("Recolección completa de {$fuente} omitida: quedan lotes pendientes en la cola.", ['pendientes' => $pendientes]);
+
+            return 0;
+        }
         if (! Cache::add("recoleccion-completa:{$fuente}", now()->getTimestamp(), self::ANTIRREBOTE_SEGUNDOS)) {
             Log::info("Recolección completa de {$fuente} omitida: ya se encoló una en los últimos 30 min.");
 
@@ -90,12 +100,16 @@ class PlanificadorRecoleccion
     }
 
     /**
-     * Lotes en la cola de recolección (pendientes o en curso), sin los de seguimiento: esos
-     * esperan a propósito y no son atraso. Solo se mide con la cola database.
+     * Lotes en la cola de recolección (pendientes o en curso). Los de seguimiento cuentan solo si
+     * ya están disponibles (esperan un worker): mientras esperan su hora no son atraso. Solo se
+     * mide con la cola database.
      */
     public function lotesPendientes(): int
     {
-        return $this->trabajosEnCola()?->where('payload', 'not like', '%"displayName":"'.RecolectarLote::NOMBRE_SEGUIMIENTO.'%')->count() ?? 0;
+        $seguimiento = '%"displayName":"'.RecolectarLote::NOMBRE_SEGUIMIENTO.'%';
+
+        return $this->trabajosEnCola()?->where(fn (Builder $q) => $q->where('payload', 'not like', $seguimiento)
+            ->orWhere('available_at', '<=', now()->getTimestamp()))->count() ?? 0;
     }
 
     /** Lotes de seguimiento en la cola (de una fuente o de todas). Solo con la cola database. */

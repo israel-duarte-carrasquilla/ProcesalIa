@@ -366,4 +366,39 @@ class SeguimientoLotesTest extends TestCase
 
         $this->assertEqualsCanonicalizing(['cpnu', 'portal'], Revision::where('caso_id', $a->id)->pluck('fuente')->all());
     }
+
+    private function seguimientoEnCola(int $disponible): void
+    {
+        DB::table('jobs')->insert(['queue' => 'recoleccion', 'attempts' => 0, 'available_at' => $disponible, 'created_at' => now()->getTimestamp(),
+            'payload' => json_encode(['displayName' => RecolectarLote::NOMBRE_SEGUIMIENTO.'cpnu'])]);
+    }
+
+    public function test_los_seguimientos_ya_disponibles_cuentan_como_atraso(): void
+    {
+        config(['queue.default' => 'database']);
+        $planificador = app(PlanificadorRecoleccion::class);
+        $this->seguimientoEnCola(now()->addMinutes(5)->getTimestamp());
+        $this->assertSame(0, $planificador->lotesPendientes());
+
+        $this->seguimientoEnCola(now()->subMinute()->getTimestamp());
+        $this->assertSame(1, $planificador->lotesPendientes());
+        $this->assertSame(2, $planificador->seguimientosPendientes());
+    }
+
+    public function test_la_recoleccion_completa_tras_un_incidente_no_se_apila_sobre_seguimientos_disponibles(): void
+    {
+        config(['queue.default' => 'database']);
+        Queue::fake();
+        $this->caso(self::R1);
+        $planificador = app(PlanificadorRecoleccion::class);
+        $this->seguimientoEnCola(now()->getTimestamp());
+
+        $this->assertSame(0, $planificador->despacharRecuperacion('cpnu'));
+        Queue::assertNothingPushed();
+
+        // Sin atraso sí encola (el antirrebote no se gastó en el intento omitido).
+        DB::table('jobs')->delete();
+        $this->assertSame(1, $planificador->despacharRecuperacion('cpnu'));
+        Queue::assertPushed(RecolectarLote::class, 1);
+    }
 }
