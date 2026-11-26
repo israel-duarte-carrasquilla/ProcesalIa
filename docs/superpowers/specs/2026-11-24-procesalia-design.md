@@ -260,9 +260,18 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 
 ### 6.4 Recolector
 
-**Calendario.** Días hábiles de Colombia, 07:00–18:00 hora de Bogotá, cada hora. Además, una
-pasada nocturna (≈ 20:00) porque los estados del día siguiente suelen subirse la tarde anterior.
-Las horas son configurables.
+**Calendario (Plan 2c, decisión del dueño 2026-11-26; hora de Bogotá).**
+- Días hábiles: corrida de **estados por juzgado** a las 07, 08, 09, 12, 14, 15, 16, 17 y 19. Cada
+  juzgado con casos seguidos baja su estado del día (PDF); los casos que aparecen se reconcilian en la
+  cola **prioritaria**. Los casos sin juzgado utilizable se revisan por radicado. Las corridas de las
+  07-09 garantizan que todo caso esté revisado entre las 08:00 y las 09:00 (verificación a las 09:00).
+- Fines de semana y festivos: una corrida de estados a las 09:00 y verificación 1 a 1 de todos los casos
+  (CPNU y portal) repartida en unas 20 horas.
+- Todos los días, **confirmación continua** cada hora (reemplaza la recolección completa de cada hora):
+  los casos confirmados hace más tiempo, en lotes de `casos/24` por hora (hábil), con tope de capacidad
+  y aviso del déficit.
+- Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero.
+  Detalle operativo: `docs/runbook.md` §8 y §8.3.
 
 **Por cada caso con al menos un seguimiento activo:**
 1. CPNU `Consulta/NumeroRadicacion` (todas las páginas). Por cada proceso devuelto:
@@ -285,9 +294,10 @@ configurable entre lotes, reintento con espera exponencial en errores 5xx/timeou
 (equivalente al monitor de salud del sistema anterior). User‑Agent honesto de ProcesalIA
 (decisión 2026-11-25; ver 4.1).
 
-**Ejecución en hosting compartido.** `* * * * * php artisan schedule:run` en cron; el scheduler
-encola lotes pequeños (p. ej. 25 casos) en la cola `database`, procesada por un segundo cron con
-`queue:work --stop-when-empty --max-time=50`. Locks (`withoutOverlapping`) evitan ejecuciones dobles.
+**Ejecución en hosting compartido.** El hosting ejecuta crons cada 5 min: un script corre
+`schedule:run` cada minuto dentro de esos 5 min; el scheduler encola lotes pequeños en la cola
+`database`, atendida por un worker por cola (`default`, `recoleccion`, `prioritaria`, `estados`) con
+`flock -n` y `--max-time=290`. Locks (`withoutOverlapping`) evitan ejecuciones dobles.
 
 **Carga estimada.** 1.000 casos × 12 pasadas × ~2–3 solicitudes ≈ 24–36 mil solicitudes/día,
 la mayoría baratas porque solo se piden actuaciones cuando cambió `fechaUltimaActuacion`.
@@ -584,7 +594,7 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
 
 - Datos judiciales compartidos entre organizaciones; datos privados aislados.
 - Regla de fecha de fijación de 6.5 (pendiente de validar con más casos).
-- Horario del recolector de 6.4 (cada hora 07–18 + pasada nocturna).
+- Horario del recolector de 6.4 (cada hora 07–18 + pasada nocturna); reemplazado por el del Plan 2c (6.4).
 - Audiencias detectadas con confirmación por organización.
 - Roles sin dependencias externas (policies de Laravel); Sanctum para la API.
 - Etapa 1 incluye importación de casos desde Excel/CSV.
