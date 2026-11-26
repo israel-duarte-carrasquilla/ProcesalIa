@@ -264,12 +264,15 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 - Días hábiles: corrida de **estados por juzgado** a las 07, 08, 09, 12, 14, 15, 16, 17 y 19. Cada
   juzgado con casos seguidos baja su estado del día (PDF); los casos que aparecen se reconcilian en la
   cola **prioritaria**. Los casos sin juzgado utilizable se revisan por radicado. Las corridas de las
-  07-09 garantizan que todo caso esté revisado entre las 08:00 y las 09:00 (verificación a las 09:00).
+  08 y 09 garantizan que todo caso esté revisado entre las 08:00 y las 09:00 (verificación a las 09:50
+  sobre la ventana 08:00-09:50; resumen diario por correo a los superadministradores).
+- Cada evento corre una vez dentro de una franja de 10 min (un cron atrasado no pierde la corrida).
 - Fines de semana y festivos: una corrida de estados a las 09:00 y verificación 1 a 1 de todos los casos
   (CPNU y portal) repartida en unas 20 horas.
 - Todos los días, **confirmación continua** cada hora (reemplaza la recolección completa de cada hora):
-  los casos confirmados hace más tiempo, en lotes de `casos/24` por hora (hábil), con tope de capacidad
-  y aviso del déficit.
+  los casos confirmados hace más tiempo, en lotes de `casos/(24 × CONFIRMACION_CADA_DIAS)` por hora
+  (hábil), con tope de capacidad (descuenta el canal usado por los demás lotes y el atraso en cola) y
+  aviso del déficit.
 - Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero.
   Detalle operativo: `docs/runbook.md` §8 y §8.3.
 
