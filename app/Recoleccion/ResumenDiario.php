@@ -40,6 +40,7 @@ final class ResumenDiario
             (string) config('fuentes.recoleccion.cola', 'recoleccion'),
             \App\Jobs\RecolectarLote::COLA_PRIORITARIA,
             (string) config('fuentes.estados.cola', 'estados'),
+            (string) config('fuentes.carga_inicial.cola', 'carga_inicial'),
         ];
     }
 
@@ -120,6 +121,7 @@ final class ResumenDiario
             'verificacion' => is_array($verificacion) && ($verificacion['fecha'] ?? null) === $dia ? $verificacion : null,
             'deficit' => ConfirmacionContinua::deficitMaximoDelDia($dia),
             'fallidos' => $fallidos,
+            'carga_inicial_pendientes' => TurnoCargaInicial::pendientes(),
         ];
     }
 }

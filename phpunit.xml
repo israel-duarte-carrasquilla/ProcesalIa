@@ -31,6 +31,8 @@
         <!-- Las pruebas corren con el recolector y los avisos encendidos; las que prueban el
              interruptor apagado lo fijan con config(). En producción vienen apagados. -->
         <env name="RECOLECCION_ACTIVA" value="true"/>
+        <!-- Las pruebas que siguen casos no encolan la carga inicial (cola sync); CargaInicial*Test la prende. -->
+        <env name="CARGA_INICIAL_ACTIVA" value="false"/>
         <env name="FUENTES_AVISOS_ACTIVOS" value="true"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>

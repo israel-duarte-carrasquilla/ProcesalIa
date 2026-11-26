@@ -57,6 +57,7 @@ class ResumenDiarioRecolector extends Notification implements ShouldQueue
             $j = (array) $v['juzgados'];
             $l[] = 'Juzgados: Estado leído: '.(int) ($j[EstadosDelDia::LEIDO] ?? 0).'; Sin estado: '.(int) ($j[EstadosDelDia::SIN_ESTADO] ?? 0)
                 .'; Sin formato: '.(int) ($j[EstadosDelDia::SIN_FORMATO] ?? 0).'; Sin prefijo: '.(int) ($j[BarridoMatutino::SIN_PREFIJO] ?? 0)
+                .'; Sin prefijo posible: '.(int) ($j[BarridoMatutino::SIN_PREFIJO_POSIBLE] ?? 0)
                 .'; Prefijo sin resultados: '.(int) ($j[EstadosDelDia::PREFIJO_VIEJO] ?? 0).'; Fallidos: '.(int) ($j[EstadosDelDia::FALLIDO] ?? 0)
                 .'; Sin consultar: '.(int) ($j[BarridoMatutino::SIN_CONSULTAR] ?? 0).'.';
             if ((int) ($j[EstadosDelDia::SIN_FORMATO] ?? 0) > 0) {
@@ -86,6 +87,10 @@ class ResumenDiarioRecolector extends Notification implements ShouldQueue
             $l[] = 'Capacidad de confirmación: suficiente.';
         }
 
+        $cargas = (int) ($this->datos['carga_inicial_pendientes'] ?? 0);
+        if ($cargas > 0) {
+            $l[] = "Casos con la carga inicial (historial) pendiente: {$cargas}. Qué hacer: nada si baja de un día a otro (corre un caso a la vez, cede a la prioritaria y a la confirmación y se pausa de 07:00 a 10:00); si no baja, revise el cron procesalia-carga-inicial y CARGA_INICIAL_ACTIVA (runbook §8.6).";
+        }
         $fallidos = (int) ($this->datos['fallidos'] ?? 0);
         $l[] = "Trabajos fallidos desde el resumen anterior: {$fallidos}.";
         if ($fallidos > 0) {

@@ -3,9 +3,11 @@
 namespace App\Importacion;
 
 use App\Acciones\SeguirCaso;
+use App\Dominio\Despachos\CodigoDespacho;
 use App\Dominio\Radicado;
 use App\Dominio\RadicadoInvalido;
-use App\Enums\Rol;
+use App\Jobs\CargaInicialCaso;
+use App\Models\CatalogoDespacho;
 use App\Models\Organizacion;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -13,12 +15,11 @@ use Throwable;
 
 class ImportadorCasos
 {
-    public function __construct(private readonly SeguirCaso $seguirCaso)
-    {
-    }
+    public function __construct(private readonly SeguirCaso $seguirCaso) {}
 
     /**
-     * @param  list<array<string, mixed>>  $filas  claves: fila, grupo, radicado, juzgado_referencia, abogado_email (opcional)
+     * @param  list<array<string, mixed>>  $filas  claves: fila, grupo, radicado, juzgado_referencia, abogado_email (opcional),
+     *                                             codigo_despacho (opcional: juzgado actual confirmado, Task 9)
      */
     public function importar(Organizacion $org, User $por, array $filas): ResultadoImportacion
     {
@@ -41,6 +42,29 @@ class ImportadorCasos
             }
         }
 
+        // Códigos de juzgado del archivo que existen en el catálogo activo (una consulta).
+        $codigos = array_values(array_unique(array_filter(array_map(
+            fn ($f) => CodigoDespacho::normalizar(isset($f['codigo_despacho']) ? (string) $f['codigo_despacho'] : null, rellenar: true),
+            $filas,
+        ))));
+        $activos = $codigos === [] ? [] : array_fill_keys(
+            CatalogoDespacho::where('activo', true)->whereIn('codigo', $codigos)->pluck('codigo')->map(fn ($c) => (string) $c)->all(), true);
+
+        // Carga inicial de los casos nuevos: en bloque al final, sin duplicados, un caso a la vez (Task 10).
+        $cargas = $this->seguirCaso->recogerCargasIniciales(fn () => $this->filas($org, $por, $filas, $analizadas, $activos, $seguidos, $delArchivo, $resultado));
+        CargaInicialCaso::solicitar($cargas);
+
+        return $resultado;
+    }
+
+    /**
+     * @param  array<int, Radicado|string>  $analizadas
+     * @param  array<string, true>  $activos
+     * @param  list<string>  $seguidos
+     * @param  list<string>  $delArchivo
+     */
+    private function filas(Organizacion $org, User $por, array $filas, array $analizadas, array $activos, array $seguidos, array $delArchivo, ResultadoImportacion $resultado): void
+    {
         $vistos = array_fill_keys($seguidos, true);
         // Conjunto de todos los radicados completos conocidos (archivo + ya seguidos), calculado una sola vez.
         $conocidos = array_fill_keys(array_merge($delArchivo, $seguidos), true);
@@ -84,9 +108,11 @@ class ImportadorCasos
             }
 
             [$asignar, $aviso] = $this->asignado($org, $fila['abogado_email'] ?? null);
+            [$codigo, $avisoCodigo] = $this->juzgado($fila['codigo_despacho'] ?? null, $activos);
+            $aviso = $aviso === null ? $avisoCodigo : ($avisoCodigo === null ? $aviso : $aviso.' '.$avisoCodigo);
 
             try {
-                $this->seguirCaso->ejecutar($org, $por, $radicado, $asignar);
+                $this->seguirCaso->ejecutar($org, $por, $radicado, $asignar, null, $codigo);
             } catch (Throwable $e) {
                 report($e);
                 $resultado->agregar([...$base, 'estado' => 'rechazada', 'motivo' => 'Error interno al importar esta fila; avise al administrador.']);
@@ -97,8 +123,30 @@ class ImportadorCasos
             $vistos[$completo] = true;
             $resultado->agregar([...$base, 'estado' => 'importada', 'aviso' => $aviso]);
         }
+    }
 
-        return $resultado;
+    /**
+     * Juzgado actual de la columna opcional: el código (12 dígitos, o 11 si Excel quitó el cero) si
+     * está en el catálogo activo; si no, ninguno y un aviso (el caso se importa igual).
+     *
+     * @param  array<string, true>  $activos
+     * @return array{0: ?string, 1: ?string}
+     */
+    private function juzgado(mixed $valor, array $activos): array
+    {
+        $texto = is_string($valor) ? trim($valor) : '';
+        if ($texto === '') {
+            return [null, null];
+        }
+        $codigo = CodigoDespacho::normalizar($texto, rellenar: true);
+        if ($codigo === null) {
+            return [null, 'El código de juzgado "'.mb_substr($texto, 0, 20).'" no tiene 12 dígitos; se importó sin juzgado confirmado.'];
+        }
+        if (! isset($activos[$codigo])) {
+            return [null, 'El código de juzgado '.$codigo.' no está en el catálogo de despachos activos; se importó sin juzgado confirmado.'];
+        }
+
+        return [$codigo, null];
     }
 
     /** @return array{0: list<int>, 1: ?string} */

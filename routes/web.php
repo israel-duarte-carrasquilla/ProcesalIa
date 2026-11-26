@@ -1,15 +1,16 @@
 <?php
 
+use App\Http\Controllers\CasosController;
 use App\Http\Controllers\ContactoController;
-use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\PublicoController;
 use App\Http\Controllers\CuentaController;
+use App\Http\Controllers\ImportacionController;
+use App\Http\Controllers\JuzgadosController;
 use App\Http\Controllers\Plataforma\OrganizacionesController;
 use App\Http\Controllers\Plataforma\RecolectorController;
 use App\Http\Controllers\Plataforma\UsuariosOrganizacionController;
 use App\Http\Controllers\Plataforma\UsuariosPlataformaController;
-use App\Http\Controllers\CasosController;
-use App\Http\Controllers\ImportacionController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\PublicoController;
 use App\Http\Controllers\UsuariosController;
 use Illuminate\Support\Facades\Route;
 
@@ -31,6 +32,16 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('casos')-
     Route::get('/', [CasosController::class, 'index'])->name('index');
     Route::get('/create', [CasosController::class, 'create'])->name('create');
     Route::post('/', [CasosController::class, 'store'])->name('store');
+    // Listas en cascada del registro (JSON desde catalogo_despachos activo; antes de /{seguimiento}).
+    // 60 por minuto por usuario.
+    Route::prefix('juzgados')->name('juzgados.')->middleware('throttle:60,1')->controller(JuzgadosController::class)->group(function () {
+        Route::get('/departamentos', 'departamentos')->name('departamentos');
+        Route::get('/municipios', 'municipios')->name('municipios');
+        Route::get('/entidades', 'entidades')->name('entidades');
+        Route::get('/especialidades', 'especialidades')->name('especialidades');
+        Route::get('/despachos', 'despachos')->name('despachos');
+        Route::get('/codigo/{codigo}', 'codigo')->where('codigo', '[0-9A-Za-z_]+')->name('codigo');
+    });
     // {seguimiento} se resuelve con la consulta con alcance (OrganizacionScope): otro tenant => 404.
     Route::get('/{seguimiento}', [CasosController::class, 'show'])->name('show');
     // {instancia} debe estar en Seguimiento::instancias() (terminación seguida); si no, 404.

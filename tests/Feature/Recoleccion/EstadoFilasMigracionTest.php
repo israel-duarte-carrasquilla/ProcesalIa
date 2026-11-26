@@ -45,7 +45,9 @@ class EstadoFilasMigracionTest extends TestCase
 
     public function test_se_puede_revertir_y_volver_a_migrar(): void
     {
-        Artisan::call('migrate:rollback', ['--step' => 4]);
+        // Las 4 de estado_filas y las posteriores (que van encima).
+        $posteriores = count(array_filter(glob(database_path('migrations/*.php')) ?: [], fn ($f) => basename($f) >= '2026_12_03_000005'));
+        Artisan::call('migrate:rollback', ['--step' => 4 + $posteriores]);
         $this->assertFalse(Schema::hasTable('estado_filas'));
         $this->assertFalse(Schema::hasColumn('publicaciones', 'estado_incompleto'));
         $this->assertFalse(Schema::hasColumn('actuacion_publicacion', 'origen'));

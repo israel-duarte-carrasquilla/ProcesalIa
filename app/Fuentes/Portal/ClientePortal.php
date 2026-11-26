@@ -75,6 +75,19 @@ class ClientePortal
     }
 
     /**
+     * Catálogo de despachos de la portada pública (unos 830 KB): selects de despacho,
+     * departamento, entidad y especialidad. Solo la página pública; nunca los endpoints internos.
+     *
+     * @return array{despachos: array<string, string>, departamentos: array<string, string>, entidades: array<string, string>, especialidades: array<string, string>, descartados: int}
+     *
+     * @throws ErrorFuente red, http o formato
+     */
+    public function catalogo(): array
+    {
+        return (new ParserCatalogoPortal)->parsear($this->pedir('/web/publicaciones-procesales/inicio'));
+    }
+
+    /**
      * URL absoluta del PDF de la vista (primer enlace `/documents/` que no es imagen), o null.
      * Un contenido web no tiene PDF: null sin ninguna petición.
      */

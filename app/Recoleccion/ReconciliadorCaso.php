@@ -104,6 +104,8 @@ class ReconciliadorCaso
                 foreach ($radicados as $radicado) {
                     $this->protegido($r, 'portal', $radicado, fn () => $this->portal->radicado($caso, $radicado, $portal, $r, $cargaInicial));
                 }
+                // Regla del radicado exacto (Task 10) también sobre lo que quedó por_revisar antes.
+                $this->protegido($r, 'portal', 'reasignación', fn () => $this->portal->reasignarPorRevisar($caso, $r));
             });
         }
 

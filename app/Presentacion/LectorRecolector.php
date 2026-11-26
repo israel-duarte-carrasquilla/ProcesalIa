@@ -11,6 +11,7 @@ use App\Recoleccion\DespachadorNovedades;
 use App\Recoleccion\EstadosDelDia;
 use App\Recoleccion\MonitorDisponibilidad;
 use App\Recoleccion\PlanificadorRecoleccion;
+use App\Recoleccion\TurnoCargaInicial;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -49,6 +50,7 @@ final class LectorRecolector
             'fallidos' => $this->fallidos(),
             'barrido' => $this->barrido(),
             'confirmacion' => $this->confirmacion(),
+            'cargaInicialPendientes' => TurnoCargaInicial::pendientes(),
         ] + $this->estados->resumen();
     }
 
@@ -102,6 +104,7 @@ final class LectorRecolector
             EstadosDelDia::LEIDO => 'Estado leído', EstadosDelDia::SIN_ESTADO => 'Sin estado',
             EstadosDelDia::PREFIJO_VIEJO => 'Prefijo sin resultados', EstadosDelDia::SIN_FORMATO => 'Sin formato',
             EstadosDelDia::FALLIDO => 'Fallidos', BarridoMatutino::SIN_CONSULTAR => 'Sin consultar', BarridoMatutino::SIN_PREFIJO => 'Sin prefijo',
+            BarridoMatutino::SIN_PREFIJO_POSIBLE => 'Sin prefijo posible (títulos sin nombre; por radicado)',
         ];
 
         return [

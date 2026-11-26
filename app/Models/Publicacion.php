@@ -32,7 +32,18 @@ class Publicacion extends Model
         'estado_incompleto',
         'estado_leido_at',
         'lectura_fallida_at',
+        'estado_texto',
+        'estado_lectura_parcial',
     ];
+
+    /** Texto del PDF: solo para leer filas (textoEstado()); nunca sale en el JSON. */
+    protected $hidden = ['estado_texto'];
+
+    /** Tope del texto guardado (comprimido); uno mayor no se guarda y se vuelve a descargar. */
+    public const TEXTO_MAX_BYTES = 1024 * 1024;
+
+    /** Tope al descomprimir (un texto guardado nunca pasa de lo que TextoPdf deja decodificar). */
+    private const TEXTO_MAX_INFLADO = 16 * 1024 * 1024;
 
     protected function casts(): array
     {
@@ -44,7 +55,47 @@ class Publicacion extends Model
             'estado_incompleto' => 'boolean',
             'estado_leido_at' => 'datetime',
             'lectura_fallida_at' => 'datetime',
+            'estado_lectura_parcial' => 'boolean',
         ];
+    }
+
+    /**
+     * Texto de un estado listo para estado_texto (gzdeflate, binario), o null si no se guarda:
+     * ESTADO_TEXTO_GUARDAR apagado o texto comprimido por encima del tope (se vuelve a descargar).
+     */
+    public static function comprimirTexto(string $texto): ?string
+    {
+        if (! config('fuentes.estados.texto_guardar', true)) {
+            return null;
+        }
+        $comprimido = gzdeflate($texto, 9);
+
+        return $comprimido !== false && strlen($comprimido) <= self::TEXTO_MAX_BYTES ? $comprimido : null;
+    }
+
+    /** Texto del PDF del estado guardado al leerlo; null si no se guardó, se purgó o está dañado. */
+    public function textoEstado(): ?string
+    {
+        $guardado = $this->estado_texto;
+        if (! is_string($guardado) || $guardado === '') {
+            return null;
+        }
+        $texto = @gzinflate($guardado, self::TEXTO_MAX_INFLADO);
+
+        return $texto === false ? null : $texto;
+    }
+
+    /**
+     * Purga diaria: borra el texto de los estados leídos hace más de ESTADO_TEXTO_DIAS días (si un
+     * caso nuevo lo necesita después, se descarga otra vez). Devuelve cuántos se purgaron.
+     */
+    public static function purgarTextosViejos(): int
+    {
+        $dias = max(1, (int) config('fuentes.estados.texto_dias', 120));
+
+        return self::query()->whereNotNull('estado_texto')
+            ->where(fn ($q) => $q->where('estado_leido_at', '<', now()->subDays($dias))->orWhereNull('estado_leido_at'))
+            ->toBase()->update(['estado_texto' => null]);
     }
 
     /** Casos en los que aparece (un estado lista varios), con su instancia y asignación por caso. */

@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Portal\ClientePortal;
 use App\Fuentes\Portal\ResultadoPortal;
+use App\Fuentes\Portal\TextoPdf;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -22,6 +23,9 @@ class PortalFalso extends ClientePortal
 
     /** @var ?callable(string): void se llama en cada búsqueda (p. ej. para simular algo que pasa a mitad del lote) */
     public $alBuscar = null;
+
+    /** @var array<int, string> fileEntryId => bytes del PDF que devuelve descargarPdf() */
+    public array $pdfs = [];
 
     public function buscar(string $radicado23): array
     {
@@ -45,6 +49,14 @@ class PortalFalso extends ClientePortal
         }
 
         return "https://portal.test/documents/1/2/{$r->fileEntryId}.pdf";
+    }
+
+    public function descargarPdf(string $url, int $maxBytes = TextoPdf::MAX_BYTES): string
+    {
+        $id = preg_match('#/(\d+)\.pdf$#', $url, $m) ? (int) $m[1] : 0;
+        $this->llamadas[] = "descargar:{$id}";
+
+        return $this->pdfs[$id] ?? throw new ErrorFuente(ErrorFuente::HTTP, 'HTTP 404 en el PDF', 'portal', httpStatus: 404);
     }
 
     /** @return list<string> */

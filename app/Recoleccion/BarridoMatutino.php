@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Log;
  * verificar() cuenta, en la ventana 08:00-09:50 de Bogotá:
  * - por juzgado (pendientes() del directorio), su resultado en la ventana (EstadosDelDia::enVentana):
  *   estado leído, sin estado, prefijo sin resultados, sin formato, fallido; o sin consultar
- *   (ninguna corrida registró nada en la ventana) y sin prefijo;
+ *   (ninguna corrida registró nada en la ventana), sin prefijo y sin prefijo posible (títulos sin
+ *   nombre del juzgado); estos dos nunca cubren: sus casos cuentan solo por radicado;
  * - cubierto por estado: todas las instancias seguidas del caso están en juzgados cuyo estado se
  *   leyó en la ventana (el caso aparece en él o, si no, consta que no tuvo providencia ese día) o
  *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día y sin
@@ -47,9 +48,12 @@ final class BarridoMatutino
     /** Juzgado sin prefijo en el directorio: sus casos van por radicado. */
     public const SIN_PREFIJO = 'sin_prefijo';
 
+    /** Juzgado que titula sus estados sin su nombre (sin prefijo posible): sus casos van por radicado. */
+    public const SIN_PREFIJO_POSIBLE = 'sin_prefijo_posible';
+
     public const RESULTADOS = [
         EstadosDelDia::LEIDO, EstadosDelDia::SIN_ESTADO, EstadosDelDia::PREFIJO_VIEJO, EstadosDelDia::SIN_FORMATO,
-        EstadosDelDia::FALLIDO, self::SIN_CONSULTAR, self::SIN_PREFIJO,
+        EstadosDelDia::FALLIDO, self::SIN_CONSULTAR, self::SIN_PREFIJO, self::SIN_PREFIJO_POSIBLE,
     ];
 
     public function __construct(private readonly DirectorioDespachos $directorio) {}
@@ -94,7 +98,11 @@ final class BarridoMatutino
         $porJuzgado = [];
         $cubre = [];
         foreach ($this->directorio->pendientes() as $d) {
-            $r = $d->tienePrefijo() ? (EstadosDelDia::enVentana($fecha, (int) $d->portal->id, $desde, $hasta) ?? self::SIN_CONSULTAR) : self::SIN_PREFIJO;
+            $r = match (true) {
+                $d->tienePrefijo() => EstadosDelDia::enVentana($fecha, (int) $d->portal->id, $desde, $hasta) ?? self::SIN_CONSULTAR,
+                $d->sinPrefijoPosible() => self::SIN_PREFIJO_POSIBLE,
+                default => self::SIN_PREFIJO,
+            };
             $juzgados[$r]++;
             if ($d->portal !== null) {
                 $porJuzgado[(int) $d->portal->id] = $r;

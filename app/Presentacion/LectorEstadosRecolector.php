@@ -27,10 +27,12 @@ final class LectorEstadosRecolector
 
     public const PAGINA_JUZGADOS = 'juzgados';
 
-    /** Estados del directorio (los tres últimos son los que hay que atender). */
+    /** Estados del directorio (todos menos AL_DIA son los que hay que atender). */
     public const AL_DIA = 'al_dia';
 
     public const SIN_PREFIJO = 'sin_prefijo';
+
+    public const SIN_PREFIJO_POSIBLE = 'sin_prefijo_posible';
 
     public const SIN_FORMATO = 'sin_formato';
 
@@ -39,6 +41,7 @@ final class LectorEstadosRecolector
     public const NOMBRES = [
         self::AL_DIA => 'Con prefijo al día',
         self::SIN_PREFIJO => 'Sin prefijo',
+        self::SIN_PREFIJO_POSIBLE => 'Sin prefijo posible (títulos sin nombre; por radicado en cada corrida)',
         self::SIN_FORMATO => 'Sin formato',
         self::VENCIDO => 'Prefijo vencido',
     ];
@@ -185,6 +188,7 @@ final class LectorEstadosRecolector
         foreach ($this->directorio->pendientes() as $d) {
             /** @var DespachoPendiente $d */
             $estado = match (true) {
+                $d->sinPrefijoPosible() => self::SIN_PREFIJO_POSIBLE,
                 ! $d->tienePrefijo() => self::SIN_PREFIJO,
                 $d->portal->sinFormatoVigente() => self::SIN_FORMATO,
                 $d->portal->prefijoVencido($limite) => self::VENCIDO,

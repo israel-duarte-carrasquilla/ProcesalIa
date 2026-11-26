@@ -47,6 +47,13 @@ class CasosController extends Controller
         $datos = $request->validate([
             'radicado' => ['required', 'string', 'max:100'],
             'alias' => ['nullable', 'string', 'max:255'],
+            // Juzgado actual confirmado (opcional: sin él, CPNU dirá el juzgado).
+            'cod_despacho_confirmado' => ['nullable', 'string', 'regex:/^\d{12}$/', 'bail',
+                Rule::exists('catalogo_despachos', 'codigo')->where('activo', true)],
+        ], [
+            'cod_despacho_confirmado.regex' => 'El código del juzgado debe tener exactamente 12 dígitos.',
+            'cod_despacho_confirmado.string' => 'El código del juzgado debe tener exactamente 12 dígitos.',
+            'cod_despacho_confirmado.exists' => 'El juzgado elegido no está en el catálogo de despachos activos.',
         ]);
 
         try {
@@ -56,7 +63,8 @@ class CasosController extends Controller
         }
 
         $user = $request->user();
-        $seguimiento = $seguirCaso->ejecutar($user->organizacion, $user, $radicado, [], $datos['alias'] ?? null);
+        $seguimiento = $seguirCaso->ejecutar($user->organizacion, $user, $radicado, [], $datos['alias'] ?? null,
+            $datos['cod_despacho_confirmado'] ?? null);
 
         return redirect()->route('casos.show', $seguimiento)->with('status', 'Caso en seguimiento.');
     }

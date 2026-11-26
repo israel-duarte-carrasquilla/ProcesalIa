@@ -29,6 +29,7 @@ final class ReconciliadorCpnu
         private readonly BandejaSalida $bandeja,
         private readonly ConsultaCpnu $consulta = new ConsultaCpnu,
         private readonly IdentidadInstancia $identidad = new IdentidadInstancia,
+        private readonly EnriquecedorCatalogo $catalogo = new EnriquecedorCatalogo,
     ) {}
 
     /** Al empezar la recolección de un caso. */
@@ -185,6 +186,8 @@ final class ReconciliadorCpnu
         if ($instancia->isDirty()) {
             $instancia->save();
         }
+        // Código real nuevo para el catálogo de despachos (una consulta por código y corrida).
+        $this->catalogo->desdeInstancia($instancia);
         if ($nueva) {
             $r->nuevasInstancias++;
             $this->bandeja->encolar(new InstanciaNueva($instancia->id));

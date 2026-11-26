@@ -69,8 +69,43 @@ return [
 
     // Corrida de estados por juzgado (Plan 2c): cola propia de DescargarEstadoDespacho, para no
     // esperar detrás de los lotes de recolección (worker procesalia-estados, docs/runbook.md §8).
+    // Texto de los estados leídos (publicaciones.estado_texto, comprimido): para sacar las filas de un
+    // caso nuevo sin volver a descargar el PDF. Se purga a los texto_dias días (procesalia:purgar-textos-estado);
+    // ESTADO_TEXTO_GUARDAR=false no lo guarda (la carga inicial descarga otra vez). Pendiente de aprobación del dueño.
     'estados' => [
         'cola' => env('ESTADOS_COLA', 'estados'),
+        'texto_guardar' => (bool) env('ESTADO_TEXTO_GUARDAR', true),
+        'texto_dias' => (int) env('ESTADO_TEXTO_DIAS', 120),
+    ],
+
+    // Carga inicial de un caso nuevo (Plan 2c, Task 10; docs/runbook.md §8.6): historial completo de CPNU
+    // y de los estados del portal al registrarlo, en su propia cola (worker procesalia-carga-inicial), un
+    // caso a la vez (tabla cargas_iniciales) y con prioridad menor que la prioritaria y la confirmación.
+    // Pausa diaria 07:00-10:00 de Bogotá. CARGA_INICIAL_ACTIVA=false la apaga; RECOLECCION_ACTIVA=false
+    // también, salvo los casos registrados uno a uno por el formulario. Por corrida: a lo sumo max_pdfs
+    // PDFs y presupuesto_s segundos; el resto sigue en una continuación a los espera_continuacion_s.
+    'carga_inicial' => [
+        'activa' => (bool) env('CARGA_INICIAL_ACTIVA', true),
+        'cola' => env('CARGA_INICIAL_COLA', 'carga_inicial'),
+        'max_pdfs' => (int) env('CARGA_INICIAL_MAX_PDFS', 30),
+        'presupuesto_s' => (int) env('CARGA_INICIAL_PRESUPUESTO_S', 100),
+        'espera_continuacion_s' => (int) env('CARGA_INICIAL_ESPERA_S', 120),
+        'horas_maximas' => 24,
+    ],
+
+    // Catálogo de despachos (Plan 2c, Task 8; docs/runbook.md §8.4). Una portada con menos despachos
+    // que este mínimo (hoy trae unos 5.684) se toma como rota: no se importa ni se inactiva nada.
+    // Tampoco si trae menos del 80 % de los despachos activos del portal que ya hay.
+    // procesalia:generar-prefijos: juzgados por corrida, tope de búsquedas por corrida, hora límite
+    // (Bogotá) de la corrida programada, y fallos seguidos tras los que un juzgado se reintenta solo
+    // una vez por semana (en los reintentos se buscan solo los últimos 3 días hábiles).
+    'catalogo' => [
+        'minimo_despachos' => (int) env('CATALOGO_MINIMO_DESPACHOS', 1000),
+        'proporcion_minima' => 0.8,
+        'generar_prefijos_limite' => (int) env('GENERAR_PREFIJOS_LIMITE', 30),
+        'generar_prefijos_max_busquedas' => (int) env('GENERAR_PREFIJOS_MAX_BUSQUEDAS', 300),
+        'generar_prefijos_hasta' => env('GENERAR_PREFIJOS_HASTA', '06:50'),
+        'generar_prefijos_fallos_max' => (int) env('GENERAR_PREFIJOS_FALLOS_MAX', 3),
     ],
 
     // Confirmación continua (procesalia:confirmar-casos, cada hora; docs/runbook.md §8.3). Casos por
