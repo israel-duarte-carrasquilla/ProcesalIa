@@ -66,9 +66,6 @@ class ReconciliadorCaso
 
     public const RECALCULO_HORAS = 24;
 
-    /** @var list<int> ids de novedades_pendientes de la transacción en curso */
-    private array $lote = [];
-
     /** @var array<int, true> ids de actuaciones creadas en esta corrida */
     private array $actuacionesCreadas = [];
 
@@ -78,11 +75,15 @@ class ReconciliadorCaso
     /** Vistas del portal (url del PDF) que aún se pueden pedir para el radicado en curso. */
     private int $cupoVistas = 0;
 
+    private readonly BandejaSalida $bandeja;
+
     public function __construct(
-        private readonly DespachadorNovedades $despachador,
+        DespachadorNovedades $despachador,
         private readonly ParserPortal $parser = new ParserPortal,
         private readonly CalculadoraFijacion $calculadora = new CalculadoraFijacion,
-    ) {}
+    ) {
+        $this->bandeja = new BandejaSalida($despachador);
+    }
 
     /**
      * @param  list<string>  $fuentes  subconjunto de ['cpnu', 'portal'] (para saltar una fuente caída)
@@ -182,34 +183,6 @@ class ReconciliadorCaso
         }
     }
 
-    /**
-     * Transacción con bandeja de salida: las novedades encoladas dentro se despachan cuando se
-     * confirma (si quien llama tiene una transacción abierta, cuando confirme la suya).
-     */
-    private function transaccion(callable $trabajo): void
-    {
-        $this->lote = [];
-        try {
-            DB::transaction(function () use ($trabajo) {
-                $this->lote = [];
-                $trabajo();
-            });
-        } catch (Throwable $e) {
-            $this->lote = [];
-            throw $e;
-        }
-        $ids = $this->lote;
-        $this->lote = [];
-        if ($ids !== []) {
-            DB::afterCommit(fn () => $this->despachador->despacharIds($ids));
-        }
-    }
-
-    private function encolar(object $evento): void
-    {
-        $this->lote[] = DespachadorNovedades::encolar($evento);
-    }
-
     private function conRevision(Caso $caso, string $fuente, ResultadoRecoleccion $r, callable $trabajo): void
     {
         $inicio = now();
@@ -246,12 +219,6 @@ class ReconciliadorCaso
         ]);
     }
 
-    /** Recorta un texto de la fuente al largo de su columna. */
-    private static function corto(?string $valor, int $largo = 255): ?string
-    {
-        return $valor === null ? null : Str::limit($valor, $largo, '');
-    }
-
     private static function hace(int $horas): Carbon
     {
         return now()->subHours($horas);
@@ -275,7 +242,7 @@ class ReconciliadorCaso
 
         if ($procesos === []) {
             $r->soloPortal[] = $radicado;
-            $this->transaccion(function () use ($caso, $radicado) {
+            $this->bandeja->transaccion(function () use ($caso, $radicado) {
                 Instancia::where('caso_id', $caso->id)->where('radicado', $radicado)->where('solo_portal', false)
                     ->get()->each(fn (Instancia $i) => $i->update(['solo_portal' => true]));
             });
@@ -299,7 +266,7 @@ class ReconciliadorCaso
         }
 
         // 2. Escribir todo lo del radicado en una transacción.
-        $this->transaccion(function () use ($caso, $radicado, $planes, $r) {
+        $this->bandeja->transaccion(function () use ($caso, $radicado, $planes, $r) {
             foreach ($planes as $plan) {
                 $this->aplicarPlan($caso, $radicado, $plan, $r);
             }
@@ -489,20 +456,20 @@ class ReconciliadorCaso
             'cpnu_id_conexion' => $p->idConexion === null ? null : (string) $p->idConexion,
             'es_privado' => $plan['privado'],
             'solo_portal' => false,
-            'departamento' => self::corto($p->departamento) ?? $instancia->departamento,
-            'despacho_nombre' => $instancia->despacho_nombre ?? self::corto($p->despacho !== '' ? $p->despacho : null),
+            'departamento' => TextoFuente::corto($p->departamento) ?? $instancia->departamento,
+            'despacho_nombre' => $instancia->despacho_nombre ?? TextoFuente::corto($p->despacho !== '' ? $p->despacho : null),
             'fecha_proceso' => $instancia->fecha_proceso ?? $p->fechaProceso,
         ]);
 
         if ($detalle !== null) {
             $instancia->fill([
-                'despacho_nombre' => self::corto($detalle->despacho) ?? $instancia->despacho_nombre,
-                'ponente' => self::corto($detalle->ponente),
-                'tipo_proceso' => self::corto($detalle->tipoProceso),
-                'clase_proceso' => self::corto($detalle->claseProceso),
-                'subclase_proceso' => self::corto($detalle->subclaseProceso),
+                'despacho_nombre' => TextoFuente::corto($detalle->despacho) ?? $instancia->despacho_nombre,
+                'ponente' => TextoFuente::corto($detalle->ponente),
+                'tipo_proceso' => TextoFuente::corto($detalle->tipoProceso),
+                'clase_proceso' => TextoFuente::corto($detalle->claseProceso),
+                'subclase_proceso' => TextoFuente::corto($detalle->subclaseProceso),
                 'fecha_proceso' => $detalle->fechaProceso ?? $instancia->fecha_proceso,
-                'fuente_ultima_actualizacion' => self::corto($detalle->ultimaActualizacion),
+                'fuente_ultima_actualizacion' => TextoFuente::corto($detalle->ultimaActualizacion),
                 'detalle_revisado_at' => now(),
             ]);
             $cod = trim((string) $detalle->codDespachoCompleto);
@@ -531,18 +498,18 @@ class ReconciliadorCaso
         }
         if ($nueva) {
             $r->nuevasInstancias++;
-            $this->encolar(new InstanciaNueva($instancia->id));
+            $this->bandeja->encolar(new InstanciaNueva($instancia->id));
         }
 
         foreach ($plan['sujetos'] ?? [] as $s) {
             $sujeto = Sujeto::firstOrNew(['cpnu_id_reg_sujeto' => $s->idRegSujeto]);
             $sujeto->fill([
                 'instancia_id' => $instancia->id,
-                'tipo_sujeto' => self::corto($s->tipoSujeto !== '' ? $s->tipoSujeto : null),
-                'nombre' => self::corto($s->nombreRazonSocial),
+                'tipo_sujeto' => TextoFuente::corto($s->tipoSujeto !== '' ? $s->tipoSujeto : null),
+                'nombre' => TextoFuente::corto($s->nombreRazonSocial),
                 'nombre_normalizado' => self::nombreNormalizado($s->nombreRazonSocial),
                 'es_emplazado' => $s->esEmplazado,
-                'identificacion_fuente' => self::corto($s->identificacion),
+                'identificacion_fuente' => TextoFuente::corto($s->identificacion),
             ]);
             if ($sujeto->isDirty()) {
                 $sujeto->save();
@@ -557,7 +524,7 @@ class ReconciliadorCaso
                 'instancia_id' => $instancia->id,
                 'cons_actuacion' => $a->consActuacion,
                 'fecha_actuacion' => $a->fechaActuacion,
-                'nombre' => self::corto($a->actuacion),
+                'nombre' => TextoFuente::corto($a->actuacion),
                 'anotacion' => $a->anotacion,
                 'fecha_inicial' => $a->fechaInicial,
                 'fecha_final' => $a->fechaFinal,
@@ -574,7 +541,7 @@ class ReconciliadorCaso
             $r->nuevasActuaciones++;
             $this->actuacionesCreadas[$act->id] = true;
             // Instancia creada en esta corrida: su historial es carga inicial.
-            $this->encolar(new ActuacionNueva($act->id, $esFijacion, $nueva));
+            $this->bandeja->encolar(new ActuacionNueva($act->id, $esFijacion, $nueva));
             $r->nuevosDocumentos += $this->guardarDocumentos($act->id, $plan['documentos'][$a->idRegActuacion] ?? [], $plan['urls']);
         }
 
@@ -650,9 +617,9 @@ class ReconciliadorCaso
         foreach ($docs as $d) {
             $doc = Documento::firstOrCreate(['cpnu_id_reg_documento' => $d->idRegDocumento], [
                 'actuacion_id' => $actuacionId,
-                'nombre' => self::corto($d->nombre),
-                'descripcion' => self::corto($d->descripcion),
-                'tipo' => self::corto($d->tipo),
+                'nombre' => TextoFuente::corto($d->nombre),
+                'descripcion' => TextoFuente::corto($d->descripcion),
+                'tipo' => TextoFuente::corto($d->tipo),
                 'fecha_carga' => $d->fechaCarga,
                 'url_descarga' => $urls[$d->idRegDocumento] ?? null,
             ]);
@@ -696,10 +663,7 @@ class ReconciliadorCaso
     /** Sin tildes, espacios colapsados, mayúsculas (spec 6.3). */
     public static function nombreNormalizado(string $nombre): string
     {
-        $t = Str::upper(Str::ascii($nombre));
-        $t = trim((string) preg_replace('/\s+/', ' ', $t));
-
-        return Str::limit($t, 191, '');
+        return TextoFuente::nombreNormalizado($nombre);
     }
 
     // ------------------------------------------------------------------ portal
@@ -757,7 +721,7 @@ class ReconciliadorCaso
 
         // 2. Escribir.
         $instancias = Instancia::where('caso_id', $caso->id)->get();
-        $this->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r, $cargaInicial) {
+        $this->bandeja->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r, $cargaInicial) {
             foreach ($reintentos as $id => $url) {
                 Publicacion::whereKey($id)->update(array_filter([
                     'url_pdf' => $url,
@@ -774,7 +738,7 @@ class ReconciliadorCaso
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
                 if ($this->vincularConCaso($pub->id, $caso->id, $instancia)) {
                     $r->nuevasPublicaciones++;
-                    $this->encolar(new PublicacionNueva($pub->id, $caso->id, $cargaInicial));
+                    $this->bandeja->encolar(new PublicacionNueva($pub->id, $caso->id, $cargaInicial));
                 }
             }
         });
@@ -839,12 +803,12 @@ class ReconciliadorCaso
         $sinIntento = $diferida || $res->esContenidoWeb;
 
         return Publicacion::firstOrCreate([$columna => $id], [
-            'titulo' => self::corto($res->titulo),
+            'titulo' => TextoFuente::corto($res->titulo),
             'tipo' => $tipo,
-            'numero_estado' => $tipo === 'estado' ? self::corto($this->parser->numeroEstado($res->titulo)) : null,
+            'numero_estado' => $tipo === 'estado' ? TextoFuente::corto($this->parser->numeroEstado($res->titulo)) : null,
             'fecha_fijacion' => $tipo === 'estado' ? $this->parser->fechaFijacionDeEstado($res->titulo) : null,
             'subida_at' => $res->subidaAt === null ? null : Carbon::instance($res->subidaAt)->utc(),
-            'subida_por' => self::corto($res->subidaPor),
+            'subida_por' => TextoFuente::corto($res->subidaPor),
             'url_vista' => $res->urlVista,
             'url_pdf' => $urlPdf,
             'url_pdf_intentos' => $sinIntento ? 0 : 1,
@@ -887,7 +851,7 @@ class ReconciliadorCaso
         }
 
         $instancias = Instancia::where('caso_id', $caso->id)->get();
-        $this->transaccion(function () use ($filas, $instancias, $r) {
+        $this->bandeja->transaccion(function () use ($filas, $instancias, $r) {
             foreach ($filas as $f) {
                 $instancia = $this->asignarInstancia($f->titulo.' '.$f->extracto, $instancias);
                 if ($instancia !== null) {
@@ -1005,7 +969,7 @@ class ReconciliadorCaso
             $documentosCpnu,
         );
 
-        $this->transaccion(function () use ($actuaciones, $calculo, $documentosCpnu) {
+        $this->bandeja->transaccion(function () use ($actuaciones, $calculo, $documentosCpnu) {
             foreach ($actuaciones as $a) {
                 $res = $calculo->resultados[$a->id] ?? null;
                 if ($res === null) {
@@ -1019,7 +983,7 @@ class ReconciliadorCaso
                     'fecha_fijacion_ambigua' => $res->ambigua,
                     'termino_inicio' => $res->terminoInicial,
                     'termino_fin' => $res->terminoFinal,
-                    'numero_estado' => self::corto($res->numeroEstado),
+                    'numero_estado' => TextoFuente::corto($res->numeroEstado),
                 ]);
                 if ($res->fecha !== $anterior && ! $esNueva) {
                     $a->actualizada_at = now();
@@ -1029,7 +993,7 @@ class ReconciliadorCaso
                 }
                 $a->save();
                 if ($res->fecha !== null && $res->fecha !== $anterior && ! $esNueva) {
-                    $this->encolar(new ActuacionActualizada($a->id, $anterior, $res->fecha));
+                    $this->bandeja->encolar(new ActuacionActualizada($a->id, $anterior, $res->fecha));
                 }
             }
 
@@ -1053,7 +1017,7 @@ class ReconciliadorCaso
         $lotes = Publicacion::whereIn('subida_at', $subidas)->orderBy('id')->get();
         $fechas = $this->calculadora->calcular([], $this->datosPublicaciones($lotes))->fechasPublicaciones;
 
-        $this->transaccion(function () use ($delCaso, $fechas) {
+        $this->bandeja->transaccion(function () use ($delCaso, $fechas) {
             foreach ($delCaso as $p) {
                 if (! array_key_exists($p->id, $fechas)) {
                     continue;
@@ -1128,11 +1092,7 @@ class ReconciliadorCaso
     /** Minúsculas, sin tildes, sin extensión, espacios y guiones bajos colapsados. */
     public static function nombreArchivo(string $nombre): string
     {
-        $t = Str::lower(Str::ascii(trim($nombre)));
-        $t = (string) preg_replace('/\.[a-z0-9]{1,5}$/', '', $t);
-        $t = (string) preg_replace('/[\s_]+/', ' ', $t);
-
-        return trim($t);
+        return TextoFuente::nombreArchivo($nombre);
     }
 
     /**
