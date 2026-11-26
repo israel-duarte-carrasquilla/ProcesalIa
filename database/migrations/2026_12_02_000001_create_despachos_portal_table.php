@@ -14,10 +14,12 @@ return new class extends Migration
     {
         Schema::create('despachos_portal', function (Blueprint $table) {
             $table->id();
-            // Nombre de CPNU tal cual está en instancias.despacho_nombre.
+            // Nombre de CPNU de instancias.despacho_nombre, con espacios recortados y colapsados.
             $table->string('despacho_nombre', 255)->unique();
             // Tal cual en el título (minúsculas, mismo espaciado y guiones): la búsqueda es exacta.
             $table->string('prefijo_portal', 255)->nullable();
+            // Otros prefijos vistos en los últimos 60 días (máx. 3, en orden): se prueban si el principal no trae nada.
+            $table->json('prefijos_alternos')->nullable();
             $table->string('origen', 20)->nullable(); // aprendido|manual
             $table->date('ultimo_estado_fecha')->nullable();
             $table->dateTime('ultimo_intento_at')->nullable();

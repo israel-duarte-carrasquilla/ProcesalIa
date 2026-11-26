@@ -19,6 +19,7 @@ class DespachoPortal extends Model
     protected $fillable = [
         'despacho_nombre',
         'prefijo_portal',
+        'prefijos_alternos',
         'origen',
         'ultimo_estado_fecha',
         'ultimo_intento_at',
@@ -26,9 +27,16 @@ class DespachoPortal extends Model
         'sin_formato_desde',
     ];
 
+    /** Forma con que se guarda y se busca despacho_nombre: sin espacios al borde y colapsados. */
+    public static function normalizarNombre(?string $nombre): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', (string) $nombre));
+    }
+
     protected function casts(): array
     {
         return [
+            'prefijos_alternos' => 'array',
             'ultimo_estado_fecha' => 'date',
             'ultimo_intento_at' => 'datetime',
             'sin_formato' => 'boolean',
