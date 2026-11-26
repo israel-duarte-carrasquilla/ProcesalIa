@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Support\Auditar;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Auth\Events\Verified;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -63,12 +64,14 @@ class NewPasswordController extends Controller
                 if ($recienAceptada) {
                     $user->invitacion_aceptada_at = now();
                 }
-                // El enlace llegó a su correo: el correo queda verificado (no se le pide otra confirmación).
-                if (! $user->hasVerifiedEmail()) {
-                    $user->email_verified_at = now();
-                }
                 $aceptada = $esInvitacion;
                 $user->save();
+
+                // El enlace llegó a su correo: el correo queda verificado. Verified se emite solo si no
+                // lo estaba, para que la activación automática de la organización corra una sola vez.
+                if (! $user->hasVerifiedEmail() && $user->markEmailAsVerified()) {
+                    event(new Verified($user));
+                }
 
                 if ($recienAceptada) {
                     Auditar::registrar('usuario.invitacion_aceptada', $user, ['invitacion_aceptada_at' => null], [
