@@ -17,7 +17,7 @@ class VerificacionSinBloqueosTest extends TestCase
 {
     use CreaEscenarios, RefreshDatabase;
 
-    private const MIGRACION = '2026_12_01_000001_marcar_correos_existentes_como_verificados.php';
+    private const MIGRACION = '2026_12_01_000002_marcar_correos_existentes_como_verificados.php';
 
     public function test_el_usuario_exige_verificar_correo(): void
     {
