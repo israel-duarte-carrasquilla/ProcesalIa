@@ -156,6 +156,16 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 9. Encienda los interruptores: `RECOLECCION_ACTIVA=true` y `FUENTES_AVISOS_ACTIVOS=true` en `.env`, y luego `/usr/local/bin/php ~/procesalia/artisan config:cache` (sin él, la configuración cacheada sigue con los valores viejos). Un incidente que siga abierto al encender los avisos se avisa con las reglas normales; los ya cerrados no envían correo.
 10. Vigile `/plataforma/recolector` durante 2 días hábiles (novedades pendientes o agotadas, incidentes, trabajos fallidos, la verificación de las 09:50, el resumen diario por correo, la confirmación continua y los lotes de seguimiento; sección 8.3).
 
+### 7.2 Despliegue del Plan 2c (estados por juzgado), en este orden
+
+1. Respaldo: `bash ~/procesalia/scripts/respaldar-bd.sh`.
+2. `/usr/local/bin/php -m` debe listar `pcntl`, `iconv` y `zlib` (smalot/pdfparser necesita las dos últimas).
+3. En `.env`: mantener `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false`, `DB_QUEUE_RETRY_AFTER=360`, `CPNU_PAUSA_MS=5000`; borrar `RECOLECCION_CRON` y `BARRIDO_SEGUNDOS_POR_CASO`; agregar `CONFIRMACION_CADA_DIAS=1` y `CONFIRMACION_SEGUNDOS_POR_CASO=20`.
+4. `bash ~/procesalia/scripts/desplegar.sh main`: corre 5 migraciones nuevas (`2026_12_02_000001`, `2026_12_03_000001` a `000004`).
+5. Crear en Spaceship `procesalia-prioritaria` y `procesalia-estados` (líneas de la sección 8) **antes** de validar: la validación encola lotes.
+6. Validación (Tarea 7 del plan): `php artisan procesalia:aprender-despachos`; luego `php artisan procesalia:corrida-estados --inline`. Con las colas vacías, comparar en `/plataforma/recolector` (corridas, por revisar, directorio) y en `estado_filas` contra la CPNU.
+7. Solo con el OK del dueño: interruptores en `true`, `config:cache`, y vigilar dos días hábiles.
+
 ## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
 **El hosting ejecuta los crons cada 5 minutos como mínimo** (verificado 2026-11-25: una programación `* * * * *` queda en el crontab como `0,5,10,…` y la herramienta la marca `drifted`). Por eso:

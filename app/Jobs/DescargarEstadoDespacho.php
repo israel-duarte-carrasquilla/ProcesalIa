@@ -56,9 +56,6 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
     /** Días hábiles anteriores al de la corrida en que también se busca (estados tardíos). */
     public const DIAS_ANTERIORES = 2;
 
-    /** Días hábiles sin estado leído tras los que el prefijo se considera viejo. */
-    public const DIAS_PREFIJO_VIEJO = DespachoPortal::DIAS_PREFIJO_VENCIDO;
-
     public int $timeout = 120;
 
     public int $tries = 1;
@@ -195,7 +192,7 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
         $this->sumar('casosPrioritaria', $prioritaria);
 
         // Un prefijo que dejó de servir da cero resultados en silencio: si el último estado leído
-        // es de hace más de DIAS_PREFIJO_VIEJO días hábiles (o nunca), sus casos van también
+        // es de hace más de DespachoPortal::DIAS_PREFIJO_VENCIDO días hábiles (o nunca), sus casos van también
         // por radicado.
         $viejo = ! $sinFormato && ! $problema && $this->prefijoViejo($juzgado);
         if ($viejo) {

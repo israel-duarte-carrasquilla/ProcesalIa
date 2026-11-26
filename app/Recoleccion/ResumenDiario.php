@@ -33,8 +33,15 @@ final class ResumenDiario
     /** Hora del último resumen enviado: los trabajos fallidos se cuentan desde ella. */
     public const CLAVE_ULTIMO_ENVIO = 'resumen-diario:ultimo-envio';
 
-    /** Colas cuyos trabajos fallidos se cuentan. */
-    public const COLAS = ['recoleccion', 'prioritaria', 'estados'];
+    /** Colas cuyos trabajos fallidos se cuentan (los nombres configurables salen de config/fuentes.php). */
+    public static function colas(): array
+    {
+        return [
+            (string) config('fuentes.recoleccion.cola', 'recoleccion'),
+            \App\Jobs\RecolectarLote::COLA_PRIORITARIA,
+            (string) config('fuentes.estados.cola', 'estados'),
+        ];
+    }
 
     public function __construct(
         private readonly HorarioComunicaciones $horario = new HorarioComunicaciones,
@@ -104,7 +111,7 @@ final class ResumenDiario
         $verificacion = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
         $fallidos = DB::connection(config('queue.failed.database'))
             ->table((string) config('queue.failed.table', 'failed_jobs'))
-            ->whereIn('queue', self::COLAS)
+            ->whereIn('queue', self::colas())
             ->where('failed_at', '>', $fallidosDesde ?? now()->subDay())
             ->count();
 

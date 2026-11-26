@@ -13,6 +13,7 @@ final class FichaCaso
         'cpnu_fijacion' => 'Fijación en CPNU',
         'portal_estado' => 'Estado del portal',
         'propia' => 'Propia',
+        'estado_pdf' => 'Estado leído (PDF)',
     ];
 
     private const CONFIANZAS = [
