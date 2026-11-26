@@ -26,7 +26,14 @@
                     <tbody>
                         @foreach ($organizaciones as $org)
                             <tr class="border-b">
-                                <td class="p-3">{{ $org->nombre }}</td>
+                                <td class="p-3">
+                                    {{ $org->nombre }}
+                                    @if ($id = $org->identificacionFacturacion())
+                                        <span class="block text-xs text-gray-600">{{ $id }}</span>
+                                    @else
+                                        <span class="block text-xs text-amber-700">Sin datos de facturación</span>
+                                    @endif
+                                </td>
                                 <td class="p-3">{{ $org->origen }}</td>
                                 <td class="p-3">{{ $org->estado->value }}</td>
                                 <td class="p-3">
@@ -45,6 +52,7 @@
                                             </form>
                                         @endif
                                     @endforeach
+                                    <a href="{{ route('plataforma.organizaciones.edit', $org) }}" class="underline">Editar</a>
                                 </td>
                             </tr>
                         @endforeach
