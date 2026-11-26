@@ -4,6 +4,7 @@ namespace App\Recoleccion;
 
 use App\Jobs\RecolectarLote;
 use App\Models\Revision;
+use App\Models\Seguimiento;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\Log;
  *   una consulta correcta (el mínimo, entre fuentes, de su última revisión ok/sin_cambios; los
  *   nunca consultados van primero). No se omite por lotes pendientes (es la garantía del día).
  *   La corrida de cada hora no corre en la hora de las 08:00 (routes/console.php).
- * - 09:00: verificar() cuenta, por fuente, los casos sin revisión correcta desde las 08:00. Si
+ * - 09:00: verificar() cuenta, por fuente, los casos sin revisión correcta desde las 08:00
+ *   (solo los seguidos desde antes de las 08:00, ver casosActivosDesde()). Si
  *   falta alguno, o si los casos no caben en una hora con el ritmo actual, deja un `critical`
  *   en el log, solo con conteos. El resultado queda en la caché para /plataforma/recolector.
  *
@@ -112,6 +114,27 @@ final class BarridoMatutino
     }
 
     /**
+     * Casos con un seguimiento activo hoy que ya existía a las 08:00 y no cambió después (un
+     * seguimiento creado o reactivado después de las 08:00 no estaba en el barrido). Un cambio
+     * de alias después de las 08:00 también lo deja fuera ese día, salvo que otra organización
+     * siga el caso desde antes.
+     *
+     * @return list<int>
+     */
+    private function casosActivosDesde(Carbon $desde): array
+    {
+        return Seguimiento::sinAislamiento()
+            ->activoHoy()
+            ->where('created_at', '<=', $desde)
+            ->where('updated_at', '<=', $desde)
+            ->distinct()
+            ->orderBy('caso_id')
+            ->pluck('caso_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
      * Verificación de las 09:00: casos sin revisión correcta por fuente desde las 08:00 (Bogotá).
      *
      * @return array<string, mixed>
@@ -119,7 +142,7 @@ final class BarridoMatutino
     public function verificar(): array
     {
         $desde = self::inicioDeHoy();
-        $ids = $this->planificador->casosConSeguimientoActivo();
+        $ids = $this->casosActivosDesde($desde);
         $consultados = [];
         foreach (ReconciliadorCaso::FUENTES as $fuente) {
             $consultados[$fuente] = 0;

@@ -167,12 +167,13 @@ class BarridoMatutinoTest extends TestCase
     public function test_verificacion_con_el_barrido_completo(): void
     {
         Log::spy();
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
         foreach ([self::R1, self::R2] as $r) {
             $caso = $this->caso($r);
             $this->revision($caso, 'cpnu', $this->bogota('2026-11-26 08:05'));
             $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:06'), 'sin_cambios');
         }
+        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
 
         $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
 
@@ -189,10 +190,11 @@ class BarridoMatutinoTest extends TestCase
     public function test_verificacion_con_el_barrido_incompleto_deja_un_critical_solo_con_conteos(): void
     {
         Log::spy();
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
         $a = $this->caso(self::R1);
         $b = $this->caso(self::R2);
         $c = $this->caso(self::R3);
+        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
         foreach ([$a, $b, $c] as $caso) {
             $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:10'));
         }
@@ -220,12 +222,13 @@ class BarridoMatutinoTest extends TestCase
     {
         Log::spy();
         config(['fuentes.barrido.segundos_por_caso' => 1800]); // caben 2 casos por hora
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
         foreach ([self::R1, self::R2, self::R3] as $r) {
             $caso = $this->caso($r);
             $this->revision($caso, 'cpnu', $this->bogota('2026-11-26 08:05'));
             $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:06'));
         }
+        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
 
         $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
 
@@ -234,6 +237,25 @@ class BarridoMatutinoTest extends TestCase
         $this->assertSame(2, $res['capacidad']);
         $this->assertTrue($res['excede_capacidad']);
         Log::shouldHaveReceived('critical')->once()->withArgs(fn ($msg, $ctx = []) => ($ctx['excede_capacidad'] ?? null) === true && ($ctx['capacidad'] ?? null) === 2);
+    }
+
+    public function test_la_verificacion_no_cuenta_casos_activados_despues_de_las_8(): void
+    {
+        Log::spy();
+        Carbon::setTestNow($this->bogota('2026-11-26 07:00'));
+        $a = $this->caso(self::R1);
+        Carbon::setTestNow($this->bogota('2026-11-26 08:30'));
+        $this->caso(self::R2); // empezó a seguirse durante el barrido: no estaba en él
+        $this->revision($a, 'cpnu', $this->bogota('2026-11-26 08:05'));
+        $this->revision($a, 'portal', $this->bogota('2026-11-26 08:06'));
+        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+
+        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
+
+        Log::shouldNotHaveReceived('critical');
+        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
+        $this->assertSame(1, $res['casos']);
+        $this->assertTrue($res['a_tiempo']);
     }
 
     public function test_capacidad_con_el_ritmo_de_produccion(): void
