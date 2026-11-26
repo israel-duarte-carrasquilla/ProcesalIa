@@ -153,7 +153,9 @@ class PlanificadorRecoleccion
      * Recolecta un lote. Una fuente bloqueada (incidente abierto o enfriamiento de CPNU) no
      * consume el lote: se corren las demás y los casos quedan en un lote de seguimiento solo
      * con esa fuente, que espera a que venza el enfriamiento (o ESPERA_INCIDENTE_MIN si hay
-     * incidente). Lo mismo para los casos que quedan sin CPNU por un límite a mitad del lote.
+     * incidente). Lo mismo para los casos que quedan sin CPNU por un límite a mitad del lote, y
+ * para una falla de la búsqueda de CPNU por la fuente en sí (502, timeout, red) antes de que el
+ * monitor abra un incidente: ni ese caso ni los siguientes le piden más a CPNU en el lote.
      *
      * $seguimiento: el lote es de seguimiento; se saltan las fuentes que el caso ya consultó
      * bien desde $origen (por ejemplo, en la corrida de cada hora).
@@ -171,12 +173,14 @@ class PlanificadorRecoleccion
         $sanas = array_values(array_diff($pedidas, array_keys($bloqueos)));
 
         $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get();
-        $pendientes = array_fill_keys(array_keys($bloqueos), []);
+        /** @var array<string, array<int, true>> $pendientes fuente => casos para el seguimiento */
+        $pendientes = [];
         foreach ($casos as $caso) {
-            $necesita = $seguimiento ? $this->sinConsultarDesde($caso->id, $pedidas, $origen) : $pedidas;
+            $id = (int) $caso->id;
+            $necesita = $seguimiento ? $this->sinConsultarDesde($id, $pedidas, $origen) : $pedidas;
             foreach (array_keys($bloqueos) as $f) {
                 if (in_array($f, $necesita, true)) {
-                    $pendientes[$f][] = (int) $caso->id;
+                    $pendientes[$f][$id] = true;
                 }
             }
             $deCaso = array_values(array_intersect($sanas, $necesita));
@@ -193,14 +197,23 @@ class PlanificadorRecoleccion
             }
             $out['recolectados']++;
             if (in_array('cpnu', $deCaso, true) && self::quedoLimitado($r)) {
-                $pendientes['cpnu'][] = (int) $caso->id;
+                $pendientes['cpnu'][$id] = true;
                 $bloqueos['cpnu'] ??= LimiteCpnu::hasta() ?? now()->addMinutes(max(1, (int) config('fuentes.cpnu.enfriamiento_min', 15)));
+            }
+            // Falla de la fuente sin incidente aún (502, timeout, red): no se le pide nada más en
+            // este lote; este caso y los siguientes van al seguimiento en ESPERA_INCIDENTE_MIN.
+            foreach (array_keys($r->fuentesConFalla) as $f) {
+                if (in_array($f, $sanas, true) && ! isset($bloqueos[$f])) {
+                    $pendientes[$f][$id] = true;
+                    $bloqueos[$f] = now()->addMinutes(self::ESPERA_INCIDENTE_MIN);
+                    $sanas = array_values(array_diff($sanas, [$f]));
+                }
             }
         }
 
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
-                $this->despacharSeguimiento($ids, $fuente, $bloqueos[$fuente], $origen);
+                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen);
             }
         }
 

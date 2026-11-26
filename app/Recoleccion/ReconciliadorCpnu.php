@@ -62,6 +62,9 @@ final class ReconciliadorCpnu
             $e->tipo === ErrorFuente::LIMITADO
                 ? self::limitado($r, $radicado, $e)
                 : $r->error('cpnu', $e->tipo, "{$radicado}: {$e->getMessage()}");
+            if ($e->esFallaDeFuente()) {
+                $r->fuentesConFalla['cpnu'] = true;
+            }
 
             return;
         }

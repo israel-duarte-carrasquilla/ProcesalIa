@@ -37,6 +37,14 @@ final class ResultadoRecoleccion
     /** @var list<string> radicados completos sin procesos en CPNU (se siguen solo por el portal) */
     public array $soloPortal = [];
 
+    /**
+     * Fuentes cuya búsqueda falló por la fuente en sí (ErrorFuente::esFallaDeFuente()): el lote
+     * no les pide nada más y deja los casos en un seguimiento.
+     *
+     * @var array<string, true>
+     */
+    public array $fuentesConFalla = [];
+
     public function error(string $fuente, string $tipo, string $mensaje): void
     {
         $this->errores[$fuente][] = ['tipo' => $tipo, 'mensaje' => $mensaje];

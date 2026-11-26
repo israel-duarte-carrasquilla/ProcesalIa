@@ -273,4 +273,79 @@ class SeguimientoLotesTest extends TestCase
         $this->assertSame(0, $planificador->lotesPendientes());
         $this->assertSame(1, $planificador->seguimientosPendientes());
     }
+
+    // ------------------------------------------------------------------ falla de la fuente sin incidente
+
+    public function test_un_502_a_mitad_del_lote_reencola_el_caso_fallido_y_los_siguientes(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $c = $this->caso(self::R3);
+        $this->cpnu->procesos[self::R2] = new ErrorFuente(ErrorFuente::HTTP, 'CPNU respondió HTTP 502', httpStatus: 502);
+
+        $this->correr(new RecolectarLote([$a->id, $b->id, $c->id], ['cpnu', 'portal']));
+
+        // C ya no se le pide a CPNU; el portal sigue para todos.
+        $this->assertSame(['buscar:'.self::R1, 'buscar:'.self::R2], $this->cpnu->llamadas);
+        $this->assertSame(3, Revision::where('fuente', 'portal')->count());
+        $revB = Revision::where('caso_id', $b->id)->where('fuente', 'cpnu')->sole();
+        $this->assertSame('error', $revB->resultado);
+        $this->assertSame('http', $revB->error_tipo);
+        $this->assertFalse(Revision::where('caso_id', $c->id)->where('fuente', 'cpnu')->exists());
+
+        $seg = $this->seguimientos();
+        $this->assertCount(1, $seg);
+        $this->assertSame([$b->id, $c->id], $seg[0]->casoIds);
+        $this->assertSame(['cpnu'], $seg[0]->fuentes);
+        $this->assertTrue(now()->addMinutes(10)->equalTo($seg[0]->delay));
+    }
+
+    public function test_un_timeout_tambien_reencola_el_caso_fallido_y_los_siguientes(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $this->cpnu->procesos[self::R1] = new ErrorFuente(ErrorFuente::RED, 'No se pudo conectar con CPNU: cURL error 28: Operation timed out');
+
+        $this->correr(new RecolectarLote([$a->id, $b->id], ['cpnu', 'portal']));
+
+        $this->assertSame(['buscar:'.self::R1], $this->cpnu->llamadas);
+        $this->assertSame('red', Revision::where('caso_id', $a->id)->where('fuente', 'cpnu')->sole()->error_tipo);
+        $seg = $this->seguimientos();
+        $this->assertCount(1, $seg);
+        $this->assertSame([$a->id, $b->id], $seg[0]->casoIds);
+        $this->assertTrue(now()->addMinutes(10)->equalTo($seg[0]->delay));
+    }
+
+    public function test_un_error_4xx_no_es_falla_de_la_fuente(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $this->cpnu->procesos[self::R1] = new ErrorFuente(ErrorFuente::HTTP, 'CPNU respondió HTTP 400', httpStatus: 400);
+
+        $this->correr(new RecolectarLote([$a->id, $b->id], ['cpnu', 'portal']));
+
+        $this->assertSame(['buscar:'.self::R1, 'buscar:'.self::R2], $this->cpnu->llamadas);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_un_502_cerca_de_las_6_horas_abandona_con_revision_omitido(): void
+    {
+        Queue::fake();
+        Exceptions::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $origen = now()->subHours(6)->addMinutes(5)->getTimestamp();
+        $this->cpnu->procesos[self::R1] = new ErrorFuente(ErrorFuente::HTTP, 'CPNU respondió HTTP 502', httpStatus: 502);
+
+        $this->correr(new RecolectarLote([$a->id, $b->id], ['cpnu'], $origen, now()->getTimestamp()));
+
+        Queue::assertNothingPushed();
+        Exceptions::assertReported(fn (SeguimientoAgotado $e) => $e->fuente === 'cpnu' && $e->casos === 2);
+        $this->assertSame(['buscar:'.self::R1], $this->cpnu->llamadas);
+        $this->assertSame(['http', 'omitido'], Revision::where('caso_id', $a->id)->orderBy('id')->pluck('error_tipo')->all());
+        $this->assertSame(['omitido'], Revision::where('caso_id', $b->id)->pluck('error_tipo')->all());
+    }
 }
