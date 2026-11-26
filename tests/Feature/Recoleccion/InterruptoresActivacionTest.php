@@ -3,6 +3,8 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\ClienteCpnu;
+use App\Fuentes\Portal\ClientePortal;
 use App\Jobs\RecolectarLote;
 use App\Models\IncidenteFuente;
 use App\Notifications\FuenteCaida;
@@ -29,14 +31,18 @@ class InterruptoresActivacionTest extends TestCase
 
     public function test_la_recoleccion_programada_solo_corre_con_el_interruptor(): void
     {
-        $evento = collect($this->app->make(Schedule::class)->events())
-            ->first(fn ($e) => str_contains((string) $e->command, 'procesalia:recolectar'));
+        $eventos = collect($this->app->make(Schedule::class)->events())->filter(fn ($e) => str_contains((string) $e->command, 'procesalia:corrida-estados')
+            || str_contains((string) $e->command, 'procesalia:confirmar-casos') || str_contains((string) $e->command, 'procesalia:verificar-barrido'));
+        $this->assertCount(4, $eventos);
+        $confirmar = $eventos->first(fn ($e) => str_contains((string) $e->command, 'procesalia:confirmar-casos'));
 
         config(['fuentes.recoleccion.activa' => false]);
-        $this->assertFalse($evento->filtersPass($this->app));
+        foreach ($eventos as $e) {
+            $this->assertFalse($e->filtersPass($this->app));
+        }
 
         config(['fuentes.recoleccion.activa' => true]);
-        $this->assertTrue($evento->filtersPass($this->app));
+        $this->assertTrue($confirmar->filtersPass($this->app));
     }
 
     public function test_recolectar_manual_funciona_con_el_interruptor_apagado(): void
@@ -44,8 +50,8 @@ class InterruptoresActivacionTest extends TestCase
         config(['fuentes.recoleccion.activa' => false]);
         $org = $this->organizacionActiva();
         $this->seguir($org, $this->usuarioDe($org, Rol::AdminOrganizacion), '05001310300120240000100');
-        $this->app->instance(\App\Fuentes\Cpnu\ClienteCpnu::class, new CpnuFalso);
-        $this->app->instance(\App\Fuentes\Portal\ClientePortal::class, new PortalFalso);
+        $this->app->instance(ClienteCpnu::class, new CpnuFalso);
+        $this->app->instance(ClientePortal::class, new PortalFalso);
 
         $this->artisan('procesalia:recolectar', ['radicado' => '05001310300120240000100'])
             ->expectsOutputToContain('Caso 050013103001202400001')

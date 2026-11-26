@@ -21,7 +21,7 @@
                 </div>
             </section>
 
-            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
+            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'confirmacion' => $confirmacion, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
 
             @include('plataforma.recolector.revisiones', ['revisiones' => $revisiones])
             @include('plataforma.recolector.incidentes', ['incidentes' => $incidentes, 'zona' => $zona])

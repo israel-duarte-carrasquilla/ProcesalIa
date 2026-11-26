@@ -6,11 +6,12 @@ use App\Models\EstadoFuente;
 use App\Models\IncidenteFuente;
 use App\Models\Revision;
 use App\Recoleccion\BarridoMatutino;
+use App\Recoleccion\ConfirmacionContinua;
 use App\Recoleccion\DespachadorNovedades;
+use App\Recoleccion\EstadosDelDia;
 use App\Recoleccion\MonitorDisponibilidad;
 use App\Recoleccion\PlanificadorRecoleccion;
 use Carbon\CarbonInterface;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -46,6 +47,7 @@ final class LectorRecolector
             'seguimientos' => $this->seguimientos(),
             'fallidos' => $this->fallidos(),
             'barrido' => $this->barrido(),
+            'confirmacion' => $this->confirmacion(),
         ];
     }
 
@@ -85,32 +87,54 @@ final class LectorRecolector
     }
 
     /**
-     * Último barrido matutino (BarridoMatutino::verificar(), guardado en la caché): solo conteos.
+     * Última verificación de las 09:00 (BarridoMatutino::verificar(), en la caché): solo conteos.
      *
      * @return array<string, mixed>|null
      */
     private function barrido(): ?array
     {
         $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
-        $despacho = Cache::get(BarridoMatutino::CLAVE_DESPACHO);
-        if (! is_array($res)) {
-            return is_array($despacho) ? ['despacho' => $despacho, 'verificado' => false] : null;
+        if (! is_array($res) || ! isset($res['cubiertos_por_estado'])) {
+            return null;
         }
-        $fuentes = array_map(fn (string $f) => [
-            'nombre' => MonitorDisponibilidad::nombre($f),
-            'consultados' => (int) ($res['consultados'][$f] ?? 0),
-            'casos' => (int) ($res['casos'] ?? 0),
-        ], MonitorDisponibilidad::FUENTES);
+        $nombres = [
+            EstadosDelDia::LEIDO => 'Estado leído', EstadosDelDia::SIN_ESTADO => 'Sin estado',
+            EstadosDelDia::PREFIJO_VIEJO => 'Prefijo sin resultados', EstadosDelDia::SIN_FORMATO => 'Sin formato',
+            EstadosDelDia::FALLIDO => 'Fallidos', BarridoMatutino::SIN_CONSULTAR => 'Sin consultar', BarridoMatutino::SIN_PREFIJO => 'Sin prefijo',
+        ];
 
         return [
-            'verificado' => true,
             'fecha' => Carbon::createFromFormat('Y-m-d', (string) $res['fecha'])->format('d/m/Y'),
             'a_tiempo' => (bool) $res['a_tiempo'],
-            'fuentes' => $fuentes,
-            'capacidad' => (int) ($res['capacidad'] ?? 0),
-            'minutos_estimados' => (int) ($res['minutos_estimados'] ?? 0),
-            'excede_capacidad' => (bool) ($res['excede_capacidad'] ?? false),
-            'despacho' => is_array($despacho) ? $despacho : null,
+            'casos' => (int) $res['casos'],
+            'por_estado' => (int) $res['cubiertos_por_estado'],
+            'por_radicado' => (int) $res['cubiertos_por_radicado'],
+            'sin_revisar' => (int) $res['sin_revisar'],
+            'juzgados' => array_map(fn (string $k) => ['nombre' => $nombres[$k], 'total' => (int) ($res['juzgados'][$k] ?? 0)], array_keys($nombres)),
+        ];
+    }
+
+    /**
+     * Último lote de la confirmación continua (ConfirmacionContinua::despachar(), en la caché).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function confirmacion(): ?array
+    {
+        $res = Cache::get(ConfirmacionContinua::CLAVE_RESULTADO);
+        if (! is_array($res)) {
+            return null;
+        }
+
+        return [
+            'despachado_at' => Carbon::parse((string) $res['despachado_at']),
+            'habil' => (bool) $res['habil'],
+            'casos' => (int) $res['casos'],
+            'necesarios' => (int) $res['necesarios'],
+            'capacidad' => (int) $res['capacidad'],
+            'encolados' => (int) $res['encolados'],
+            'deficit' => (int) $res['deficit'],
+            'segundos_por_caso' => (float) $res['segundos_por_caso'],
         ];
     }
 

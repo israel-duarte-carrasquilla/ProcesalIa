@@ -1,12 +1,10 @@
-{{-- Barrido matutino, lotes de seguimiento y trabajos fallidos. Solo conteos y horas: nunca payloads ni radicados. --}}
+{{-- Verificación de las 09:00, confirmación continua, lotes de seguimiento y trabajos fallidos. Solo conteos y horas: nunca payloads ni radicados. --}}
 @php($F = \App\Presentacion\FichaCaso::class)
 <section class="grid grid-cols-1 sm:grid-cols-3 gap-6">
     <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm">
-        <h3 class="font-semibold text-gray-800">Barrido matutino</h3>
+        <h3 class="font-semibold text-gray-800">Verificación de las 09:00</h3>
         @if ($barrido === null)
-            <p class="mt-2 text-gray-500">Sin barrido registrado</p>
-        @elseif (! $barrido['verificado'])
-            <p class="mt-2">Encolado el {{ $F::fechaHora(\Illuminate\Support\Carbon::parse($barrido['despacho']['despachado_at']), $zona) }}: {{ $barrido['despacho']['casos'] }} casos en {{ $barrido['despacho']['lotes'] }} lotes. Se verifica a las 09:00.</p>
+            <p class="mt-2 text-gray-500">Sin verificación registrada</p>
         @else
             <p class="mt-2">
                 {{ $barrido['fecha'] }}:
@@ -16,13 +14,21 @@
                     <strong class="text-red-700">Tarde</strong>
                 @endif
             </p>
+            <p class="mt-1">Casos cubiertos: {{ $barrido['por_estado'] + $barrido['por_radicado'] }} de {{ $barrido['casos'] }} (por estado: {{ $barrido['por_estado'] }}; por radicado: {{ $barrido['por_radicado'] }})</p>
+            <p class="{{ $barrido['sin_revisar'] > 0 ? 'text-red-700' : '' }}">Sin revisar: {{ $barrido['sin_revisar'] }}</p>
             <dl class="mt-2 space-y-0.5">
-                @foreach ($barrido['fuentes'] as $f)
-                    <div class="{{ $f['consultados'] < $f['casos'] ? 'text-red-700' : '' }}"><dt class="inline">{{ $f['nombre'] }}:</dt> <dd class="inline">{{ $f['consultados'] }} de {{ $f['casos'] }} casos consultados</dd></div>
+                @foreach ($barrido['juzgados'] as $j)
+                    <div><dt class="inline">{{ $j['nombre'] }}:</dt> <dd class="inline">{{ $j['total'] }}</dd></div>
                 @endforeach
             </dl>
-            @if ($barrido['excede_capacidad'])
-                <p class="mt-2 text-amber-800">Los casos no caben en una hora con el ritmo actual (capacidad estimada: {{ $barrido['capacidad'] }} casos; se estiman {{ $barrido['minutos_estimados'] }} min).</p>
+        @endif
+        <h3 class="mt-4 font-semibold text-gray-800">Confirmación continua</h3>
+        @if ($confirmacion === null)
+            <p class="mt-2 text-gray-500">Sin confirmación registrada</p>
+        @else
+            <p class="mt-2">{{ $F::fechaHora($confirmacion['despachado_at'], $zona) }} ({{ $confirmacion['habil'] ? 'día hábil' : 'verificación 1 a 1' }}): {{ $confirmacion['encolados'] }} de {{ $confirmacion['necesarios'] }} casos por hora ({{ $confirmacion['casos'] }} activos; {{ $confirmacion['segundos_por_caso'] }} s por caso).</p>
+            @if ($confirmacion['deficit'] > 0)
+                <p class="mt-1 text-amber-800">Capacidad insuficiente: faltan {{ $confirmacion['deficit'] }} casos por hora (capacidad: {{ $confirmacion['capacidad'] }}). No todos los casos se confirman cada día.</p>
             @endif
         @endif
     </div>

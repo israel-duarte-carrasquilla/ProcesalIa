@@ -2,7 +2,7 @@
 
 namespace App\Recoleccion;
 
-use App\Jobs\RecolectarLote;
+use App\Models\Caso;
 use App\Models\Revision;
 use App\Models\Seguimiento;
 use Illuminate\Support\Carbon;
@@ -10,114 +10,55 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Barrido matutino (requisito del dueño): todos los casos con seguimiento activo se consultan
- * en ambas fuentes entre las 08:00 y las 09:00 de Bogotá, todos los días.
+ * Verificación de las 09:00 de los días hábiles (requisito del dueño: todos los casos revisados
+ * entre las 08:00 y las 09:00). Desde el Plan 2c (Task 5) no hay barrido de todos los casos a las
+ * 08:00: lo cubren las corridas de estados de las 07, 08 y 09 (routes/console.php), por juzgado.
  *
- * - 08:00: despachar() encola lotes con todos los casos, primero los que llevan más tiempo sin
- *   una consulta correcta (el mínimo, entre fuentes, de su última revisión ok/sin_cambios; los
- *   nunca consultados van primero). No se omite por lotes pendientes (es la garantía del día).
- *   La corrida de cada hora no corre en la hora de las 08:00 (routes/console.php).
- * - 09:00: verificar() cuenta, por fuente, los casos sin revisión correcta desde las 08:00
- *   (solo los seguidos desde antes de las 08:00, ver casosActivosDesde()). Si
- *   falta alguno, o si los casos no caben en una hora con el ritmo actual, deja un `critical`
- *   en el log, solo con conteos. El resultado queda en la caché para /plataforma/recolector.
+ * verificar() cuenta, desde las 07:00 de Bogotá:
+ * - por juzgado (pendientes() del directorio), su resultado del día (EstadosDelDia): estado leído,
+ *   sin estado, prefijo sin resultados, sin formato, fallido; o sin consultar (ninguna corrida
+ *   hoy) y sin prefijo;
+ * - cubierto por estado: todas las instancias seguidas del caso están en juzgados con estado leído
+ *   o sin estado (y ningún radicado del caso queda sin despacho);
+ * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios, de CPNU o del
+ *   portal) desde las 07:00;
+ * - sin revisar: los demás. Si hay alguno, `critical` en el log, solo con conteos.
  *
- * Capacidad (docs/runbook.md §8.1): casos por hora = 3600 / segundos por caso, con un solo
- * worker de recolección (el cron usa flock -n: nunca hay dos).
+ * Solo cuenta los casos seguidos desde antes de las 07:00 (casosActivosDesde()). El resultado
+ * queda en la caché (CLAVE_RESULTADO) para /plataforma/recolector.
  */
 final class BarridoMatutino
 {
     public const ZONA = 'America/Bogota';
 
-    public const HORA = 8;
-
-    public const CLAVE_DESPACHO = 'barrido-matutino:despacho';
+    /** Hora (Bogotá) desde la que se cuentan las revisiones: la primera corrida de estados. */
+    public const HORA_DESDE = 7;
 
     public const CLAVE_RESULTADO = 'barrido-matutino:resultado';
 
-    public function __construct(private readonly PlanificadorRecoleccion $planificador) {}
+    /** Juzgado con prefijo sin resultado de ninguna corrida hoy. */
+    public const SIN_CONSULTAR = 'sin_consultar';
 
-    /** La hora del barrido (08:00-08:59 en Bogotá): la corrida de cada hora no corre. */
-    public static function enHoraDelBarrido(): bool
-    {
-        return now()->setTimezone(self::ZONA)->hour === self::HORA;
-    }
+    /** Juzgado sin prefijo en el directorio: sus casos van por radicado. */
+    public const SIN_PREFIJO = 'sin_prefijo';
 
-    /** 08:00 de Bogotá del día en curso (en Bogotá), en UTC. */
+    public const RESULTADOS = [
+        EstadosDelDia::LEIDO, EstadosDelDia::SIN_ESTADO, EstadosDelDia::PREFIJO_VIEJO, EstadosDelDia::SIN_FORMATO,
+        EstadosDelDia::FALLIDO, self::SIN_CONSULTAR, self::SIN_PREFIJO,
+    ];
+
+    public function __construct(private readonly DirectorioDespachos $directorio) {}
+
+    /** 07:00 de Bogotá del día en curso (en Bogotá), en UTC. */
     public static function inicioDeHoy(): Carbon
     {
-        return now()->setTimezone(self::ZONA)->startOfDay()->setHour(self::HORA)->utc();
-    }
-
-    public static function segundosPorCaso(): float
-    {
-        return max(0.1, (float) config('fuentes.barrido.segundos_por_caso', 10));
-    }
-
-    /** Casos que caben en 60 min con un worker. */
-    public static function capacidadPorHora(): int
-    {
-        return (int) floor(3600 / self::segundosPorCaso());
-    }
-
-    public static function minutosEstimados(int $casos): int
-    {
-        return (int) round($casos * self::segundosPorCaso() / 60);
-    }
-
-    /** Encola el barrido. Devuelve cuántos lotes encoló. */
-    public function despachar(): int
-    {
-        $ids = $this->casosOrdenados();
-        $tamano = max(1, (int) config('fuentes.recoleccion.lote', 10));
-        $lotes = array_chunk($ids, $tamano);
-        foreach ($lotes as $lote) {
-            RecolectarLote::dispatch($lote, ReconciliadorCaso::FUENTES);
-        }
-        Cache::forever(self::CLAVE_DESPACHO, [
-            'fecha' => now()->setTimezone(self::ZONA)->format('Y-m-d'),
-            'despachado_at' => now()->toIso8601String(),
-            'casos' => count($ids),
-            'lotes' => count($lotes),
-        ]);
-        Log::info('Barrido matutino encolado.', ['casos' => count($ids), 'lotes' => count($lotes)]);
-
-        return count($lotes);
+        return now()->setTimezone(self::ZONA)->startOfDay()->setHour(self::HORA_DESDE)->utc();
     }
 
     /**
-     * Casos con seguimiento activo, primero los que llevan más tiempo sin consulta correcta.
-     *
-     * @return list<int>
-     */
-    public function casosOrdenados(): array
-    {
-        $ids = $this->planificador->casosConSeguimientoActivo();
-        $ultimas = [];
-        foreach (array_chunk($ids, 500) as $parte) {
-            Revision::query()->toBase()
-                ->whereIn('caso_id', $parte)
-                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
-                ->whereIn('resultado', ['ok', 'sin_cambios'])
-                ->groupBy('caso_id', 'fuente')
-                ->selectRaw('caso_id, fuente, max(inicio) as ultima')
-                ->get()
-                ->each(function ($f) use (&$ultimas) {
-                    $ultimas[(int) $f->caso_id][$f->fuente] = Carbon::parse($f->ultima)->getTimestamp();
-                });
-        }
-        // Una fuente nunca consultada cuenta como 0 (lo más antiguo).
-        $clave = fn (int $id) => min(array_map(fn (string $f) => $ultimas[$id][$f] ?? 0, ReconciliadorCaso::FUENTES));
-        usort($ids, fn (int $a, int $b) => [$clave($a), $a] <=> [$clave($b), $b]);
-
-        return $ids;
-    }
-
-    /**
-     * Casos con un seguimiento activo hoy que ya existía a las 08:00 y no cambió después (un
-     * seguimiento creado o reactivado después de las 08:00 no estaba en el barrido). Un cambio
-     * de alias después de las 08:00 también lo deja fuera ese día, salvo que otra organización
-     * siga el caso desde antes.
+     * Casos con un seguimiento activo hoy que ya existía a las 07:00 y no cambió después (uno
+     * creado o reactivado después no estaba en las corridas). Un cambio de alias después de las
+     * 07:00 también lo deja fuera ese día, salvo que otra organización siga el caso desde antes.
      *
      * @return list<int>
      */
@@ -134,51 +75,79 @@ final class BarridoMatutino
             ->all();
     }
 
-    /**
-     * Verificación de las 09:00: casos sin revisión correcta por fuente desde las 08:00 (Bogotá).
-     *
-     * @return array<string, mixed>
-     */
+    /** @return array<string, mixed> */
     public function verificar(): array
     {
         $desde = self::inicioDeHoy();
+        $fecha = $desde->copy()->setTimezone(self::ZONA)->format('Y-m-d');
         $ids = $this->casosActivosDesde($desde);
-        $consultados = [];
-        foreach (ReconciliadorCaso::FUENTES as $fuente) {
-            $consultados[$fuente] = 0;
-            foreach (array_chunk($ids, 500) as $parte) {
-                $consultados[$fuente] += Revision::query()
-                    ->whereIn('caso_id', $parte)->where('fuente', $fuente)
-                    ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
-                    ->distinct()->count('caso_id');
+
+        $juzgados = array_fill_keys(self::RESULTADOS, 0);
+        $porJuzgado = [];
+        $cubre = [];
+        foreach ($this->directorio->pendientes() as $d) {
+            $r = $d->tienePrefijo() ? (EstadosDelDia::de($fecha, (int) $d->portal->id) ?? self::SIN_CONSULTAR) : self::SIN_PREFIJO;
+            $juzgados[$r]++;
+            if ($d->portal !== null) {
+                $porJuzgado[(int) $d->portal->id] = $r;
+            }
+            $cubre[$d->despacho_nombre] = in_array($r, EstadosDelDia::CUBREN, true);
+        }
+        ksort($porJuzgado);
+
+        /** @var array<int, bool> $porEstado caso => todos sus juzgados lo cubren */
+        $porEstado = [];
+        foreach ($this->directorio->casosPorDespacho() as $nombre => $casos) {
+            foreach ($casos as $caso) {
+                $porEstado[$caso] = ($porEstado[$caso] ?? true) && ($cubre[$nombre] ?? false);
             }
         }
-        $faltan = array_map(fn (int $n) => count($ids) - $n, $consultados);
-        $capacidad = self::capacidadPorHora();
+        $bases = $this->directorio->radicadosSinDespacho()->map(fn (string $r) => substr($r, 0, 21))->unique()->all();
+        $conRadicadoSinDespacho = $bases === [] ? [] : array_flip(
+            Caso::whereIn('radicado_base', $bases)->pluck('id')->map(fn ($id) => (int) $id)->all()
+        );
+
+        $cubiertosPorEstado = 0;
+        $resto = [];
+        foreach ($ids as $id) {
+            if (($porEstado[$id] ?? false) && ! isset($conRadicadoSinDespacho[$id])) {
+                $cubiertosPorEstado++;
+            } else {
+                $resto[] = $id;
+            }
+        }
+        $porRadicado = 0;
+        foreach (array_chunk($resto, 500) as $parte) {
+            $porRadicado += Revision::query()->whereIn('caso_id', $parte)
+                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
+                ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
+                ->distinct()->count('caso_id');
+        }
+        $sinRevisar = count($resto) - $porRadicado;
 
         $res = [
-            'fecha' => $desde->copy()->setTimezone(self::ZONA)->format('Y-m-d'),
+            'fecha' => $fecha,
             'desde' => $desde->toIso8601String(),
             'verificado_at' => now()->toIso8601String(),
             'casos' => count($ids),
-            'consultados' => $consultados,
-            'faltan' => $faltan,
-            'a_tiempo' => array_sum($faltan) === 0,
-            'capacidad' => $capacidad,
-            'minutos_estimados' => self::minutosEstimados(count($ids)),
-            'excede_capacidad' => count($ids) > $capacidad,
+            'cubiertos_por_estado' => $cubiertosPorEstado,
+            'cubiertos_por_radicado' => $porRadicado,
+            'sin_revisar' => $sinRevisar,
+            'a_tiempo' => $sinRevisar === 0,
+            'juzgados' => $juzgados,
+            'por_juzgado' => $porJuzgado,
         ];
         Cache::forever(self::CLAVE_RESULTADO, $res);
 
-        if (! $res['a_tiempo'] || $res['excede_capacidad']) {
-            // Solo conteos: nunca radicados ni ids de casos.
-            Log::critical('Barrido matutino: casos sin consultar a las 09:00 (Bogotá) o fuera de capacidad.', [
-                'fecha' => $res['fecha'],
-                'casos' => $res['casos'],
-                'faltan' => $faltan,
-                'capacidad' => $capacidad,
-                'minutos_estimados' => $res['minutos_estimados'],
-                'excede_capacidad' => $res['excede_capacidad'],
+        if ($sinRevisar > 0) {
+            // Solo conteos: nunca radicados, ids de casos ni nombres de juzgados.
+            Log::critical('Verificación de las 09:00 (Bogotá): casos sin revisar desde las 07:00.', [
+                'fecha' => $fecha,
+                'casos' => count($ids),
+                'cubiertos_por_estado' => $cubiertosPorEstado,
+                'cubiertos_por_radicado' => $porRadicado,
+                'sin_revisar' => $sinRevisar,
+                'juzgados' => $juzgados,
             ]);
         }
 

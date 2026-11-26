@@ -27,7 +27,7 @@ use Throwable;
  * - Lock por caso ("recolectar-caso:{id}", 600 s): si otra corrida lo tiene, el caso se salta
  *   sin error; así dos corridas simultáneas no duplican filas ni eventos.
  * - Los lotes van a su propia cola (config fuentes.recoleccion.cola) para no frenar el correo.
- * - La corrida programada no encola si aún hay lotes de la anterior en la cola (atraso).
+ * - La recolección de todos los casos (manual) no encola si aún hay lotes en la cola (atraso).
  * - La recolección completa tras un incidente tiene antirrebote de ANTIRREBOTE_SEGUNDOS por fuente.
  * - Un lote no se consume por una fuente bloqueada: deja un lote de seguimiento (recolectarLote()).
  */
@@ -69,7 +69,8 @@ class PlanificadorRecoleccion
     }
 
     /**
-     * Corrida programada: no encola nada si quedan lotes pendientes (o en curso) de la anterior.
+     * Todos los casos (uso manual: `procesalia:recolectar` sin radicado; desde el Plan 2c ya no hay
+     * recolección completa programada). No encola nada si quedan lotes pendientes (o en curso).
      *
      * @param  list<string>  $fuentes
      */
@@ -77,7 +78,7 @@ class PlanificadorRecoleccion
     {
         $pendientes = $this->lotesPendientes();
         if ($pendientes > 0) {
-            Log::warning('Recolección programada omitida: quedan lotes pendientes de la corrida anterior.', ['pendientes' => $pendientes]);
+            Log::warning('Recolección de todos los casos omitida: quedan lotes pendientes de la corrida anterior.', ['pendientes' => $pendientes]);
 
             return 0;
         }

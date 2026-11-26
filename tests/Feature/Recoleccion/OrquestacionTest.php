@@ -243,18 +243,6 @@ class OrquestacionTest extends TestCase
         Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$b->id]);
     }
 
-    public function test_la_recoleccion_corre_en_fin_de_semana(): void
-    {
-        Queue::fake();
-        $this->caso();
-        Carbon::setTestNow(Carbon::parse('2026-11-28 03:00', 'America/Bogota')->utc());
-
-        $this->assertTrue($this->programado('procesalia:recolectar')->isDue($this->app));
-        $this->artisan('procesalia:recolectar')->assertSuccessful();
-
-        Queue::assertPushed(RecolectarLote::class, 1);
-    }
-
     public function test_recolectar_con_fuente_encola_solo_esa(): void
     {
         Queue::fake();
@@ -339,12 +327,13 @@ class OrquestacionTest extends TestCase
         $this->assertSame('* * * * *', $verificar->expression);
         $this->assertTrue($verificar->withoutOverlapping);
         $this->assertSame(2, $verificar->expiresAt);
-        $this->assertSame(10, $this->programado('procesalia:recolectar')->expiresAt);
         $this->assertSame(5, $this->programado('procesalia:despachar-novedades')->expiresAt);
 
-        $recolectar = $this->programado('procesalia:recolectar');
-        $this->assertSame('0 * * * *', $recolectar->expression);
-        $this->assertTrue($recolectar->withoutOverlapping);
+        // Plan 2c: la recolección completa de cada hora se reemplazó por la confirmación continua.
+        $confirmar = $this->programado('procesalia:confirmar-casos');
+        $this->assertSame('30 * * * *', $confirmar->expression);
+        $this->assertTrue($confirmar->withoutOverlapping);
+        $this->assertSame(10, $confirmar->expiresAt);
 
         $despachar = $this->programado('procesalia:despachar-novedades');
         $this->assertSame('* * * * *', $despachar->expression);
