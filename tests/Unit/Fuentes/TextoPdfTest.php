@@ -74,17 +74,137 @@ class TextoPdfTest extends TestCase
 
     public function test_pdf_demasiado_grande_lanza_error_fuente_sin_parsear(): void
     {
+        $this->assertErrorFormato(fn () => (new TextoPdf(maxBytes: 1000))->extraer($this->pdf()), 'tamaño');
+    }
+
+    public function test_limites_por_defecto(): void
+    {
+        $this->assertSame(5 * 1024 * 1024, TextoPdf::MAX_BYTES);
+        $this->assertSame(2 * 1024 * 1024, TextoPdf::MAX_BYTES_FLUJO);
+        $this->assertSame(8 * 1024 * 1024, TextoPdf::MAX_BYTES_DECODIFICADOS);
+        $this->assertSame(200, TextoPdf::MAX_FLUJOS);
+    }
+
+    public function test_pdf_de_mas_de_5_mb_se_rechaza(): void
+    {
+        $bytes = "%PDF-1.4\n".str_repeat('%', 5 * 1024 * 1024);
+
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($bytes), 'tamaño');
+    }
+
+    public function test_bomba_de_compresion_se_rechaza_rapido_y_con_poca_memoria(): void
+    {
+        // Flujo de ~50 KB que se infla a 50 MB, comprimido por trozos para no gastar memoria aquí.
+        $z = deflate_init(ZLIB_ENCODING_DEFLATE, ['level' => 9]);
+        $comprimido = '';
+        $trozo = str_repeat("\0", 1024 * 1024);
+        for ($i = 0; $i < 50; $i++) {
+            $comprimido .= deflate_add($z, $trozo, ZLIB_NO_FLUSH);
+        }
+        $comprimido .= deflate_add($z, '', ZLIB_FINISH);
+        unset($trozo);
+        $pdf = $this->pdfConFlujos([$comprimido]);
+        $this->assertLessThan(100 * 1024, strlen($pdf));
+
+        memory_reset_peak_usage();
+        $antes = memory_get_usage();
+        $inicio = microtime(true);
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($pdf), 'flujo');
+        $this->assertLessThan(64 * 1024 * 1024, memory_get_peak_usage() - $antes);
+        $this->assertLessThan(2.0, microtime(true) - $inicio);
+    }
+
+    public function test_flujo_de_mas_de_2_mb_decodificados_se_rechaza(): void
+    {
+        $pdf = $this->pdfConFlujos([gzcompress(str_repeat('A', 2 * 1024 * 1024 + 1))]);
+
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($pdf), 'flujo');
+    }
+
+    public function test_total_decodificado_de_mas_de_8_mb_se_rechaza(): void
+    {
+        $flujo = gzcompress(str_repeat('A', 1900 * 1024)); // cada uno bajo el tope por flujo
+        $pdf = $this->pdfConFlujos(array_fill(0, 5, $flujo));
+
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($pdf), 'total');
+    }
+
+    public function test_mas_de_200_flujos_se_rechaza(): void
+    {
+        $pdf = $this->pdfConFlujos(array_fill(0, 201, gzcompress('BT ET')));
+
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($pdf), 'flujos');
+    }
+
+    public function test_flujos_dentro_de_los_topes_se_leen(): void
+    {
+        $contenido = "BT /F1 9 Tf 40 800 Td (Hola Mundo) Tj ET\n".str_repeat("% relleno\n", 100000);
+        $pdf = $this->pdfConFlujos([gzcompress($contenido)]);
+
+        $this->assertStringContainsString('Hola Mundo', (new TextoPdf)->extraer($pdf));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function filtrosNoVerificables(): array
+    {
+        return [
+            'LZW' => ['/LZWDecode'],
+            'RunLength' => ['/RunLengthDecode'],
+            'Flate después de otro filtro' => ['[/ASCII85Decode /FlateDecode]'],
+            'filtro por referencia' => ['9 0 R'],
+        ];
+    }
+
+    #[DataProvider('filtrosNoVerificables')]
+    public function test_filtros_cuyo_tamano_no_se_puede_verificar_se_rechazan(string $filtro): void
+    {
+        $pdf = $this->pdfConFlujos(['xyz'], $filtro);
+
+        $this->assertErrorFormato(fn () => (new TextoPdf)->extraer($pdf), 'filtro');
+    }
+
+    private function assertErrorFormato(callable $f, string $enMensaje): void
+    {
         try {
-            (new TextoPdf(maxBytes: 1000))->extraer($this->pdf());
+            $f();
             $this->fail('Se esperaba ErrorFuente');
         } catch (ErrorFuente $e) {
             $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
-            $this->assertStringContainsString('tamaño', $e->getMessage());
+            $this->assertSame('portal', $e->fuente);
+            $this->assertStringContainsString($enMensaje, $e->getMessage());
         }
     }
 
-    public function test_el_limite_por_defecto_es_10_mb(): void
+    /**
+     * PDF mínimo de una página cuyo contenido son los flujos dados (ya codificados con $filtro).
+     *
+     * @param  list<string>  $flujos
+     */
+    private function pdfConFlujos(array $flujos, string $filtro = '/FlateDecode'): string
     {
-        $this->assertSame(10 * 1024 * 1024, TextoPdf::MAX_BYTES);
+        $n = count($flujos);
+        $refs = implode(' ', array_map(fn ($i) => (5 + $i).' 0 R', range(0, $n - 1)));
+        $objs = [
+            '<< /Type /Catalog /Pages 2 0 R >>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents [{$refs}] >>",
+            '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+        ];
+        foreach ($flujos as $f) {
+            $objs[] = '<< /Length '.strlen($f)." /Filter {$filtro} >>\nstream\n{$f}\nendstream";
+        }
+        $pdf = "%PDF-1.4\n";
+        $off = [];
+        foreach ($objs as $i => $o) {
+            $off[] = strlen($pdf);
+            $pdf .= ($i + 1)." 0 obj\n{$o}\nendobj\n";
+        }
+        $x = strlen($pdf);
+        $pdf .= "xref\n0 ".(count($objs) + 1)."\n0000000000 65535 f \n";
+        foreach ($off as $o) {
+            $pdf .= sprintf("%010d 00000 n \n", $o);
+        }
+
+        return $pdf."trailer\n<< /Size ".(count($objs) + 1)." /Root 1 0 R >>\nstartxref\n{$x}\n%%EOF\n";
     }
 }
