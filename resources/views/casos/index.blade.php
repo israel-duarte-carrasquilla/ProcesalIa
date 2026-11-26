@@ -1,3 +1,4 @@
+@php($zona = config('app.display_timezone'))
 <x-app-layout>
     <x-slot name="header">
         <h2 class="font-semibold text-xl text-gray-800 leading-tight">Casos</h2>
@@ -20,6 +21,8 @@
                             <th class="p-3">Radicado base</th>
                             <th class="p-3">Alias</th>
                             <th class="p-3">Desde</th>
+                            <th class="p-3">Última revisión</th>
+                            <th class="p-3">Última novedad</th>
                             <th class="p-3"></th>
                         </tr>
                     </thead>
@@ -29,10 +32,12 @@
                                 <td class="p-3">{{ $s->caso->radicado_base }}</td>
                                 <td class="p-3">{{ $s->alias }}</td>
                                 <td class="p-3">{{ $s->activo_desde->format('Y-m-d') }}</td>
+                                <td class="p-3">{{ \App\Presentacion\FichaCaso::fechaHora($s->caso->ultima_revision_at, $zona) }}</td>
+                                <td class="p-3">{{ \App\Presentacion\FichaCaso::fechaHora($s->caso->ultima_novedad_at, $zona) }}</td>
                                 <td class="p-3"><a class="underline" href="{{ route('casos.show', $s) }}">Ver</a></td>
                             </tr>
                         @empty
-                            <tr><td class="p-3" colspan="4">No hay casos para mostrar.</td></tr>
+                            <tr><td class="p-3" colspan="6">No hay casos para mostrar.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

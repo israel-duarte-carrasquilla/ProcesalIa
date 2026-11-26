@@ -184,6 +184,10 @@ class ReconciliadorCaso
             'error_tipo' => $tipo,
             'error_mensaje' => $mensajes === [] ? null : implode(' | ', $mensajes),
         ]);
+
+        if ($resultado !== 'error') {
+            $caso->marcarRevision($fuente, $inicio);
+        }
     }
 
     // ------------------------------------------------------------------ CPNU (ReconciliadorCpnu)
