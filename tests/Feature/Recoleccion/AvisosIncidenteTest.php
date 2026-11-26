@@ -318,6 +318,8 @@ class AvisosIncidenteTest extends TestCase
 
     public function test_la_recoleccion_completa_al_cerrar_no_se_repite_en_30_minutos(): void
     {
+        // El seguimiento se crea en la fecha simulada (ver MonitorDisponibilidadTest).
+        Carbon::setTestNow(Carbon::parse('2026-11-25 09:00', 'America/Bogota')->utc());
         $org = $this->organizacionActiva();
         $this->seguir($org, $this->usuarioDe($org, Rol::AdminOrganizacion), '05001310300120240000100');
 

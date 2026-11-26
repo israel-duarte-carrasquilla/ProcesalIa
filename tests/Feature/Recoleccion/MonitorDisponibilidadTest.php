@@ -145,6 +145,9 @@ class MonitorDisponibilidadTest extends TestCase
 
     public function test_al_cerrar_el_incidente_se_encola_recoleccion_completa_de_esa_fuente(): void
     {
+        // El seguimiento se crea en la fecha simulada: si se crea con el reloj real, después del
+        // 25-nov el caso aún no estaría activo en el escenario y no habría lotes que encolar.
+        Carbon::setTestNow(Carbon::parse('2026-11-25 09:00', 'America/Bogota')->utc());
         $org = $this->organizacionActiva();
         $admin = $this->usuarioDe($org, Rol::AdminOrganizacion);
         $this->seguir($org, $admin, '05001310300120240000100');
