@@ -147,9 +147,11 @@ final class RecalculadorFijacion
     }
 
     /**
-     * Vínculos alta de las actuaciones con un estado leído de su PDF (estado_leido_at y
-     * fecha_fijacion): los deja ResolverFilaEstado cuando CPNU confirma la fila. Su fecha es
-     * cierta (origen estado_pdf) y prevalece sobre la regla de fijación.
+     * Vínculos alta que dejó ResolverFilaEstado (origen estado_fila) al confirmar con CPNU una
+     * fila de un estado leído de su PDF. La fecha es la del estado de ESA fila
+     * (estado_filas.fecha_estado; un PDF puede traer varios estados), es cierta (origen
+     * estado_pdf) y prevalece sobre la regla de fijación. Los demás vínculos alta los sigue
+     * decidiendo el recálculo.
      *
      * @param  list<int>  $actuacionIds
      * @return array<int, list<array{publicacion_id: int, fecha: string, numero: ?string}>>
@@ -159,16 +161,17 @@ final class RecalculadorFijacion
         $out = [];
         DB::table('actuacion_publicacion')
             ->join('publicaciones', 'publicaciones.id', '=', 'actuacion_publicacion.publicacion_id')
+            ->join('estado_filas', 'estado_filas.id', '=', 'actuacion_publicacion.estado_fila_id')
             ->whereIn('actuacion_publicacion.actuacion_id', $actuacionIds)
             ->where('actuacion_publicacion.confianza', VinculadorPublicaciones::ALTA)
+            ->where('actuacion_publicacion.origen', ResolverFilaEstado::ORIGEN_VINCULO)
             ->whereNotNull('publicaciones.estado_leido_at')
-            ->whereNotNull('publicaciones.fecha_fijacion')
             ->orderBy('publicaciones.id')
-            ->get(['actuacion_publicacion.actuacion_id', 'publicaciones.id', 'publicaciones.fecha_fijacion', 'publicaciones.numero_estado'])
+            ->get(['actuacion_publicacion.actuacion_id', 'publicaciones.id', 'estado_filas.fecha_estado', 'publicaciones.numero_estado'])
             ->each(function ($v) use (&$out) {
                 $out[(int) $v->actuacion_id][] = [
                     'publicacion_id' => (int) $v->id,
-                    'fecha' => substr((string) $v->fecha_fijacion, 0, 10),
+                    'fecha' => substr((string) $v->fecha_estado, 0, 10),
                     'numero' => $v->numero_estado,
                 ];
             });
@@ -294,7 +297,7 @@ final class RecalculadorFijacion
     /**
      * Deja en actuacion_publicacion exactamente los vínculos calculados para las actuaciones de
      * la instancia: los del vinculador (alta|por_revisar), los del documento de CPNU (alta) y los
-     * alta a un estado leído de su PDF (no los calcula la regla: se conservan).
+     * de ResolverFilaEstado (origen estado_fila; no los calcula la regla: se conservan).
      *
      * @param  list<int>  $actuacionIds
      * @param  list<array{0:int,1:int,2:string}>  $vinculos
