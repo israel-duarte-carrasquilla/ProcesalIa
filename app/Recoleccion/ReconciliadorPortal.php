@@ -87,6 +87,7 @@ final class ReconciliadorPortal
         // 2. Escribir.
         $instancias = Instancia::where('caso_id', $caso->id)->get();
         $this->bandeja->transaccion(function () use ($caso, $radicado, $nuevas, $pdfs, $diferidas, $reintentos, $paraCaso, $instancias, $r, $cargaInicial) {
+            $vinculadas = false;
             foreach ($reintentos as $id => $url) {
                 Publicacion::whereKey($id)->update(array_filter([
                     'url_pdf' => $url,
@@ -103,8 +104,13 @@ final class ReconciliadorPortal
                 $instancia = $this->asignarInstancia($res->titulo.' '.$res->extracto, $instancias);
                 if ($this->vincularConCaso($pub->id, $caso->id, $instancia)) {
                     $r->nuevasPublicaciones++;
+                    $vinculadas = true;
                     $this->bandeja->encolar(new PublicacionNueva($pub->id, $caso->id, $cargaInicial));
                 }
+            }
+            // Fila nueva de caso_publicacion: casos.ultima_novedad_at, en la misma transacción.
+            if ($vinculadas) {
+                $caso->marcarNovedad(now());
             }
         });
     }

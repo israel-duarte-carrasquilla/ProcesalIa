@@ -12,6 +12,30 @@
             <div class="bg-white shadow-sm sm:rounded-lg p-6">
                 <p><strong>Alias:</strong> {{ $seguimiento->alias ?? '—' }}</p>
                 <p><strong>En seguimiento desde:</strong> {{ $seguimiento->activo_desde->format('Y-m-d') }}</p>
+                @php($zona = config('app.display_timezone'))
+                @php($caso = $seguimiento->caso)
+                <dl class="mt-2 text-sm space-y-0.5" data-fechas-caso>
+                    <div>
+                        <dt class="inline font-semibold">Última revisión:</dt>
+                        <dd class="inline">
+                            @if ($caso->ultima_revision_at)
+                                {{ \App\Presentacion\FichaCaso::fechaHora($caso->ultima_revision_at, $zona) }}
+                                <span class="text-gray-600">(@foreach (\App\Recoleccion\MonitorDisponibilidad::FUENTES as $fuente){{ \App\Recoleccion\MonitorDisponibilidad::nombre($fuente) }}: {{ \App\Presentacion\FichaCaso::fechaHora($caso->{'ultima_revision_'.$fuente.'_at'}, $zona) }}@if (! $loop->last) · @endif @endforeach)</span>
+                            @else
+                                Sin revisiones todavía
+                            @endif
+                        </dd>
+                    </div>
+                    <div>
+                        <dt class="inline font-semibold">Última novedad:</dt>
+                        <dd class="inline">{{ $caso->ultima_novedad_at ? \App\Presentacion\FichaCaso::fechaHora($caso->ultima_novedad_at, $zona) : 'Sin novedades todavía' }}</dd>
+                    </div>
+                    <div>
+                        {{-- Por seguimiento: solo el de la organización actual. --}}
+                        <dt class="inline font-semibold">Último aviso al cliente:</dt>
+                        <dd class="inline">{{ $seguimiento->ultima_novedad_reportada_at ? \App\Presentacion\FichaCaso::fechaHora($seguimiento->ultima_novedad_reportada_at, $zona) : 'Sin avisos enviados todavía' }}</dd>
+                    </div>
+                </dl>
                 <h3 class="mt-4 font-semibold">Radicados seguidos</h3>
                 <ul class="list-disc ml-6">
                     @foreach ($radicados as $r)
