@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Recoleccion\PlanificadorRecoleccion;
+use App\Recoleccion\ReconciliadorCaso;
 use DateTimeInterface;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -41,6 +42,11 @@ class RecolectarLote implements ShouldQueue
 
     public const HORAS_DE_ESPERA = 2;
 
+    /** Cola de los casos que aparecieron en un estado (Plan 2c); su worker es de la Task 4. */
+    public const COLA_PRIORITARIA = 'prioritaria';
+
+    public const NOMBRE_PRIORITARIA = 'RecolectarLote:prioritaria';
+
     public int $timeout = 300;
 
     public int $maxExceptions = 1;
@@ -57,6 +63,9 @@ class RecolectarLote implements ShouldQueue
     /** Timestamp desde el que corre un lote de seguimiento; null en los lotes normales. */
     public ?int $disponibleDesde = null;
 
+    /** Origen prioritaria: casos que aparecieron en un estado leído, en la cola 'prioritaria'. */
+    public bool $prioritaria = false;
+
     /**
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
@@ -71,6 +80,21 @@ class RecolectarLote implements ShouldQueue
         $this->onQueue((string) config('fuentes.recoleccion.cola', 'recoleccion'));
     }
 
+    /**
+     * Lote de origen prioritaria (casos que aparecieron en un estado), con ambas fuentes, en la
+     * cola 'prioritaria'.
+     *
+     * @param  list<int>  $casoIds
+     */
+    public static function prioritaria(array $casoIds): self
+    {
+        $lote = new self(array_values($casoIds), ReconciliadorCaso::FUENTES);
+        $lote->prioritaria = true;
+        $lote->onQueue(self::COLA_PRIORITARIA);
+
+        return $lote;
+    }
+
     public function esSeguimiento(): bool
     {
         return $this->disponibleDesde !== null;
@@ -78,6 +102,10 @@ class RecolectarLote implements ShouldQueue
 
     public function displayName(): string
     {
+        if ($this->prioritaria) {
+            return self::NOMBRE_PRIORITARIA;
+        }
+
         return $this->esSeguimiento() ? self::NOMBRE_SEGUIMIENTO.implode(',', $this->fuentes) : static::class;
     }
 

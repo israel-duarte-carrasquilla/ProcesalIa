@@ -142,6 +142,49 @@ final class DirectorioDespachos
     }
 
     /**
+     * Casos con instancias seguidas hoy en ese juzgado (nombre normalizado, como en pendientes()).
+     * Son los que se revisan por radicado cuando el juzgado no se puede cubrir por su estado.
+     *
+     * @return list<int> ids de casos, distintos y ordenados
+     */
+    public function casosDeDespacho(string $despachoNombre): array
+    {
+        return $this->casosPorDespacho()[DespachoPortal::normalizarNombre($despachoNombre)] ?? [];
+    }
+
+    /**
+     * Casos con instancias seguidas hoy, por juzgado (nombre normalizado). Una sola consulta.
+     *
+     * @return array<string, list<int>>
+     */
+    public function casosPorDespacho(): array
+    {
+        $out = [];
+        DB::table('instancias')
+            ->join('seguimiento_radicados', 'seguimiento_radicados.radicado', '=', 'instancias.radicado')
+            ->join('seguimientos', function ($j) {
+                $j->on('seguimientos.id', '=', 'seguimiento_radicados.seguimiento_id')
+                    ->on('seguimientos.caso_id', '=', 'instancias.caso_id');
+            })
+            ->whereIn('seguimientos.id', Seguimiento::sinAislamiento()->activoHoy()->select('id'))
+            ->whereNotNull('instancias.despacho_nombre')
+            ->distinct()
+            ->get(['instancias.caso_id', 'instancias.despacho_nombre'])
+            ->each(function ($f) use (&$out) {
+                $nombre = DespachoPortal::normalizarNombre($f->despacho_nombre);
+                if ($nombre !== '') {
+                    $out[$nombre][(int) $f->caso_id] = (int) $f->caso_id;
+                }
+            });
+
+        return array_map(function (array $ids) {
+            sort($ids);
+
+            return array_values($ids);
+        }, $out);
+    }
+
+    /**
      * Juzgados con casos seguidos y sin prefijo: se revisan por radicado.
      *
      * @return Collection<int, DespachoPendiente>
