@@ -45,4 +45,7 @@ Schedule::command('procesalia:confirmar-casos')->everyMinute()
     ->when($activa)
     ->when(fn () => FranjaProgramada::abrir('confirmar-casos', range(0, 23), 30))
     ->withoutOverlapping(10)->onOneServer();
+// Resumen diario a los superadministradores (verificación, capacidad, fallidos): idempotente por día,
+// sale dentro del horario de comunicaciones; solo con FUENTES_AVISOS_ACTIVOS (lo comprueba el comando).
+Schedule::command('procesalia:resumen-diario')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
 // Depuración diaria de revisiones y novedades despachadas, después del respaldo de las 08:30 UTC.
