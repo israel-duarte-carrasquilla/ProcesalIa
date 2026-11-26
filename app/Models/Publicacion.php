@@ -29,6 +29,8 @@ class Publicacion extends Model
         'url_pdf_intentado_at',
         'extracto',
         'vista_primera_vez_at',
+        'estado_incompleto',
+        'estado_leido_at',
     ];
 
     protected function casts(): array
@@ -38,6 +40,8 @@ class Publicacion extends Model
             'subida_at' => 'datetime',
             'vista_primera_vez_at' => 'datetime',
             'url_pdf_intentado_at' => 'datetime',
+            'estado_incompleto' => 'boolean',
+            'estado_leido_at' => 'datetime',
         ];
     }
 
