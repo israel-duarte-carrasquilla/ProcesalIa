@@ -98,8 +98,13 @@ final class ReconciliadorCpnu
 
         // 2. Escribir todo lo del radicado en una transacción.
         $this->bandeja->transaccion(function () use ($caso, $radicado, $planes, $r) {
+            $antes = $r->nuevasInstancias + $r->nuevasActuaciones;
             foreach ($planes as $plan) {
                 $this->aplicarPlan($caso, $radicado, $plan, $r);
+            }
+            // Instancia o actuación nueva: casos.ultima_novedad_at, en la misma transacción.
+            if ($r->nuevasInstancias + $r->nuevasActuaciones > $antes) {
+                $caso->marcarNovedad(now());
             }
         });
     }
