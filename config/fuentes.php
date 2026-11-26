@@ -67,6 +67,13 @@ return [
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
+    // Barrido matutino (08:00-09:00 Bogotá). Segundos por caso para estimar la capacidad (casos que
+    // caben en 60 min con un worker = 3600 / segundos_por_caso). Con CPNU_PAUSA_MS=2500 un caso
+    // toma unos 10 s (docs/runbook.md §8.1).
+    'barrido' => [
+        'segundos_por_caso' => (float) env('BARRIDO_SEGUNDOS_POR_CASO', 10),
+    ],
+
     'avisos' => [
         // Interruptor de los correos de caída/restablecimiento. Apagado: el monitor sigue
         // sondeando y abriendo/cerrando incidentes (historial), pero no envía ni marca avisos.
