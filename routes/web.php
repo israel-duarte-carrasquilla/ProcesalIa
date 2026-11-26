@@ -56,6 +56,7 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('usuarios
 });
 
 Route::middleware('auth')->get('/cuenta/estado', [CuentaController::class, 'estado'])->name('cuenta.estado');
+Route::middleware('auth')->post('/cuenta/facturacion', [CuentaController::class, 'facturacion'])->name('cuenta.facturacion');
 
 Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
     Route::get('/recolector', [RecolectorController::class, 'index'])->name('recolector');

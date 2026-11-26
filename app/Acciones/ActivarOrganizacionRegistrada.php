@@ -58,6 +58,17 @@ class ActivarOrganizacionRegistrada
         return true;
     }
 
+    /** Solo el administrador de una organización registrada y pendiente completa su facturación. */
+    public static function puedeCompletarFacturacion(?User $user): bool
+    {
+        $org = $user?->organizacion;
+
+        return $user?->rol === Rol::AdminOrganizacion
+            && $org !== null
+            && $org->origen === 'registro'
+            && $org->estado === EstadoOrganizacion::PendienteAprobacion;
+    }
+
     /** Registrada sola, pendiente y con la facturación mínima completa y válida. */
     public static function cumple(Organizacion $org): bool
     {
