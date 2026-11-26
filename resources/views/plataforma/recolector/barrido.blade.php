@@ -1,8 +1,8 @@
-{{-- Verificación de las 09:00, confirmación continua, lotes de seguimiento y trabajos fallidos. Solo conteos y horas: nunca payloads ni radicados. --}}
+{{-- Verificación 08:00–09:50, confirmación continua, lotes de seguimiento y trabajos fallidos. Solo conteos y horas: nunca payloads ni radicados. --}}
 @php($F = \App\Presentacion\FichaCaso::class)
 <section class="grid grid-cols-1 sm:grid-cols-3 gap-6">
     <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm">
-        <h3 class="font-semibold text-gray-800">Verificación de las 09:00</h3>
+        <h3 class="font-semibold text-gray-800">Verificación 08:00–09:50</h3>
         @if ($barrido === null)
             <p class="mt-2 text-gray-500">Sin verificación registrada</p>
         @else

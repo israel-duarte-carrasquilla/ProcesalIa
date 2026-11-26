@@ -3,6 +3,7 @@
 namespace App\Recoleccion;
 
 use App\Models\Caso;
+use App\Models\IncidenteFuente;
 use App\Models\Revision;
 use App\Models\Seguimiento;
 use Illuminate\Support\Carbon;
@@ -10,29 +11,32 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Verificación de las 09:00 de los días hábiles (requisito del dueño: todos los casos revisados
- * entre las 08:00 y las 09:00). Desde el Plan 2c (Task 5) no hay barrido de todos los casos a las
- * 08:00: lo cubren las corridas de estados de las 07, 08 y 09 (routes/console.php), por juzgado.
+ * Verificación de las 09:50 de los días hábiles (requisito del dueño: todos los casos revisados
+ * entre las 08:00 y las 09:00). Desde el Plan 2c no hay barrido de todos los casos a las 08:00: lo
+ * cubren las corridas de estados de las 08 y 09 (routes/console.php), por juzgado. Se verifica a
+ * las 09:50 para ver también la corrida de las 09:00 y sus lotes por radicado.
  *
- * verificar() cuenta, desde las 07:00 de Bogotá:
- * - por juzgado (pendientes() del directorio), su resultado del día (EstadosDelDia): estado leído,
- *   sin estado, prefijo sin resultados, sin formato, fallido; o sin consultar (ninguna corrida
- *   hoy) y sin prefijo;
- * - cubierto por estado: todas las instancias seguidas del caso están en juzgados con estado leído
- *   o sin estado (y ningún radicado del caso queda sin despacho);
- * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios, de CPNU o del
- *   portal) desde las 07:00;
+ * verificar() cuenta, en la ventana 08:00-09:50 de Bogotá:
+ * - por juzgado (pendientes() del directorio), su resultado en la ventana (EstadosDelDia::enVentana):
+ *   estado leído, sin estado, prefijo sin resultados, sin formato, fallido; o sin consultar
+ *   (ninguna corrida registró nada en la ventana) y sin prefijo;
+ * - cubierto por estado: todas las instancias seguidas del caso están en juzgados cuyo estado se
+ *   leyó en la ventana (el caso aparece en él o, si no, consta que no tuvo providencia ese día) o
+ *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día);
+ *   y ningún radicado del caso queda sin despacho;
+ * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) en la ventana en
+ *   CPNU y en el portal, o solo en CPNU si el portal estuvo en incidente en la ventana;
  * - sin revisar: los demás. Si hay alguno, `critical` en el log, solo con conteos.
  *
- * Solo cuenta los casos seguidos desde antes de las 07:00 (casosActivosDesde()). El resultado
+ * Solo cuenta los casos seguidos desde antes de las 08:00 (casosActivosDesde()). El resultado
  * queda en la caché (CLAVE_RESULTADO) para /plataforma/recolector.
  */
 final class BarridoMatutino
 {
     public const ZONA = 'America/Bogota';
 
-    /** Hora (Bogotá) desde la que se cuentan las revisiones: la primera corrida de estados. */
-    public const HORA_DESDE = 7;
+    /** Ventana de la garantía (Bogotá): de las 08:00 a la hora de la verificación (09:50). */
+    public const HORA_DESDE = 8;
 
     public const CLAVE_RESULTADO = 'barrido-matutino:resultado';
 
@@ -49,16 +53,16 @@ final class BarridoMatutino
 
     public function __construct(private readonly DirectorioDespachos $directorio) {}
 
-    /** 07:00 de Bogotá del día en curso (en Bogotá), en UTC. */
+    /** 08:00 de Bogotá del día en curso (en Bogotá), en UTC. */
     public static function inicioDeHoy(): Carbon
     {
         return now()->setTimezone(self::ZONA)->startOfDay()->setHour(self::HORA_DESDE)->utc();
     }
 
     /**
-     * Casos con un seguimiento activo hoy que ya existía a las 07:00 y no cambió después (uno
+     * Casos con un seguimiento activo hoy que ya existía a las 08:00 y no cambió después (uno
      * creado o reactivado después no estaba en las corridas). Un cambio de alias después de las
-     * 07:00 también lo deja fuera ese día, salvo que otra organización siga el caso desde antes.
+     * 08:00 también lo deja fuera ese día, salvo que otra organización siga el caso desde antes.
      *
      * @return list<int>
      */
@@ -79,6 +83,7 @@ final class BarridoMatutino
     public function verificar(): array
     {
         $desde = self::inicioDeHoy();
+        $hasta = now();
         $fecha = $desde->copy()->setTimezone(self::ZONA)->format('Y-m-d');
         $ids = $this->casosActivosDesde($desde);
 
@@ -86,7 +91,7 @@ final class BarridoMatutino
         $porJuzgado = [];
         $cubre = [];
         foreach ($this->directorio->pendientes() as $d) {
-            $r = $d->tienePrefijo() ? (EstadosDelDia::de($fecha, (int) $d->portal->id) ?? self::SIN_CONSULTAR) : self::SIN_PREFIJO;
+            $r = $d->tienePrefijo() ? (EstadosDelDia::enVentana($fecha, (int) $d->portal->id, $desde, $hasta) ?? self::SIN_CONSULTAR) : self::SIN_PREFIJO;
             $juzgados[$r]++;
             if ($d->portal !== null) {
                 $porJuzgado[(int) $d->portal->id] = $r;
@@ -116,18 +121,14 @@ final class BarridoMatutino
                 $resto[] = $id;
             }
         }
-        $porRadicado = 0;
-        foreach (array_chunk($resto, 500) as $parte) {
-            $porRadicado += Revision::query()->whereIn('caso_id', $parte)
-                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
-                ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
-                ->distinct()->count('caso_id');
-        }
+        $porRadicado = $this->revisadosPorRadicado($resto, $desde, $hasta);
         $sinRevisar = count($resto) - $porRadicado;
 
         $res = [
             'fecha' => $fecha,
             'desde' => $desde->toIso8601String(),
+            'ventana_desde' => $desde->copy()->setTimezone(self::ZONA)->format('H:i'),
+            'ventana_hasta' => $hasta->copy()->setTimezone(self::ZONA)->format('H:i'),
             'verificado_at' => now()->toIso8601String(),
             'casos' => count($ids),
             'cubiertos_por_estado' => $cubiertosPorEstado,
@@ -141,7 +142,7 @@ final class BarridoMatutino
 
         if ($sinRevisar > 0) {
             // Solo conteos: nunca radicados, ids de casos ni nombres de juzgados.
-            Log::critical('Verificación de las 09:00 (Bogotá): casos sin revisar desde las 07:00.', [
+            Log::critical('Verificación de las 09:50 (Bogotá): casos sin revisar entre las 08:00 y las 09:50.', [
                 'fecha' => $fecha,
                 'casos' => count($ids),
                 'cubiertos_por_estado' => $cubiertosPorEstado,
@@ -152,5 +153,35 @@ final class BarridoMatutino
         }
 
         return $res;
+    }
+
+    /**
+     * Casos de $ids con una revisión por radicado correcta en la ventana: CPNU y portal (ok o
+     * sin_cambios), o solo CPNU si el portal estuvo en incidente en algún momento de la ventana.
+     *
+     * @param  list<int>  $ids
+     */
+    private function revisadosPorRadicado(array $ids, Carbon $desde, Carbon $hasta): int
+    {
+        $portalCaido = IncidenteFuente::where('fuente', 'portal')->where('inicio_at', '<=', $hasta)
+            ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $desde))->exists();
+        $n = 0;
+        foreach (array_chunk($ids, 500) as $parte) {
+            $fuentes = [];
+            Revision::query()->toBase()->whereIn('caso_id', $parte)
+                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
+                ->whereIn('resultado', ['ok', 'sin_cambios'])->whereBetween('inicio', [$desde, $hasta])
+                ->distinct()->get(['caso_id', 'fuente'])
+                ->each(function ($f) use (&$fuentes) {
+                    $fuentes[(int) $f->caso_id][$f->fuente] = true;
+                });
+            foreach ($fuentes as $deCaso) {
+                if (isset($deCaso['cpnu']) && (isset($deCaso['portal']) || $portalCaido)) {
+                    $n++;
+                }
+            }
+        }
+
+        return $n;
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Recoleccion;
 
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -9,8 +10,8 @@ use Illuminate\Support\Facades\Cache;
  * verificación de las 09:00 (BarridoMatutino). Lo registra DescargarEstadoDespacho en la caché,
  * por día de la corrida y juzgado (despachos_portal.id): solo un código, nunca nombres.
  *
- * LEIDO se conserva el resto del día (las corridas siguientes solo buscan estados nuevos); los
- * demás los reemplaza la corrida siguiente.
+ * Cada registro guarda la hora: la verificación de las 09:50 solo cuenta lo registrado en su
+ * ventana (08:00-09:50). La hora del último LEIDO se conserva aunque una corrida posterior falle.
  */
 final class EstadosDelDia
 {
@@ -34,20 +35,50 @@ final class EstadosDelDia
 
     private const TTL_HORAS = 72;
 
+    /**
+     * Registra el resultado de una corrida, con la hora. Guarda además la hora del último LEIDO:
+     * una corrida posterior que falla no borra que el estado ya se leyó.
+     */
     public static function registrar(string $dia, int $despachoPortalId, string $resultado): void
     {
         $clave = self::clave($dia, $despachoPortalId);
-        if ($resultado !== self::LEIDO && Cache::get($clave) === self::LEIDO) {
-            return;
-        }
-        Cache::put($clave, $resultado, now()->addHours(self::TTL_HORAS));
+        $antes = self::fila($clave);
+        $ahora = now()->getTimestamp();
+        Cache::put($clave, [
+            'r' => $resultado,
+            'at' => $ahora,
+            'leido_at' => $resultado === self::LEIDO ? $ahora : ($antes['leido_at'] ?? null),
+        ], now()->addHours(self::TTL_HORAS));
     }
 
+    /** Último resultado del día (cualquier hora). */
     public static function de(string $dia, int $despachoPortalId): ?string
     {
-        $r = Cache::get(self::clave($dia, $despachoPortalId));
+        return self::fila(self::clave($dia, $despachoPortalId))['r'] ?? null;
+    }
 
-        return is_string($r) ? $r : null;
+    /**
+     * Resultado del día dentro de la ventana [$desde, $hasta]: LEIDO si se leyó un estado en la
+     * ventana (aunque una corrida posterior fallara); si no, el último resultado si cae en la
+     * ventana; null si ninguna corrida del día registró nada en ella.
+     */
+    public static function enVentana(string $dia, int $despachoPortalId, CarbonInterface $desde, CarbonInterface $hasta): ?string
+    {
+        $f = self::fila(self::clave($dia, $despachoPortalId));
+        $en = fn ($ts) => is_int($ts) && $ts >= $desde->getTimestamp() && $ts <= $hasta->getTimestamp();
+        if ($en($f['leido_at'] ?? null)) {
+            return self::LEIDO;
+        }
+
+        return $en($f['at'] ?? null) ? ($f['r'] ?? null) : null;
+    }
+
+    /** @return array{r?: string, at?: int, leido_at?: ?int} */
+    private static function fila(string $clave): array
+    {
+        $f = Cache::get($clave);
+
+        return is_array($f) ? $f : [];
     }
 
     private static function clave(string $dia, int $despachoPortalId): string

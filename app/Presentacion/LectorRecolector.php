@@ -87,7 +87,7 @@ final class LectorRecolector
     }
 
     /**
-     * Última verificación de las 09:00 (BarridoMatutino::verificar(), en la caché): solo conteos.
+     * Última verificación 08:00–09:50 (BarridoMatutino::verificar(), en la caché): solo conteos.
      *
      * @return array<string, mixed>|null
      */

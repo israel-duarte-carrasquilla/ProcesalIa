@@ -85,12 +85,12 @@ class RecolectorBarridoYSeguimientosTest extends TestCase
         $this->verificacion();
 
         $this->ver()->assertOk()
-            ->assertSeeInOrder(['Verificación de las 09:00', '26/11/2026', 'Tarde'])
+            ->assertSeeInOrder(['Verificación 08:00–09:50', '26/11/2026', 'Tarde'])
             ->assertSeeInOrder(['Casos cubiertos', '160 de 167', 'por estado: 150', 'por radicado: 10', 'Sin revisar: 7'])
             ->assertSeeInOrder(['Estado leído', '20', 'Sin estado', '5', 'Sin formato', '2', 'Fallidos', '1', 'Sin prefijo', '3']);
 
         $this->verificacion(['cubiertos_por_radicado' => 17, 'sin_revisar' => 0, 'a_tiempo' => true]);
-        $this->ver()->assertOk()->assertSeeInOrder(['Verificación de las 09:00', '26/11/2026', 'A tiempo']);
+        $this->ver()->assertOk()->assertSeeInOrder(['Verificación 08:00–09:50', '26/11/2026', 'A tiempo']);
     }
 
     public function test_confirmacion_continua_con_deficit_de_capacidad(): void
