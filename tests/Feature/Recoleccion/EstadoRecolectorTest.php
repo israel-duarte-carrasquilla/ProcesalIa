@@ -181,7 +181,8 @@ class EstadoRecolectorTest extends TestCase
             ->assertDontSee(substr(self::RADICADO, 0, 21))
             ->assertDontSee('Organizacion Secreta De Prueba')
             ->assertDontSee('PARTE FICTICIA SECRETA')
-            ->assertDontSee('JUZGADO FICTICIO')
+            // El nombre del juzgado es público: sale solo en el directorio (sin prefijo), nunca con radicados ni conteos por juzgado.
+            ->assertSeeInOrder(['Juzgados por atender', 'JUZGADO FICTICIO', 'Sin prefijo'])
             ->assertDontSee($admin->email)
             ->assertViewMissing('casos');
     }

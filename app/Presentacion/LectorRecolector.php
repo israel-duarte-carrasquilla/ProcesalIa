@@ -29,6 +29,7 @@ final class LectorRecolector
     public function __construct(
         private readonly DespachadorNovedades $novedades,
         private readonly PlanificadorRecoleccion $planificador,
+        private readonly LectorEstadosRecolector $estados,
     ) {}
 
     /** @return array<string, mixed> */
@@ -40,7 +41,7 @@ final class LectorRecolector
                 ->select(['id', 'fuente', 'inicio_at', 'fin_at', 'duracion_segundos', 'aviso_caida_at', 'usuarios_avisados',
                     'aviso_restablecimiento_at', 'usuarios_avisados_restablecimiento', 'restablecimiento_omitido', 'ultimo_http_status'])
                 ->orderByDesc('inicio_at')->orderByDesc('id')
-                ->paginate(self::INCIDENTES_POR_PAGINA),
+                ->paginate(self::INCIDENTES_POR_PAGINA)->withQueryString(),
             'revisiones' => $this->revisionesUltimas24h(),
             'novedades' => ['pendientes' => $this->novedades->pendientes(), 'agotadas' => $this->novedades->agotadas()],
             'lotesPendientes' => $this->planificador->lotesPendientes(),
@@ -48,7 +49,7 @@ final class LectorRecolector
             'fallidos' => $this->fallidos(),
             'barrido' => $this->barrido(),
             'confirmacion' => $this->confirmacion(),
-        ];
+        ] + $this->estados->resumen();
     }
 
     /**
