@@ -19,6 +19,8 @@ return new class extends Migration
             $table->foreignId('caso_id')->constrained('casos')->restrictOnDelete();
             $table->foreignId('instancia_id')->nullable()->constrained('instancias')->restrictOnDelete();
             $table->char('radicado', 23);
+            // Fecha del estado al que pertenece la fila (un PDF puede traer varios estados).
+            $table->date('fecha_estado');
             $table->date('fecha_auto')->nullable();
             $table->text('anotacion');
             $table->char('anotacion_hash', 40);

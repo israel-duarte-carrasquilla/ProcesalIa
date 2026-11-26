@@ -25,12 +25,27 @@ class DespachoPortal extends Model
         'ultimo_intento_at',
         'sin_formato',
         'sin_formato_desde',
+        'sin_formato_confirmado_at',
     ];
 
     /** Forma con que se guarda y se busca despacho_nombre: sin espacios al borde y colapsados. */
     public static function normalizarNombre(?string $nombre): string
     {
         return trim((string) preg_replace('/\s+/u', ' ', (string) $nombre));
+    }
+
+    /** Días que dura sin_formato sin una nueva falla de formato que lo confirme. */
+    public const SIN_FORMATO_DIAS = 7;
+
+    /**
+     * sin_formato y confirmado (por la última falla de formato, o desde que se marcó) en los
+     * últimos SIN_FORMATO_DIAS días. Vencido, el juzgado vuelve a tratarse como con formato.
+     */
+    public function sinFormatoVigente(): bool
+    {
+        $ultima = $this->sin_formato_confirmado_at ?? $this->sin_formato_desde;
+
+        return (bool) $this->sin_formato && ($ultima === null || $ultima->gt(now()->subDays(self::SIN_FORMATO_DIAS)));
     }
 
     protected function casts(): array
@@ -41,6 +56,7 @@ class DespachoPortal extends Model
             'ultimo_intento_at' => 'datetime',
             'sin_formato' => 'boolean',
             'sin_formato_desde' => 'datetime',
+            'sin_formato_confirmado_at' => 'datetime',
         ];
     }
 }

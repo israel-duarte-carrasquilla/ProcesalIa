@@ -28,6 +28,7 @@ class EstadoFila extends Model
         'caso_id',
         'instancia_id',
         'radicado',
+        'fecha_estado',
         'fecha_auto',
         'anotacion',
         'anotacion_hash',
@@ -43,6 +44,7 @@ class EstadoFila extends Model
     protected function casts(): array
     {
         return [
+            'fecha_estado' => 'date',
             'fecha_auto' => 'date',
             'confirmada_cpnu_at' => 'datetime',
         ];

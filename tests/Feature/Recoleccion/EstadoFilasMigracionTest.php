@@ -20,7 +20,7 @@ class EstadoFilasMigracionTest extends TestCase
     {
         return EstadoFila::create([
             'publicacion_id' => $p->id, 'caso_id' => $c->id, 'radicado' => '08001311000920260012300',
-            'fecha_auto' => '2026-11-25', 'anotacion' => $anotacion, 'anotacion_hash' => EstadoFila::hash($anotacion),
+            'fecha_auto' => '2026-11-25', 'fecha_estado' => '2026-11-26', 'anotacion' => $anotacion, 'anotacion_hash' => EstadoFila::hash($anotacion),
             'asignacion' => EstadoFila::AUTOMATICA,
         ]);
     }
@@ -45,12 +45,16 @@ class EstadoFilasMigracionTest extends TestCase
 
     public function test_se_puede_revertir_y_volver_a_migrar(): void
     {
-        Artisan::call('migrate:rollback', ['--step' => 2]);
+        Artisan::call('migrate:rollback', ['--step' => 4]);
         $this->assertFalse(Schema::hasTable('estado_filas'));
         $this->assertFalse(Schema::hasColumn('publicaciones', 'estado_incompleto'));
+        $this->assertFalse(Schema::hasColumn('actuacion_publicacion', 'origen'));
+        $this->assertFalse(Schema::hasColumn('despachos_portal', 'sin_formato_confirmado_at'));
 
         Artisan::call('migrate');
         $this->assertTrue(Schema::hasTable('estado_filas'));
         $this->assertTrue(Schema::hasColumn('publicaciones', 'estado_leido_at'));
+        $this->assertTrue(Schema::hasColumn('actuacion_publicacion', 'estado_fila_id'));
+        $this->assertTrue(Schema::hasColumn('despachos_portal', 'sin_formato_confirmado_at'));
     }
 }
