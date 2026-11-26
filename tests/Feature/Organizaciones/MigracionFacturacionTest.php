@@ -60,6 +60,9 @@ class MigracionFacturacionTest extends TestCase
             'Con DV' => '900123456-8',
             'Con puntos' => '800.197.268-4',
             'Sin guion' => ' 9001234568 ',
+            'Sin guion 2' => '900123455',
+            'DV incorrecto' => '900123456-7',
+            'Con puntos 2' => '900.123.456-8',
             'Espacio duro' => "\u{00A0}800197268-4\u{00A0}",
             'Sin DV' => '900123456',
             'Inválido' => '900-ABC',
@@ -73,7 +76,10 @@ class MigracionFacturacionTest extends TestCase
         $esperado = [
             'Con DV' => ['NIT', '900123456-8'],
             'Con puntos' => ['NIT', '800197268-4'],
-            'Sin guion' => ['NIT', '900123456-8'],
+            'Sin guion' => [null, '9001234568'],   // sin guion no se adivina el DV
+            'Sin guion 2' => [null, '900123455'],
+            'DV incorrecto' => [null, '900123456-7'],
+            'Con puntos 2' => ['NIT', '900123456-8'],
             'Espacio duro' => ['NIT', '800197268-4'],
             'Sin DV' => [null, '900123456'],   // no se adivina: queda para revisar
             'Inválido' => [null, '900-ABC'],
@@ -143,5 +149,14 @@ class MigracionFacturacionTest extends TestCase
         foreach (['numero_identificacion', 'tipo_identificacion', 'facturacion_nombre', 'contacto_facturacion_correo'] as $col) {
             $this->assertFalse(Schema::hasColumn('organizaciones', $col), $col);
         }
+    }
+
+    public function test_la_migracion_no_depende_del_dominio(): void
+    {
+        // La regla de NIT va congelada dentro de la migración: cambiar el dominio no debe alterarla.
+        $fuente = file_get_contents(database_path('migrations/'.self::ARCHIVO));
+
+        $this->assertStringNotContainsString('App\\Dominio', $fuente);
+        $this->assertStringNotContainsString('App\\Enums', $fuente);
     }
 }

@@ -17,11 +17,9 @@ class NumeroIdentificacionTest extends TestCase
         return [
             'NIT con puntos y DV' => [T::NIT, '800.197.268-4', '800197268-4'],
             'NIT con DV' => [T::NIT, '900123456-8', '900123456-8'],
-            'NIT sin guion: el último dígito es el DV' => [T::NIT, '9001234568', '900123456-8'],
-            'NIT sin guion con puntos' => [T::NIT, '9.001.234.568', '900123456-8'],
+            'NIT con puntos, espacios y DV' => [T::NIT, ' 900.123.456 -8', '900123456-8'],
             'NIT base de 8 dígitos' => [T::NIT, '12345678-8', '12345678-8'],
             'NIT base de 10 dígitos' => [T::NIT, '9001234567-0', '9001234567-0'],
-            'NIT de 11 dígitos sin guion' => [T::NIT, '90012345670', '9001234567-0'],
             'NIT con espacios alrededor e internos' => [T::NIT, ' 900 123 456 - 8 ', '900123456-8'],
             'NIT con espacio duro' => [T::NIT, $nbsp.'900123456'.$nbsp.'-8'.$nbsp, '900123456-8'],
             'CC con puntos' => [T::CC, '1.020.304.050', '1020304050'],
@@ -48,6 +46,9 @@ class NumeroIdentificacionTest extends TestCase
         return [
             'NIT 8 dígitos sin guion' => [T::NIT, '90012345'],
             'NIT 12 dígitos sin guion' => [T::NIT, '900123456789'],
+            'NIT sin guion aunque el último dígito cuadre' => [T::NIT, '9001234568'],
+            'NIT sin guion con puntos' => [T::NIT, '9.001.234.568'],
+            'NIT sin guion 900123455' => [T::NIT, '900123455'],
             'NIT base de 7 dígitos' => [T::NIT, '1234567-1'],
             'NIT base de 11 dígitos' => [T::NIT, '90012345678-1'],
             'NIT sin DV que no cuadra' => [T::NIT, '9001234567'],
@@ -85,13 +86,37 @@ class NumeroIdentificacionTest extends TestCase
         NumeroIdentificacion::normalizar($tipo, $entrada);
     }
 
-    public function test_mensaje_de_nit_sin_dv(): void
+    public static function nitsSinGuion(): array
+    {
+        return [['900123455'], ['9001234568'], ['9001234567'], ['900.123.456'], ['90012345670'], ['12345'], ['900123456789']];
+    }
+
+    #[DataProvider('nitsSinGuion')]
+    public function test_mensaje_de_nit_sin_guion(string $nit): void
     {
         try {
-            NumeroIdentificacion::normalizar(T::NIT, '9001234567');
-            $this->fail('Debía rechazar el NIT sin DV.');
+            NumeroIdentificacion::normalizar(T::NIT, $nit);
+            $this->fail("Debía rechazar {$nit}.");
         } catch (IdentificacionInvalida $e) {
-            $this->assertSame('Escribe el NIT con su dígito de verificación, por ejemplo 900123456-8.', $e->getMessage());
+            $this->assertSame(NumeroIdentificacion::MENSAJE_NIT_SIN_GUION, $e->getMessage());
+            $this->assertSame('Escribe el NIT con su dígito de verificación separado por guion, por ejemplo 900123456-8.', $e->getMessage());
+        }
+    }
+
+    public function test_ningun_nit_sin_guion_se_acepta(): void
+    {
+        mt_srand(20261126);
+        for ($i = 0; $i < 2000; $i++) {
+            $nit = (string) mt_rand(1, 9);
+            for ($n = mt_rand(9, 11) - 1; $n > 0; $n--) {
+                $nit .= mt_rand(0, 9);
+            }
+            try {
+                NumeroIdentificacion::normalizar(T::NIT, $nit);
+                $this->fail("Se aceptó el NIT sin guion {$nit}.");
+            } catch (IdentificacionInvalida $e) {
+                $this->assertSame(NumeroIdentificacion::MENSAJE_NIT_SIN_GUION, $e->getMessage());
+            }
         }
     }
 

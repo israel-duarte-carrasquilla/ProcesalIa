@@ -1,8 +1,5 @@
 <?php
 
-use App\Dominio\Identificacion\IdentificacionInvalida;
-use App\Dominio\Identificacion\NumeroIdentificacion;
-use App\Enums\TipoIdentificacion;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -62,13 +59,12 @@ return new class extends Migration
         DB::table(self::TABLA)->whereNull('tipo_identificacion')->whereNotNull('numero_identificacion')
             ->orderBy('id')->get(['id', 'numero_identificacion'])
             ->each(function ($fila) {
-                try {
-                    $normalizado = NumeroIdentificacion::normalizar(TipoIdentificacion::NIT, $fila->numero_identificacion);
-                } catch (IdentificacionInvalida) {
+                $normalizado = $this->nitConDvValido((string) $fila->numero_identificacion);
+                if ($normalizado === null) {
                     return; // Se deja el número tal cual y sin tipo: el índice pide revisarlo.
                 }
                 DB::table(self::TABLA)->where('id', $fila->id)
-                    ->update(['numero_identificacion' => $normalizado, 'tipo_identificacion' => TipoIdentificacion::NIT->value]);
+                    ->update(['numero_identificacion' => $normalizado, 'tipo_identificacion' => 'NIT']);
             });
         DB::table(self::TABLA)->whereNull('facturacion_nombre')->update(['facturacion_nombre' => DB::raw('nombre')]);
     }
@@ -87,6 +83,33 @@ return new class extends Migration
         if (Schema::hasColumn(self::TABLA, 'nit')) {
             Schema::table(self::TABLA, fn (Blueprint $t) => $t->string('nit')->nullable()->change());
         }
+    }
+
+    /**
+     * Copia congelada de la regla de NIT vigente al escribir esta migración (no se usa la clase de
+     * dominio para que cambios futuros no alteren lo que hace la migración sobre datos reales).
+     * Solo acepta NIT escrito con guion y DV correcto (DIAN); devuelve "base-DV" o null.
+     */
+    private function nitConDvValido(string $numero): ?string
+    {
+        $numero = preg_replace('/[\s\x{00A0}\x{2007}\x{202F}]+/u', '', $numero) ?? '';
+        if (preg_match('/^(\d+|\d{1,3}(?:\.\d{3})+)-(\d)$/', $numero, $m) !== 1) {
+            return null;
+        }
+        $base = str_replace('.', '', $m[1]);
+        if (preg_match('/^\d{8,10}$/', $base) !== 1 || preg_match('/^0+$/', $base) === 1) {
+            return null;
+        }
+
+        $pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43];
+        $suma = 0;
+        foreach (array_reverse(str_split($base)) as $i => $d) {
+            $suma += (int) $d * $pesos[$i];
+        }
+        $residuo = $suma % 11;
+        $dv = $residuo > 1 ? 11 - $residuo : $residuo;
+
+        return (int) $m[2] === $dv ? $base.'-'.$m[2] : null;
     }
 
     private function limpiarEspacios(string $columna): void

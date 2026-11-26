@@ -10,9 +10,9 @@ use App\Enums\TipoIdentificacion;
  * En todos los tipos se eliminan los espacios (incluido el espacio duro) y se rechazan
  * los números formados solo por ceros. Los puntos solo valen como separadores de miles.
  *
- * - NIT: siempre con dígito de verificación (algoritmo de la DIAN). Base de 8 a 10 dígitos.
- *   Con guion ("900.123.456-8") se comprueba el DV; sin guion (9 a 11 dígitos) el último
- *   dígito se toma como DV si cuadra. Se guarda como "base-DV".
+ * - NIT: siempre con dígito de verificación separado por guion ("900.123.456-8"); se comprueba
+ *   con el algoritmo de la DIAN. Base de 8 a 10 dígitos. Sin guion se rechaza: no se adivina
+ *   el DV (cerca del 10 % de los números sin DV "cuadrarían" por azar). Se guarda "base-DV".
  * - CC: 5 a 10 dígitos; se guarda solo con dígitos.
  * - CE: 3 a 15 letras o números, en mayúsculas.
  * - PA y NIT de otro país: 3 a 20 letras, números o guiones, en mayúsculas.
@@ -25,7 +25,7 @@ final class NumeroIdentificacion
     /** Dígitos, con puntos opcionales solo como separadores de miles. */
     private const DIGITOS_CON_MILES = '(?:\d+|\d{1,3}(?:\.\d{3})+)';
 
-    public const MENSAJE_NIT_SIN_DV = 'Escribe el NIT con su dígito de verificación, por ejemplo 900123456-8.';
+    public const MENSAJE_NIT_SIN_GUION = 'Escribe el NIT con su dígito de verificación separado por guion, por ejemplo 900123456-8.';
 
     public static function normalizar(TipoIdentificacion $tipo, string $numero): string
     {
@@ -67,34 +67,20 @@ final class NumeroIdentificacion
     {
         $formato = 'El NIT debe tener de 8 a 10 dígitos más el dígito de verificación (p. ej. 900.123.456-8).';
 
-        if (preg_match('/^('.self::DIGITOS_CON_MILES.')(?:-(\d))?$/', $numero, $m) !== 1) {
+        if (preg_match('/^[\d.]+$/', $numero) === 1) {
+            throw new IdentificacionInvalida(self::MENSAJE_NIT_SIN_GUION);
+        }
+        if (preg_match('/^('.self::DIGITOS_CON_MILES.')-(\d)$/', $numero, $m) !== 1
+            || preg_match('/^\d{8,10}$/', $base = str_replace('.', '', $m[1])) !== 1) {
             throw new IdentificacionInvalida($formato);
         }
-        $digitos = str_replace('.', '', $m[1]);
 
-        if (isset($m[2])) {
-            [$base, $dv] = [$digitos, (int) $m[2]];
-            if (preg_match('/^\d{8,10}$/', $base) !== 1) {
-                throw new IdentificacionInvalida($formato);
-            }
-            $esperado = self::digitoVerificacion($base);
-            if ($dv !== $esperado) {
-                throw new IdentificacionInvalida("El dígito de verificación del NIT no es correcto (debería ser {$esperado}).");
-            }
-
-            return $base.'-'.$dv;
+        $esperado = self::digitoVerificacion($base);
+        if ((int) $m[2] !== $esperado) {
+            throw new IdentificacionInvalida("El dígito de verificación del NIT no es correcto (debería ser {$esperado}).");
         }
 
-        // Sin guion: el último dígito es el DV solo si cuadra con los anteriores.
-        if (preg_match('/^\d{9,11}$/', $digitos) !== 1) {
-            throw new IdentificacionInvalida($formato);
-        }
-        $base = substr($digitos, 0, -1);
-        if ((int) substr($digitos, -1) !== self::digitoVerificacion($base)) {
-            throw new IdentificacionInvalida(self::MENSAJE_NIT_SIN_DV);
-        }
-
-        return $base.'-'.substr($digitos, -1);
+        return $base.'-'.$m[2];
     }
 
     private static function cedula(string $numero): string

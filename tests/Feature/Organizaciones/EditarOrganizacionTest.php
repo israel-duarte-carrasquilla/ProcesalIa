@@ -153,6 +153,7 @@ class EditarOrganizacionTest extends TestCase
             'teléfono largo' => [['facturacion_telefono' => str_repeat('1', 31)], 'facturacion_telefono'],
             'número de más de 30' => [['tipo_identificacion' => 'PA', 'numero_identificacion' => str_repeat('A', 31)], 'numero_identificacion'],
             'NIT sin DV' => [['numero_identificacion' => '9001234567'], 'numero_identificacion'],
+            'NIT sin guion aunque cuadre' => [['numero_identificacion' => '9001234568'], 'numero_identificacion'],
         ];
     }
 
@@ -177,7 +178,7 @@ class EditarOrganizacionTest extends TestCase
     {
         return [
             'NIT con puntos y DV' => ['NIT', '900.123.456-8', '900123456-8'],
-            'NIT sin guion con DV' => ['NIT', '9001234568', '900123456-8'],
+            'NIT con espacios y DV' => ['NIT', ' 900 123 456 - 8 ', '900123456-8'],
             'pasaporte en minúsculas' => ['PA', 'ax-1234', 'AX-1234'],
             'CC con puntos' => ['CC', '1.020.304.050', '1020304050'],
             'pasaporte' => ['PA', 'AX-1234', 'AX-1234'],
@@ -259,8 +260,8 @@ class EditarOrganizacionTest extends TestCase
     {
         $org = $this->organizacion();
 
-        $this->actingAs($this->superadmin())->put("/plataforma/organizaciones/{$org->id}", $this->datos(['numero_identificacion' => '9001234567']))
-            ->assertSessionHasErrors(['numero_identificacion' => 'Escribe el NIT con su dígito de verificación, por ejemplo 900123456-8.']);
+        $this->actingAs($this->superadmin())->put("/plataforma/organizaciones/{$org->id}", $this->datos(['numero_identificacion' => '900123455']))
+            ->assertSessionHasErrors(['numero_identificacion' => 'Escribe el NIT con su dígito de verificación separado por guion, por ejemplo 900123456-8.']);
     }
 
     public function test_organizacion_inexistente_da_404(): void
