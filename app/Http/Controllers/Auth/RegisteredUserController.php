@@ -75,7 +75,13 @@ class RegisteredUserController extends Controller
             report($e);
         }
 
-        event(new Registered($user));
+        // Registered envía el correo de verificación; si el correo falla, el registro sigue
+        // (la persona puede pedir otro enlace desde la pantalla de verificación).
+        try {
+            event(new Registered($user));
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         Auth::login($user);
 

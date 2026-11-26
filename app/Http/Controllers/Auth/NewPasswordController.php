@@ -63,6 +63,10 @@ class NewPasswordController extends Controller
                 if ($recienAceptada) {
                     $user->invitacion_aceptada_at = now();
                 }
+                // El enlace llegó a su correo: el correo queda verificado (no se le pide otra confirmación).
+                if (! $user->hasVerifiedEmail()) {
+                    $user->email_verified_at = now();
+                }
                 $aceptada = $esInvitacion;
                 $user->save();
 
