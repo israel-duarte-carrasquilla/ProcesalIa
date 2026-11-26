@@ -320,7 +320,7 @@ class DescargarEstadoDespacho implements ShouldQueue
 
     private function porRadicado(DirectorioDespachos $directorio, DespachoPortal $juzgado): void
     {
-        $this->sumar('porRadicado', count(ColasEstados::porRadicado($directorio->casosDeDespacho($juzgado->despacho_nombre), $this->dia)));
+        $this->sumar('porRadicado', count(ColasEstados::porRadicado($directorio->casosDeDespacho($juzgado->despacho_nombre))));
     }
 
     private function sumar(string $campo, int $n = 1): void

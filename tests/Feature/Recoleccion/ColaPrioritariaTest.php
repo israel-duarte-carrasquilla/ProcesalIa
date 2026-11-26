@@ -14,6 +14,7 @@ use App\Models\Caso;
 use App\Models\EstadoFila;
 use App\Models\Revision;
 use App\Recoleccion\CanalCpnu;
+use App\Recoleccion\ColasEstados;
 use App\Recoleccion\LimiteCpnu;
 use App\Recoleccion\PlanificadorRecoleccion;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -102,6 +103,8 @@ class ColaPrioritariaTest extends TestCase
 
     public function test_con_el_canal_ocupado_ningun_lote_le_pide_nada_a_cpnu(): void
     {
+        Queue::fake();
+        config(['fuentes.cpnu.espera_canal_prioritaria' => 0]);
         $a = $this->caso(self::R1);
         $canal = Cache::lock(CanalCpnu::LOCK, 600);
         $this->assertTrue($canal->get());
@@ -110,7 +113,11 @@ class ColaPrioritariaTest extends TestCase
         $normal = $this->correr(new RecolectarLote([$a->id], ['cpnu', 'portal']));
 
         $prioritario->assertReleased(RecolectarLote::ESPERA_PRIORITARIA);
-        $normal->assertReleased(RecolectarLote::ESPERA_SIN_PUESTO);
+        // El de recolección no se libera en bucle: se vuelve a encolar una vez (retryUntil nuevo) y termina.
+        $normal->assertNotReleased();
+        $copia = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame([$a->id], $copia->casoIds);
+        $this->assertTrue(now()->addSeconds(RecolectarLote::ESPERA_CEDE)->equalTo($copia->delay));
         $this->assertSame([], $this->cpnu->llamadas);
         $this->assertSame(0, Revision::count());
         // El puesto de recolección no quedó tomado por el lote que no corrió.
@@ -135,14 +142,53 @@ class ColaPrioritariaTest extends TestCase
     public function test_un_lote_de_recoleccion_no_empieza_si_hay_prioritarios_esperando(): void
     {
         config(['queue.default' => 'database']);
+        Queue::fake();
         $a = $this->caso(self::R1);
         $this->trabajoPrioritario(now()->getTimestamp());
 
-        $job = $this->correr(new RecolectarLote([$a->id], ['cpnu', 'portal']));
+        $job = $this->correr((new RecolectarLote([$a->id], ['cpnu', 'portal'], now()->subMinutes(3)->getTimestamp()))->para(RecolectarLote::CONFIRMACION));
 
-        $job->assertReleased(RecolectarLote::ESPERA_CEDE);
+        // Sin release en bucle: una copia con retraso (y retryUntil nuevo); este termina bien.
+        $job->assertNotReleased();
         $this->assertSame([], $this->cpnu->llamadas);
         $this->assertSame([], $this->portal->llamadas);
+        $copia = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame([$a->id], $copia->casoIds);
+        $this->assertSame(RecolectarLote::CONFIRMACION, $copia->proposito);
+        $this->assertSame(now()->subMinutes(3)->getTimestamp(), $copia->origen);
+        $this->assertTrue(now()->addSeconds(RecolectarLote::ESPERA_CEDE)->equalTo($copia->delay));
+    }
+
+    public function test_un_prioritario_en_curso_cuenta_como_esperando_pero_no_uno_futuro(): void
+    {
+        config(['queue.default' => 'database']);
+        DB::table('jobs')->insert(['queue' => 'prioritaria', 'payload' => '{}', 'attempts' => 1, 'reserved_at' => now()->subMinute()->getTimestamp(),
+            'available_at' => now()->subMinutes(2)->getTimestamp(), 'created_at' => now()->subMinutes(2)->getTimestamp()]);
+        $this->assertTrue(CanalCpnu::prioritariaEsperando());
+
+        DB::table('jobs')->delete();
+        // Reservado hace más de 10 min: el worker murió; no frena.
+        DB::table('jobs')->insert(['queue' => 'prioritaria', 'payload' => '{}', 'attempts' => 1, 'reserved_at' => now()->subMinutes(11)->getTimestamp(),
+            'available_at' => now()->subMinutes(12)->getTimestamp(), 'created_at' => now()->subMinutes(12)->getTimestamp()]);
+        $this->assertFalse(CanalCpnu::prioritariaEsperando());
+
+        DB::table('jobs')->delete();
+        // Aún no disponible (vuelve en unos segundos): el canal no queda ocioso esperándolo.
+        $this->trabajoPrioritario(now()->addSeconds(5)->getTimestamp());
+        $this->assertFalse(CanalCpnu::prioritariaEsperando());
+    }
+
+    public function test_el_prioritario_espera_el_canal_en_curso_en_lugar_de_liberarse(): void
+    {
+        config(['fuentes.cpnu.espera_canal_prioritaria' => 3]);
+        Carbon::setTestNow(); // reloj real: el lock vence de verdad mientras el prioritario espera
+        $a = $this->caso(self::R1);
+        $canal = Cache::lock(CanalCpnu::LOCK, 1); // se vence en 1 s, dentro de la espera
+        $this->assertTrue($canal->get());
+
+        $this->correr(RecolectarLote::prioritaria([$a->id]))->assertNotReleased();
+
+        $this->assertSame(['buscar:'.self::R1], $this->cpnu->llamadas);
     }
 
     public function test_un_lote_de_recoleccion_cede_el_canal_entre_casos(): void
@@ -355,5 +401,86 @@ class ColaPrioritariaTest extends TestCase
         $this->correr(RecolectarLote::prioritaria([$caso->id]));
 
         $this->assertSame(EstadoFila::POR_REVISAR, $vieja->refresh()->asignacion);
+    }
+
+    // ------------------------------------------------------------------ lotes que fallan, tamaño y uso del canal
+
+    public function test_un_lote_que_falla_reencola_en_5_min_los_casos_que_no_alcanzo(): void
+    {
+        Queue::fake();
+        $lote = RecolectarLote::prioritaria([11, 12, 13]);
+        $lote->hecho(11);
+
+        $lote->failed(new \RuntimeException('timeout'));
+
+        $copia = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame([12, 13], $copia->casoIds);
+        $this->assertTrue($copia->prioritaria);
+        $this->assertSame('prioritaria', $copia->queue);
+        $this->assertSame($lote->origen, $copia->origen);
+        $this->assertTrue(now()->addMinutes(RecolectarLote::ESPERA_FALLA_MIN)->equalTo($copia->delay));
+        $this->assertNotSame($lote->loteId, $copia->loteId);
+    }
+
+    public function test_un_lote_de_recoleccion_que_falla_tambien_se_reencola_con_su_proposito(): void
+    {
+        Queue::fake();
+        $lote = (new RecolectarLote([21, 22], ['cpnu', 'portal']))->para(RecolectarLote::POR_RADICADO);
+
+        $lote->failed(null);
+
+        $copia = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame([21, 22], $copia->casoIds);
+        $this->assertSame('recoleccion', $copia->queue);
+        $this->assertSame(RecolectarLote::POR_RADICADO, $copia->proposito);
+    }
+
+    public function test_un_lote_que_falla_despues_de_6_horas_se_abandona_con_revision_omitido(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $lote = new RecolectarLote([$a->id], ['cpnu', 'portal'], now()->subHours(6)->getTimestamp());
+
+        $lote->failed(new \RuntimeException('x'));
+
+        Queue::assertNothingPushed();
+        $this->assertSame(['cpnu', 'portal'], Revision::where('caso_id', $a->id)->where('error_tipo', PlanificadorRecoleccion::OMITIDO)->orderBy('fuente')->pluck('fuente')->all());
+    }
+
+    public function test_el_lote_marca_cada_caso_hecho_para_que_una_falla_no_lo_repita(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $lote = RecolectarLote::prioritaria([$a->id, $b->id]);
+        $this->correr($lote);
+
+        $lote->failed(new \RuntimeException('falla al cerrar'));
+
+        Queue::assertNothingPushed();
+    }
+
+    public function test_los_lotes_prioritarios_son_de_3_casos(): void
+    {
+        Queue::fake();
+        config(['fuentes.recoleccion.lote' => 10]);
+
+        ColasEstados::prioritaria([1, 2, 3, 4, 5, 6, 7], 99);
+
+        $this->assertSame([[1, 2, 3], [4, 5, 6], [7]], Queue::pushed(RecolectarLote::class)->map(fn ($j) => $j->casoIds)->values()->all());
+    }
+
+    public function test_el_tiempo_en_el_canal_se_mide_por_hora_y_por_tipo_de_lote(): void
+    {
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $this->cpnu->antesDeBuscar = fn () => Carbon::setTestNow(now()->addSeconds(40));
+
+        $this->correr(RecolectarLote::prioritaria([$a->id]));
+        $this->correr((new RecolectarLote([$b->id], ['cpnu', 'portal']))->para(RecolectarLote::CONFIRMACION));
+
+        $hora = Carbon::parse('2026-11-26 15:00:00');
+        $this->assertSame(40, CanalCpnu::usoEnHora($hora, CanalCpnu::OTROS));
+        $this->assertSame(40, CanalCpnu::usoEnHora($hora, CanalCpnu::CONFIRMACION));
     }
 }

@@ -54,7 +54,7 @@ final class CorridaEstados
         if ($bases->isNotEmpty()) {
             array_push($porRadicado, ...Caso::whereIn('radicado_base', $bases)->pluck('id')->map(fn ($id) => (int) $id)->all());
         }
-        $resumen->porRadicado = count(ColasEstados::porRadicado($porRadicado, $fecha));
+        $resumen->porRadicado = count(ColasEstados::porRadicado($porRadicado));
 
         foreach ($trabajos as $t) {
             $resumen->juzgados++;

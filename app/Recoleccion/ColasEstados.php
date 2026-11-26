@@ -10,13 +10,15 @@ use Illuminate\Support\Facades\Cache;
  * - prioritaria(): casos que aparecieron en un estado leído. Una vez por estado (publicación) y
  *   caso (clave de caché), con ambas fuentes, en la cola 'prioritaria'.
  * - porRadicado(): casos que la corrida no cubre por juzgado (sin prefijo, sin formato, sin
- *   despacho, estado que falló). Lotes normales del planificador (cola de recolección) con ambas
- *   fuentes; la clave dura POR_RADICADO_MIN para que la corrida y sus trabajos no los repitan,
- *   pero la corrida de la hora siguiente sí los vuelva a mandar.
+ *   despacho, estado que falló). Lotes de la cola de recolección con ambas fuentes y propósito
+ *   POR_RADICADO. Contrapresión: la clave del caso (RecolectarLote::clavePendiente) dura hasta
+ *   que el lote lo hace (RecolectarLote::hecho(), también en failed()), así una corrida no lo
+ *   vuelve a encolar mientras su lote siga pendiente o en curso; tope de seguridad 7 h.
  */
 final class ColasEstados
 {
-    public const POR_RADICADO_MIN = 50;
+    /** Casos por lote prioritario: 3 × (CPNU + portal) caben con holgura en los 300 s del lote. */
+    public const LOTE_PRIORITARIA = 3;
 
     /**
      * Casos que aparecieron en un estado: una vez por estado (publicación) y caso.
@@ -27,17 +29,18 @@ final class ColasEstados
     public static function prioritaria(array $casoIds, int $publicacionId): array
     {
         return self::enviar($casoIds, "estados:prioritaria:{$publicacionId}:", now()->addDays(3),
-            fn (array $ids) => dispatch(RecolectarLote::prioritaria($ids)));
+            fn (array $ids) => dispatch(RecolectarLote::prioritaria($ids)), self::LOTE_PRIORITARIA);
     }
 
     /**
      * @param  list<int>  $casoIds
      * @return list<int> los encolados ahora
      */
-    public static function porRadicado(array $casoIds, string $dia): array
+    public static function porRadicado(array $casoIds): array
     {
-        return self::enviar($casoIds, "estados:por-radicado:{$dia}:", now()->addMinutes(self::POR_RADICADO_MIN),
-            fn (array $ids) => RecolectarLote::dispatch($ids, ReconciliadorCaso::FUENTES));
+        return self::enviar($casoIds, 'lote-pendiente:'.RecolectarLote::POR_RADICADO.':', now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1),
+            fn (array $ids) => dispatch((new RecolectarLote($ids, ReconciliadorCaso::FUENTES))->para(RecolectarLote::POR_RADICADO)),
+            max(1, (int) config('fuentes.recoleccion.lote', 10)));
     }
 
     /**
@@ -48,14 +51,14 @@ final class ColasEstados
      * @param  callable(list<int>): mixed  $encolar
      * @return list<int>
      */
-    private static function enviar(array $casoIds, string $prefijo, \DateTimeInterface $hasta, callable $encolar): array
+    private static function enviar(array $casoIds, string $prefijo, \DateTimeInterface $hasta, callable $encolar, int $tamano): array
     {
         $ids = array_values(array_unique(array_map('intval', $casoIds)));
         sort($ids);
         $nuevos = array_values(array_filter($ids, fn (int $id) => ! Cache::has($prefijo.$id)));
 
         $enviados = [];
-        foreach (array_chunk($nuevos, max(1, (int) config('fuentes.recoleccion.lote', 10))) as $lote) {
+        foreach (array_chunk($nuevos, $tamano) as $lote) {
             $pendiente = $encolar($lote);
             unset($pendiente); // PendingDispatch encola al destruirse: aquí, antes de poner la clave
             foreach ($lote as $id) {

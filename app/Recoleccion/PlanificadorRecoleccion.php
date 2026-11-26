@@ -186,19 +186,19 @@ class PlanificadorRecoleccion
      * $prioritaria (Plan 2c, Task 4): sus seguimientos y los casos que otra corrida tiene tomados
      * vuelven a la cola prioritaria (nunca se pierden).
      *
-     * $ceder: se pregunta entre caso y caso; si responde true, el lote se detiene y los casos que
-     * faltan van en un lote nuevo (RecolectarLote::resto), así el canal de CPNU queda libre para la
-     * cola prioritaria.
+     * $lote: el trabajo que corre (null en llamadas directas). Entre caso y caso se le pregunta
+     * debeCeder(); si responde true, el lote se detiene y los casos que faltan van en una copia
+     * (así el canal de CPNU queda libre para la cola prioritaria). Cada caso terminado se le anota
+     * con hecho() (failed() no lo repite y suelta su clave de lote pendiente).
      *
      * Tras consultar bien CPNU para un caso, sus filas de estado pendientes se resuelven
      * (resolverFilasPendientes()).
      *
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
-     * @param  ?callable(): bool  $ceder
      * @return array{recolectados: int, saltados: int}
      */
-    public function recolectarLote(array $casoIds, array $fuentes, ?CarbonInterface $origen = null, bool $seguimiento = false, bool $prioritaria = false, ?callable $ceder = null): array
+    public function recolectarLote(array $casoIds, array $fuentes, ?CarbonInterface $origen = null, bool $seguimiento = false, bool $prioritaria = false, ?RecolectarLote $lote = null): array
     {
         $out = ['recolectados' => 0, 'saltados' => 0];
         $origen ??= now();
@@ -212,9 +212,9 @@ class PlanificadorRecoleccion
         /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
         $tomados = [];
         foreach ($casos as $i => $caso) {
-            if ($i > 0 && $ceder !== null && $ceder()) {
+            if ($i > 0 && $lote?->debeCeder()) {
                 $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
-                dispatch(RecolectarLote::resto($resto, $fuentes, $origen->getTimestamp(), $seguimiento, $prioritaria));
+                dispatch($lote->copia($resto, RecolectarLote::ESPERA_CEDE));
                 Log::info('Lote de recolección detenido: cede el canal de CPNU a la cola prioritaria.', ['casos_restantes' => count($resto)]);
 
                 break;
@@ -228,6 +228,8 @@ class PlanificadorRecoleccion
             }
             $deCaso = array_values(array_intersect($sanas, $necesita));
             if ($deCaso === []) {
+                $lote?->hecho($id);
+
                 continue;
             }
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
@@ -238,6 +240,7 @@ class PlanificadorRecoleccion
                 if ($prioritaria) {
                     $tomados[] = $id;
                 }
+                $lote?->hecho($id);
 
                 continue;
             }
@@ -258,6 +261,7 @@ class PlanificadorRecoleccion
             if (in_array('cpnu', $deCaso, true) && ! $r->tieneErrores('cpnu')) {
                 $this->resolverFilasPendientes($id);
             }
+            $lote?->hecho($id);
         }
 
         foreach ($pendientes as $fuente => $ids) {
@@ -266,7 +270,7 @@ class PlanificadorRecoleccion
             }
         }
         if ($tomados !== []) {
-            dispatch(RecolectarLote::resto($tomados, $fuentes, $origen->getTimestamp(), $seguimiento, true));
+            dispatch($lote?->copia($tomados, RecolectarLote::ESPERA_CEDE) ?? RecolectarLote::resto($tomados, $fuentes, $origen->getTimestamp(), $seguimiento, true));
         }
 
         return $out;
@@ -329,6 +333,20 @@ class PlanificadorRecoleccion
     public static function claveSeguimiento(string $fuente, int $casoId, bool $prioritaria = false): string
     {
         return self::PREFIJO_SEGUIMIENTO.($prioritaria ? 'prioritaria:' : '')."{$fuente}:{$casoId}";
+    }
+
+    /**
+     * Lote que falló y pasó el tope de HORAS_SEGUIMIENTO: se abandona en cada fuente (warning y
+     * revisión 'omitido' por caso), como un seguimiento agotado.
+     *
+     * @param  list<int>  $casoIds
+     * @param  list<string>  $fuentes
+     */
+    public function abandonarLote(array $casoIds, array $fuentes): void
+    {
+        foreach (array_values(array_intersect(ReconciliadorCaso::FUENTES, $fuentes)) as $fuente) {
+            $this->abandonar($casoIds, $fuente);
+        }
     }
 
     /** @param  list<int>  $casoIds */

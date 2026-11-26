@@ -11,6 +11,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * Recolecta un lote de casos. Producción usa la cola database (worker por cron cada 5 min con
@@ -28,9 +30,11 @@ use Illuminate\Support\Facades\Cache;
  *
  * Canal de CPNU (Plan 2c, Task 4): todo lote que consulta CPNU toma además el lock compartido
  * `cpnu-canal` (CanalCpnu), en las dos colas: nunca hay dos lotes hablando con CPNU. La prioritaria
- * no usa los puestos de recolección (tiene su worker) y, si el canal está ocupado, vuelve en
- * ESPERA_PRIORITARIA s; un lote de recolección no empieza, y cede el canal entre casos (el resto
- * va en un lote nuevo), si hay un prioritario esperando.
+ * no usa los puestos de recolección (tiene su worker) y espera el canal en curso (o vuelve en
+ * ESPERA_PRIORITARIA s); un lote de recolección no empieza (una copia con retraso, sin release en
+ * bucle), y cede el canal entre casos (el resto va en un lote nuevo), si hay un prioritario esperando.
+ *
+ * Falla: failed() reencola los casos que no alcanzó (5 min; tope de 6 h desde el despacho original).
  *
  * Seguimiento: si una fuente estaba bloqueada (incidente o enfriamiento de CPNU), el
  * planificador encola un lote de seguimiento con esos casos y solo esa fuente, disponible desde
@@ -60,6 +64,16 @@ class RecolectarLote implements ShouldQueue
 
     public const NOMBRE_PRIORITARIA = 'RecolectarLote:prioritaria';
 
+    /** Propósitos (claves "lote pendiente" por caso, que el lote suelta al hacer cada caso). */
+    public const POR_RADICADO = 'por-radicado';
+
+    public const CONFIRMACION = 'confirmacion';
+
+    /** Un lote que falla reencola sus casos pendientes en estos minutos. */
+    public const ESPERA_FALLA_MIN = 5;
+
+    public const PREFIJO_HECHOS = 'recolectar-lote:hechos:';
+
     public int $timeout = 300;
 
     public int $maxExceptions = 1;
@@ -79,6 +93,12 @@ class RecolectarLote implements ShouldQueue
     /** Origen prioritaria: casos que aparecieron en un estado leído, en la cola 'prioritaria'. */
     public bool $prioritaria = false;
 
+    /** POR_RADICADO, CONFIRMACION o null. */
+    public ?string $proposito = null;
+
+    /** Identidad del lote (para anotar sus casos hechos y que failed() no los repita). */
+    public string $loteId = '';
+
     /**
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
@@ -89,6 +109,7 @@ class RecolectarLote implements ShouldQueue
     {
         $this->origen = $origen ?? now()->getTimestamp();
         $this->disponibleDesde = $disponibleDesde;
+        $this->loteId = (string) Str::uuid();
         // Cola propia: un lote largo no frena los correos (worker aparte, ver docs/runbook.md §8).
         $this->onQueue((string) config('fuentes.recoleccion.cola', 'recoleccion'));
     }
@@ -119,7 +140,11 @@ class RecolectarLote implements ShouldQueue
             return self::NOMBRE_PRIORITARIA;
         }
 
-        return $this->esSeguimiento() ? self::NOMBRE_SEGUIMIENTO.implode(',', $this->fuentes) : static::class;
+        if ($this->esSeguimiento()) {
+            return self::NOMBRE_SEGUIMIENTO.implode(',', $this->fuentes);
+        }
+
+        return $this->proposito !== null ? 'RecolectarLote:'.$this->proposito : static::class;
     }
 
     public function retryUntil(): DateTimeInterface
@@ -137,9 +162,10 @@ class RecolectarLote implements ShouldQueue
             return;
         }
         $usaCpnu = in_array('cpnu', $this->fuentes, true);
-        // La prioritaria va primero: un lote de recolección no empieza si hay uno esperando.
+        // La prioritaria va primero: un lote de recolección no empieza si hay uno esperando. No se
+        // libera en bucle: una copia con retraso (retryUntil nuevo) y este termina bien.
         if (! $this->prioritaria && $usaCpnu && CanalCpnu::prioritariaEsperando()) {
-            $this->release(self::ESPERA_CEDE);
+            dispatch($this->copia($this->casoIds, self::ESPERA_CEDE));
 
             return;
         }
@@ -150,13 +176,21 @@ class RecolectarLote implements ShouldQueue
 
             return;
         }
-        $canal = $usaCpnu ? CanalCpnu::tomar($this->timeout + 30) : null;
+        // La prioritaria espera el canal en curso (sigue reservada: cuenta como "esperando" y el lote
+        // de recolección cede en su próximo caso); si no llega, vuelve en ESPERA_PRIORITARIA s.
+        $espera = $this->prioritaria ? max(0, (int) config('fuentes.cpnu.espera_canal_prioritaria', 90)) : 0;
+        $canal = $usaCpnu ? CanalCpnu::tomar($this->timeout + 30, $espera) : null;
         if ($usaCpnu && $canal === null) {
             $puesto?->release();
-            $this->release($this->prioritaria ? self::ESPERA_PRIORITARIA : self::ESPERA_SIN_PUESTO);
+            if ($this->prioritaria) {
+                $this->release(self::ESPERA_PRIORITARIA);
+            } else {
+                dispatch($this->copia($this->casoIds, self::ESPERA_CEDE));
+            }
 
             return;
         }
+        $t0 = now()->getTimestamp();
         try {
             if ($this->esSeguimiento()) {
                 // Libera sus claves antes de correr: si la fuente sigue bloqueada, se reencola.
@@ -172,32 +206,110 @@ class RecolectarLote implements ShouldQueue
                 Carbon::createFromTimestamp($this->origen ?? now()->getTimestamp()),
                 $this->esSeguimiento(),
                 $this->prioritaria,
-                // Entre caso y caso, un lote de recolección cede el canal a la prioritaria.
-                $this->prioritaria || ! $usaCpnu ? null : fn () => CanalCpnu::prioritariaEsperando(),
+                $this,
             );
         } finally {
-            $canal?->release();
+            if ($canal !== null) {
+                $canal->release();
+                CanalCpnu::registrarUso($this->proposito === self::CONFIRMACION ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS, now()->getTimestamp() - $t0);
+            }
             $puesto?->release();
         }
     }
 
+    /** Entre caso y caso: ¿cede el canal a la prioritaria? (Solo un lote de recolección con CPNU.) */
+    public function debeCeder(): bool
+    {
+        return ! $this->prioritaria && in_array('cpnu', $this->fuentes, true) && CanalCpnu::prioritariaEsperando();
+    }
+
     /**
-     * Lote con los casos que este no alcanzó a correr (cedió el canal o el caso estaba tomado):
-     * mismas fuentes, origen y clase (prioritario o no), disponible en ESPERA_CEDE segundos.
+     * El lote terminó con este caso: suelta su clave de "lote pendiente" (el siguiente envío con el
+     * mismo propósito ya puede encolarlo) y lo anota para failed().
+     */
+    public function hecho(int $casoId): void
+    {
+        if ($this->proposito !== null) {
+            Cache::forget(self::clavePendiente($this->proposito, $casoId));
+        }
+        $clave = self::PREFIJO_HECHOS.$this->loteId;
+        $hechos = (array) Cache::get($clave, []);
+        $hechos[] = $casoId;
+        Cache::put($clave, $hechos, now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1));
+    }
+
+    /**
+     * Falla (excepción, timeout o reintentos agotados): los casos que no alcanzó vuelven en un lote
+     * nuevo de la misma cola en ESPERA_FALLA_MIN; pasadas HORAS_SEGUIMIENTO desde el despacho
+     * original se abandonan (warning y revisión 'omitido' por caso y fuente). Nunca se pierden.
+     */
+    public function failed(?Throwable $e = null): void
+    {
+        $hechos = (array) Cache::pull(self::PREFIJO_HECHOS.$this->loteId, []);
+        $restantes = array_values(array_diff($this->casoIds, array_map('intval', $hechos)));
+        if ($restantes === []) {
+            return;
+        }
+        $limite = Carbon::createFromTimestamp($this->origen ?? now()->getTimestamp())->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO);
+        if (now()->addMinutes(self::ESPERA_FALLA_MIN)->gt($limite)) {
+            if ($this->proposito !== null) {
+                foreach ($restantes as $id) {
+                    Cache::forget(self::clavePendiente($this->proposito, $id));
+                }
+            }
+            app(PlanificadorRecoleccion::class)->abandonarLote($restantes, $this->fuentes);
+
+            return;
+        }
+        dispatch($this->copia($restantes, self::ESPERA_FALLA_MIN * 60));
+    }
+
+    /**
+     * Lote nuevo (otro loteId y retryUntil) con estos casos y lo mismo que este: fuentes, origen,
+     * cola, prioritaria, propósito y, si es seguimiento, disponible desde el retraso.
+     *
+     * @param  list<int>  $casoIds
+     */
+    public function copia(array $casoIds, int $retrasoSegundos): self
+    {
+        $hasta = now()->addSeconds($retrasoSegundos);
+        $lote = new self(array_values($casoIds), $this->fuentes, $this->origen, $this->esSeguimiento() ? $hasta->getTimestamp() : null);
+        $lote->prioritaria = $this->prioritaria;
+        $lote->proposito = $this->proposito;
+        $lote->onQueue($this->queue);
+        $lote->delay($hasta);
+
+        return $lote;
+    }
+
+    /** Marca el propósito del lote (POR_RADICADO, CONFIRMACION): sus claves se sueltan al hacerse cada caso. */
+    public function para(string $proposito): self
+    {
+        $this->proposito = $proposito;
+
+        return $this;
+    }
+
+    public static function clavePendiente(string $proposito, int $casoId): string
+    {
+        return "lote-pendiente:{$proposito}:{$casoId}";
+    }
+
+    /**
+     * Lote con los casos que no alcanzó a correr un lote sin instancia de trabajo (llamada directa
+     * al planificador): mismas fuentes, origen y clase, disponible en ESPERA_CEDE segundos.
      *
      * @param  list<int>  $casoIds
      */
     public static function resto(array $casoIds, array $fuentes, int $origen, bool $seguimiento, bool $prioritaria): self
     {
-        $hasta = now()->addSeconds(self::ESPERA_CEDE);
-        $lote = new self(array_values($casoIds), array_values($fuentes), $origen, $seguimiento ? $hasta->getTimestamp() : null);
+        $base = new self([], array_values($fuentes), $origen, $seguimiento ? now()->getTimestamp() : null);
         if ($prioritaria) {
-            $lote->prioritaria = true;
-            $lote->onQueue(self::COLA_PRIORITARIA);
+            $base->prioritaria = true;
+            $base->onQueue(self::COLA_PRIORITARIA);
         }
-        $lote->delay($hasta);
 
-        return $lote;
+        return $base->copia($casoIds, self::ESPERA_CEDE);
     }
 
     /** Primer puesto libre; el lock dura algo más que el timeout por si el worker muere sin soltarlo. */

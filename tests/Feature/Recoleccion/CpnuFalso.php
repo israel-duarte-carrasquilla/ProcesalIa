@@ -38,9 +38,15 @@ class CpnuFalso extends ClienteCpnu
     /** @var list<string> */
     public array $llamadas = [];
 
+    /** @var ?callable(string): void se llama en cada búsqueda */
+    public $antesDeBuscar = null;
+
     public function buscarPorRadicado(string $radicado23): array
     {
         $this->llamadas[] = "buscar:{$radicado23}";
+        if ($this->antesDeBuscar !== null) {
+            ($this->antesDeBuscar)($radicado23);
+        }
         $r = $this->procesos[$radicado23] ?? [];
         if ($r instanceof \Throwable) {
             throw $r;

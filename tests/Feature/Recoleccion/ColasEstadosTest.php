@@ -29,14 +29,28 @@ class ColasEstadosTest extends TestCase
         $original = app(Dispatcher::class);
         $this->mock(Dispatcher::class, fn ($m) => $m->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('cola caída')));
         try {
-            ColasEstados::porRadicado([5], '2026-11-26');
+            ColasEstados::porRadicado([5]);
             $this->fail('Debió propagar la falla');
         } catch (RuntimeException) {
         }
         $this->app->instance(Dispatcher::class, $original);
         Queue::fake();
 
-        $this->assertSame([5], ColasEstados::porRadicado([5], '2026-11-26'));
+        $this->assertSame([5], ColasEstados::porRadicado([5]));
         Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [5]);
+    }
+
+    public function test_por_radicado_no_reencola_un_caso_con_lote_pendiente_hasta_que_ese_lote_lo_hace(): void
+    {
+        Queue::fake();
+
+        $this->assertSame([5, 6], ColasEstados::porRadicado([5, 6]));
+        $this->assertSame([], ColasEstados::porRadicado([5, 6])); // la corrida siguiente: aún en cola
+
+        $lote = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame(RecolectarLote::POR_RADICADO, $lote->proposito);
+        $lote->hecho(5); // el lote revisó el caso 5
+
+        $this->assertSame([5], ColasEstados::porRadicado([5, 6]));
     }
 }
