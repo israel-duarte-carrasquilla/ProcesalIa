@@ -23,12 +23,16 @@ use Illuminate\Support\Facades\DB;
  *    automatica_media.
  * 3. Si no, por_revisar.
  *
- * Una fila sin instancia la busca de nuevo (CPNU pudo traer la instancia nueva). Nunca baja de
+ * Una fila sin instancia la busca de nuevo (CPNU pudo traer la instancia nueva), solo entre las
+ * instancias seguidas del juzgado del estado (directorio o comparador). Nunca baja de
  * nivel: una fila automatica que no se confirma sigue automatica. caso_publicacion solo conoce
  * automatica|por_revisar: automatica_media se guarda allí como automatica con su instancia.
  */
 final class ResolverFilaEstado
 {
+    /** actuacion_publicacion.origen de los vínculos que deja este resolvedor. */
+    public const ORIGEN_VINCULO = 'estado_fila';
+
     private const NIVEL = [EstadoFila::POR_REVISAR => 0, EstadoFila::AUTOMATICA_MEDIA => 1, EstadoFila::AUTOMATICA => 2];
 
     public function __construct(private readonly CoincidenciaEstado $coincidencia = new CoincidenciaEstado) {}
@@ -36,11 +40,13 @@ final class ResolverFilaEstado
     /** @return string la asignación resultante */
     public function resolver(EstadoFila $fila): string
     {
+        $publicacion = $fila->publicacion()->firstOrFail();
         $candidatas = $this->coincidencia->instanciasSeguidas([$fila->radicado])->get($fila->radicado, collect());
+        // Sin instancia: se busca de nuevo, solo entre las del juzgado del estado.
+        $delJuzgado = $candidatas->filter(fn (Instancia $i) => $this->coincidencia->juzgadoCoincide($i, (string) $publicacion->titulo));
         $instancia = $fila->instancia_id !== null
             ? Instancia::find($fila->instancia_id)
-            : ($candidatas->count() === 1 ? $candidatas->first() : null);
-        $publicacion = $fila->publicacion()->firstOrFail();
+            : ($delJuzgado->count() === 1 ? $delJuzgado->first() : null);
 
         $nueva = EstadoFila::POR_REVISAR;
         $confirmada = null;
@@ -77,7 +83,7 @@ final class ResolverFilaEstado
             }
 
             foreach ($vinculos as $actuacionId => $confianza) {
-                $this->vincular($actuacionId, $publicacion->id, $confianza);
+                $this->vincular($actuacionId, $publicacion->id, $confianza, $fila->id);
             }
             if ($vinculos !== []) {
                 // La fijación cierta del estado (estado_pdf) entra en el próximo recálculo.
@@ -122,16 +128,17 @@ final class ResolverFilaEstado
         return $delDia->mapWithKeys(fn (Actuacion $a) => [(int) $a->id => VinculadorPublicaciones::POR_REVISAR])->all();
     }
 
-    private function vincular(int $actuacionId, int $publicacionId, string $confianza): void
+    /** Vínculo con origen estado_fila: el recálculo lo conserva y da la fijación estado_pdf. */
+    private function vincular(int $actuacionId, int $publicacionId, string $confianza, int $filaId): void
     {
+        $datos = ['confianza' => $confianza, 'origen' => self::ORIGEN_VINCULO, 'estado_fila_id' => $filaId, 'updated_at' => now()];
         $existente = DB::table('actuacion_publicacion')->where('actuacion_id', $actuacionId)->where('publicacion_id', $publicacionId)->first();
         if ($existente === null) {
-            DB::table('actuacion_publicacion')->insert([
-                'actuacion_id' => $actuacionId, 'publicacion_id' => $publicacionId, 'confianza' => $confianza,
-                'created_at' => now(), 'updated_at' => now(),
+            DB::table('actuacion_publicacion')->insert($datos + [
+                'actuacion_id' => $actuacionId, 'publicacion_id' => $publicacionId, 'created_at' => now(),
             ]);
-        } elseif ($existente->confianza !== $confianza && $confianza === VinculadorPublicaciones::ALTA) {
-            DB::table('actuacion_publicacion')->where('id', $existente->id)->update(['confianza' => $confianza, 'updated_at' => now()]);
+        } elseif ($existente->confianza !== VinculadorPublicaciones::ALTA || $confianza === VinculadorPublicaciones::ALTA) {
+            DB::table('actuacion_publicacion')->where('id', $existente->id)->update($datos);
         }
     }
 }

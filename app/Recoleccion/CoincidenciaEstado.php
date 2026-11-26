@@ -63,20 +63,16 @@ final class CoincidenciaEstado
     }
 
     /**
-     * Instancia de la fila entre las candidatas (mismo radicado). Con una sola, esa. Con varias:
-     * la única cuyo despacho es este juzgado en el directorio; si no, la única que acepta el
-     * comparador con el juzgado del estado. Si no hay una sola, null (nunca se adivina).
+     * Instancia de la fila entre las candidatas (mismo radicado), SIEMPRE con el juzgado
+     * comprobado, aunque haya una sola (un juzgado de ejecución publica procesos con los mismos
+     * 23 dígitos que el de origen): la única cuyo despacho es este juzgado en el directorio; si
+     * no, la única que acepta el comparador con el juzgado del estado. Si no hay una sola, null
+     * (la fila queda por_revisar; nunca se adivina).
      *
      * @param  Collection<int, Instancia>  $candidatas
      */
     public function elegir(Collection $candidatas, ?DespachoPortal $juzgado, string $nombreEnEstado): ?Instancia
     {
-        if ($candidatas->count() === 1) {
-            return $candidatas->first();
-        }
-        if ($candidatas->isEmpty()) {
-            return null;
-        }
         if ($juzgado !== null) {
             $porDirectorio = $candidatas->filter(fn (Instancia $i) => DespachoPortal::normalizarNombre($i->despacho_nombre) === $juzgado->despacho_nombre);
             if ($porDirectorio->count() === 1) {

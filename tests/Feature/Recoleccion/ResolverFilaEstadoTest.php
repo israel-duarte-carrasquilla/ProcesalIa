@@ -46,6 +46,7 @@ class ResolverFilaEstadoTest extends TestCase
             'publicacion_id' => $this->pub->id, 'caso_id' => $this->inst->caso_id, 'instancia_id' => $instanciaId,
             'radicado' => self::RAD, 'fecha_auto' => '2026-11-25', 'anotacion' => 'AUTO ADMITE DEMANDA',
             'anotacion_hash' => EstadoFila::hash('AUTO ADMITE DEMANDA'), 'asignacion' => $asignacion,
+            'fecha_estado' => '2026-11-26',
         ]);
     }
 
@@ -78,8 +79,8 @@ class ResolverFilaEstadoTest extends TestCase
 
         $this->assertSame(EstadoFila::AUTOMATICA, $f->asignacion);
         $this->assertNotNull($f->confirmada_cpnu_at);
-        $this->assertSame([[$act->id, 'alta']], DB::table('actuacion_publicacion')->where('publicacion_id', $this->pub->id)
-            ->get()->map(fn ($v) => [(int) $v->actuacion_id, $v->confianza])->all());
+        $this->assertSame([[$act->id, 'alta', 'estado_fila', $f->id]], DB::table('actuacion_publicacion')->where('publicacion_id', $this->pub->id)
+            ->get()->map(fn ($v) => [(int) $v->actuacion_id, $v->confianza, $v->origen, (int) $v->estado_fila_id])->all());
         $cp = $this->casoPublicacion();
         $this->assertSame('automatica', $cp->asignacion);
         $this->assertSame($this->inst->id, (int) $cp->instancia_id);
@@ -157,5 +158,18 @@ class ResolverFilaEstadoTest extends TestCase
         $f = $this->resolver($this->fila($this->inst->id, EstadoFila::AUTOMATICA));
 
         $this->assertSame(EstadoFila::AUTOMATICA, $f->asignacion);
+    }
+
+    public function test_fila_sin_instancia_con_un_solo_candidato_de_otro_juzgado_no_se_confirma(): void
+    {
+        $this->inst->forceFill(['despacho_nombre' => 'JUZGADO 002 CIVIL MUNICIPAL DE BARRANQUILLA'])->save();
+        $this->actuacion(1, '2026-11-25');
+
+        $f = $this->resolver($this->fila(null));
+
+        $this->assertSame(EstadoFila::POR_REVISAR, $f->asignacion);
+        $this->assertNull($f->instancia_id);
+        $this->assertNull($f->confirmada_cpnu_at);
+        $this->assertSame(0, DB::table('actuacion_publicacion')->count());
     }
 }
