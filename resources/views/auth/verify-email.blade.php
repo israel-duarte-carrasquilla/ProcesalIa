@@ -4,9 +4,13 @@
         Te enviamos un enlace a tu correo. Ábrelo para confirmar tu dirección y continuar. Si no te llegó, te enviamos otro.
     </div>
 
+    @if (session('error'))
+        <div class="mb-4 font-medium text-sm text-red-600">{{ session('error') }}</div>
+    @endif
+
     @if (session('status') == 'verification-link-sent')
         <div class="mb-4 font-medium text-sm text-green-600">
-            Te enviamos un nuevo enlace de confirmación.
+            Te enviamos un nuevo enlace de verificación a tu correo.
         </div>
     @endif
 

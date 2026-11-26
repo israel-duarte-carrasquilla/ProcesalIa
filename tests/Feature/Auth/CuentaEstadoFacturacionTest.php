@@ -120,4 +120,79 @@ class CuentaEstadoFacturacionTest extends TestCase
         $this->actingAs($user->fresh())->post('/cuenta/facturacion', $this->facturacionCompleta())->assertForbidden();
         $this->assertNull($user->organizacion->fresh()->numero_identificacion);
     }
+
+    private function restablecerClave(User $user): void
+    {
+        $token = \Illuminate\Support\Facades\Password::broker()->createToken($user);
+        $this->post('/logout');
+        $this->post('/reset-password', [
+            'token' => $token, 'email' => $user->email,
+            'password' => 'otra-clave-larga-123', 'password_confirmation' => 'otra-clave-larga-123',
+        ])->assertSessionHasNoErrors()->assertRedirect(route('login'));
+    }
+
+    public function test_restablecer_la_clave_antes_del_enlace_verifica_y_activa_una_sola_vez(): void
+    {
+        Notification::fake();
+        $sa = $this->superadmin();
+        $user = $this->registrar($this->facturacionCompleta());
+
+        $this->restablecerClave($user);
+
+        $this->assertTrue($user->fresh()->hasVerifiedEmail());
+        $this->assertSame(EstadoOrganizacion::Activa, $user->organizacion->fresh()->estado);
+        Notification::assertSentToTimes($sa, NuevaOrganizacionActiva::class, 1);
+
+        // Ni el enlace de verificación ni otro restablecimiento repiten la activación.
+        $this->verificar($user->fresh());
+        $this->restablecerClave($user->fresh());
+        Notification::assertSentToTimes($sa, NuevaOrganizacionActiva::class, 1);
+        $this->assertSame(1, \App\Models\Auditoria::where('accion', 'organizacion.activada_automaticamente')->count());
+    }
+
+    public function test_con_facturacion_completa_y_correo_sin_confirmar_pide_confirmar_el_correo(): void
+    {
+        $user = $this->registrar($this->facturacionCompleta());
+
+        $this->actingAs($user)->get('/cuenta/estado')->assertOk()
+            ->assertSee('Confirma tu correo')
+            ->assertSee('Apenas confirmes tu correo, podrás usar ProcesalIA.')
+            ->assertDontSee('Un integrante');
+    }
+
+    public function test_reenviar_el_enlace_desde_estado_muestra_mensaje_en_espanol(): void
+    {
+        Notification::fake();
+        $user = $this->registrar();
+
+        $this->actingAs($user)->from('/cuenta/estado')->post('/email/verification-notification')
+            ->assertRedirect('/cuenta/estado');
+
+        $this->get('/cuenta/estado')
+            ->assertSee('Te enviamos un nuevo enlace de verificación a tu correo.')
+            ->assertDontSee('verification-link-sent');
+    }
+
+    public function test_falla_del_correo_al_reenviar_no_da_error_500(): void
+    {
+        $user = $this->registrar();
+        $this->mock(\Illuminate\Contracts\Notifications\Dispatcher::class)
+            ->shouldReceive('send')->andThrow(new \RuntimeException('smtp'));
+
+        $this->actingAs($user)->from('/cuenta/estado')->post('/email/verification-notification')
+            ->assertRedirect('/cuenta/estado');
+
+        $this->get('/cuenta/estado')->assertOk()
+            ->assertSee('No pudimos enviar el correo; intenta de nuevo en unos minutos.');
+    }
+
+    public function test_perfil_sin_correo_verificado_en_espanol(): void
+    {
+        $user = $this->registrar();
+
+        $this->actingAs($user)->get('/profile')->assertOk()
+            ->assertSee('Tu correo no está confirmado.')
+            ->assertSee('Reenviar el enlace de confirmación')
+            ->assertDontSee('Your email address is unverified.');
+    }
 }

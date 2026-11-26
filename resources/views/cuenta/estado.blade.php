@@ -2,8 +2,13 @@
     @php($estado = $organizacion?->estado?->value)
     <h1 class="text-lg font-semibold text-gray-800">{{ $organizacion?->nombre }}</h1>
 
-    @if (session('status'))
+    @if (session('status') === 'verification-link-sent')
+        <p class="mt-4 text-sm font-medium text-green-700">Te enviamos un nuevo enlace de verificación a tu correo.</p>
+    @elseif (session('status'))
         <p class="mt-4 text-sm font-medium text-green-700">{{ session('status') }}</p>
+    @endif
+    @if (session('error'))
+        <p class="mt-4 text-sm font-medium text-red-700">{{ session('error') }}</p>
     @endif
 
     <p class="mt-4 text-sm text-gray-700">
