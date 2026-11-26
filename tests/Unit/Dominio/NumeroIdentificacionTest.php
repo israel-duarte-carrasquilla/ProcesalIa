@@ -12,18 +12,28 @@ class NumeroIdentificacionTest extends TestCase
 {
     public static function validos(): array
     {
+        $nbsp = "\u{00A0}";
+
         return [
             'NIT con puntos y DV' => [T::NIT, '800.197.268-4', '800197268-4'],
-            'NIT sin DV' => [T::NIT, '900123456', '900123456'],
-            'NIT con puntos sin DV' => [T::NIT, '900.123.456', '900123456'],
-            'NIT 10 dígitos' => [T::NIT, '9001234567', '9001234567'],
-            'NIT con espacios alrededor' => [T::NIT, ' 900123456-8 ', '900123456-8'],
+            'NIT con DV' => [T::NIT, '900123456-8', '900123456-8'],
+            'NIT sin guion: el último dígito es el DV' => [T::NIT, '9001234568', '900123456-8'],
+            'NIT sin guion con puntos' => [T::NIT, '9.001.234.568', '900123456-8'],
+            'NIT base de 8 dígitos' => [T::NIT, '12345678-8', '12345678-8'],
+            'NIT base de 10 dígitos' => [T::NIT, '9001234567-0', '9001234567-0'],
+            'NIT de 11 dígitos sin guion' => [T::NIT, '90012345670', '9001234567-0'],
+            'NIT con espacios alrededor e internos' => [T::NIT, ' 900 123 456 - 8 ', '900123456-8'],
+            'NIT con espacio duro' => [T::NIT, $nbsp.'900123456'.$nbsp.'-8'.$nbsp, '900123456-8'],
             'CC con puntos' => [T::CC, '1.020.304.050', '1020304050'],
             'CC 5 dígitos' => [T::CC, '12345', '12345'],
+            'CC con espacios' => [T::CC, ' 1 020 304 ', '1020304'],
             'CE alfanumérica' => [T::CE, 'AB123', 'AB123'],
+            'CE en mayúsculas' => [T::CE, 'ab123', 'AB123'],
             'CE 15' => [T::CE, str_repeat('A1', 7).'B', 'A1A1A1A1A1A1A1B'],
             'Pasaporte' => [T::PA, 'AX-12345', 'AX-12345'],
-            'NIT extranjero' => [T::NIT_EXT, '12-3456789', '12-3456789'],
+            'Pasaporte en mayúsculas' => [T::PA, 'ax-12345', 'AX-12345'],
+            'Pasaporte con espacio' => [T::PA, 'AB 123', 'AB123'],
+            'NIT extranjero en mayúsculas' => [T::NIT_EXT, 'de-3456789', 'DE-3456789'],
         ];
     }
 
@@ -36,21 +46,34 @@ class NumeroIdentificacionTest extends TestCase
     public static function invalidos(): array
     {
         return [
-            'NIT 8 dígitos' => [T::NIT, '90012345'],
-            'NIT 11 dígitos' => [T::NIT, '90012345678'],
-            'NIT con letras' => [T::NIT, '90012345A'],
+            'NIT 8 dígitos sin guion' => [T::NIT, '90012345'],
+            'NIT 12 dígitos sin guion' => [T::NIT, '900123456789'],
+            'NIT base de 7 dígitos' => [T::NIT, '1234567-1'],
+            'NIT base de 11 dígitos' => [T::NIT, '90012345678-1'],
+            'NIT sin DV que no cuadra' => [T::NIT, '9001234567'],
+            'NIT con puntos sin DV' => [T::NIT, '900.123.456'],
+            'NIT con letras' => [T::NIT, '90012345A-1'],
             'NIT DV de dos dígitos' => [T::NIT, '900123456-78'],
             'NIT DV incorrecto' => [T::NIT, '900.123.456-7'],
             'NIT vacío' => [T::NIT, ''],
+            'NIT puntos dobles' => [T::NIT, '..900..'],
+            'NIT puntos en los extremos' => [T::NIT, '.12345.'],
+            'NIT puntos mal agrupados' => [T::NIT, '9001.23456-8'],
+            'NIT solo ceros' => [T::NIT, '000000000-0'],
             'CC 4 dígitos' => [T::CC, '1234'],
             'CC 11 dígitos' => [T::CC, '12345678901'],
             'CC con guion' => [T::CC, '12345-6'],
+            'CC puntos mal agrupados' => [T::CC, '1020.304.050'],
+            'CC puntos en los extremos' => [T::CC, '.12345.'],
+            'CC solo ceros' => [T::CC, '00000'],
             'CE 2' => [T::CE, 'A1'],
             'CE 16' => [T::CE, str_repeat('A', 16)],
             'CE con guion' => [T::CE, 'AB-123'],
+            'CE solo ceros' => [T::CE, '000'],
             'PA 2' => [T::PA, 'A1'],
             'PA 21' => [T::PA, str_repeat('A', 21)],
-            'PA con espacio' => [T::PA, 'AB 123'],
+            'PA con punto' => [T::PA, 'AB.123'],
+            'PA solo ceros y guiones' => [T::PA, '00-00'],
             'NITE con punto' => [T::NIT_EXT, '12.345'],
         ];
     }
@@ -60,6 +83,16 @@ class NumeroIdentificacionTest extends TestCase
     {
         $this->expectException(IdentificacionInvalida::class);
         NumeroIdentificacion::normalizar($tipo, $entrada);
+    }
+
+    public function test_mensaje_de_nit_sin_dv(): void
+    {
+        try {
+            NumeroIdentificacion::normalizar(T::NIT, '9001234567');
+            $this->fail('Debía rechazar el NIT sin DV.');
+        } catch (IdentificacionInvalida $e) {
+            $this->assertSame('Escribe el NIT con su dígito de verificación, por ejemplo 900123456-8.', $e->getMessage());
+        }
     }
 
     public function test_mensaje_de_dv_incorrecto(): void

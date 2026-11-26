@@ -64,11 +64,19 @@ class Organizacion extends Model
         });
     }
 
-    /** "NIT 900123456-8", o null si no tiene identificación de facturación. */
+    /** Hay número pero no tipo: nit antiguo que no pasó la validación al migrar. */
+    public function identificacionPorRevisar(): bool
+    {
+        return $this->tipo_identificacion === null && filled($this->numero_identificacion);
+    }
+
+    /** "NIT 900123456-8" si están todos los datos mínimos de facturación; null si falta alguno. */
     public function identificacionFacturacion(): ?string
     {
-        if ($this->tipo_identificacion === null || blank($this->numero_identificacion)) {
-            return null;
+        foreach (['facturacion_nombre', 'tipo_identificacion', 'numero_identificacion', 'correo_facturacion'] as $minimo) {
+            if (blank($this->getAttribute($minimo))) {
+                return null;
+            }
         }
 
         return $this->tipo_identificacion->value.' '.$this->numero_identificacion;

@@ -151,6 +151,8 @@ class EditarOrganizacionTest extends TestCase
             'nombre largo' => [['nombre' => str_repeat('a', 256)], 'nombre'],
             'ciudad larga' => [['facturacion_ciudad' => str_repeat('a', 101)], 'facturacion_ciudad'],
             'teléfono largo' => [['facturacion_telefono' => str_repeat('1', 31)], 'facturacion_telefono'],
+            'número de más de 30' => [['tipo_identificacion' => 'PA', 'numero_identificacion' => str_repeat('A', 31)], 'numero_identificacion'],
+            'NIT sin DV' => [['numero_identificacion' => '9001234567'], 'numero_identificacion'],
         ];
     }
 
@@ -175,7 +177,8 @@ class EditarOrganizacionTest extends TestCase
     {
         return [
             'NIT con puntos y DV' => ['NIT', '900.123.456-8', '900123456-8'],
-            'NIT con puntos sin DV' => ['NIT', '900.123.456', '900123456'],
+            'NIT sin guion con DV' => ['NIT', '9001234568', '900123456-8'],
+            'pasaporte en minúsculas' => ['PA', 'ax-1234', 'AX-1234'],
             'CC con puntos' => ['CC', '1.020.304.050', '1020304050'],
             'pasaporte' => ['PA', 'AX-1234', 'AX-1234'],
         ];
@@ -237,17 +240,27 @@ class EditarOrganizacionTest extends TestCase
         $this->assertSame(0, Auditoria::where('accion', 'organizacion.actualizada')->count());
     }
 
-    public function test_no_cambia_estado_ni_origen_aunque_se_envien(): void
+    public function test_no_cambia_estado_origen_ni_aprobacion_aunque_se_envien(): void
     {
         $org = $this->organizacion();
+        $otro = User::factory()->create(['rol' => Rol::Superadmin, 'organizacion_id' => null]);
 
         $this->actingAs($this->superadmin())->put("/plataforma/organizaciones/{$org->id}", $this->datos([
-            'estado' => 'suspendida', 'origen' => 'registro',
+            'estado' => 'suspendida', 'origen' => 'registro', 'aprobada_por' => $otro->id,
         ]))->assertSessionHasNoErrors();
 
         $org->refresh();
         $this->assertSame('activa', $org->estado->value);
         $this->assertSame('superadmin', $org->origen);
+        $this->assertNull($org->aprobada_por);
+    }
+
+    public function test_mensaje_de_nit_sin_dv(): void
+    {
+        $org = $this->organizacion();
+
+        $this->actingAs($this->superadmin())->put("/plataforma/organizaciones/{$org->id}", $this->datos(['numero_identificacion' => '9001234567']))
+            ->assertSessionHasErrors(['numero_identificacion' => 'Escribe el NIT con su dígito de verificación, por ejemplo 900123456-8.']);
     }
 
     public function test_organizacion_inexistente_da_404(): void
@@ -257,15 +270,55 @@ class EditarOrganizacionTest extends TestCase
 
     public function test_indice_muestra_identificacion_y_enlace_editar(): void
     {
-        $con = $this->organizacion(['tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456-8']);
+        $con = $this->organizacion([
+            'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456-8', 'correo_facturacion' => 'f@bufete.test',
+        ]);
         $sin = Organizacion::create(['nombre' => 'Sin Datos', 'origen' => 'registro']);
 
         $this->actingAs($this->superadmin())->get('/plataforma/organizaciones')
             ->assertOk()
             ->assertSee('NIT 900123456-8')
             ->assertSee('Sin datos de facturación')
+            ->assertDontSee('Revisar identificación')
             ->assertSee(route('plataforma.organizaciones.edit', $con), false)
             ->assertSee(route('plataforma.organizaciones.edit', $sin), false);
+    }
+
+    public static function minimosIncompletos(): array
+    {
+        return [
+            'sin nombre de facturación' => [['facturacion_nombre' => null]],
+            'sin tipo ni número' => [['tipo_identificacion' => null, 'numero_identificacion' => null]],
+            'sin número' => [['numero_identificacion' => null]],
+            'sin correo' => [['correo_facturacion' => null]],
+        ];
+    }
+
+    #[DataProvider('minimosIncompletos')]
+    public function test_indice_sin_datos_si_falta_un_minimo(array $faltante): void
+    {
+        $org = $this->organizacion([
+            'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456-8', 'correo_facturacion' => 'f@bufete.test',
+        ]);
+        $org->forceFill($faltante)->save();
+
+        $this->actingAs($this->superadmin())->get('/plataforma/organizaciones')
+            ->assertSee('Sin datos de facturación')
+            ->assertDontSee('NIT 900123456-8');
+    }
+
+    public function test_indice_pide_revisar_numero_sin_tipo(): void
+    {
+        // Así queda un nit antiguo que no pasó la validación en la migración.
+        $org = $this->organizacion(['correo_facturacion' => 'f@bufete.test']);
+        $org->forceFill(['numero_identificacion' => '900-ABC', 'tipo_identificacion' => null])->save();
+
+        $this->actingAs($this->superadmin())->get('/plataforma/organizaciones')
+            ->assertSee('Revisar identificación')
+            ->assertDontSee('Sin datos de facturación');
+
+        $this->actingAs($this->superadmin())->get("/plataforma/organizaciones/{$org->id}/editar")
+            ->assertOk()->assertSee('value="900-ABC"', false);
     }
 
     public function test_nueva_organizacion_toma_el_nombre_como_nombre_de_facturacion(): void

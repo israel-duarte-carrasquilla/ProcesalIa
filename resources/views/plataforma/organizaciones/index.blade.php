@@ -28,7 +28,9 @@
                             <tr class="border-b">
                                 <td class="p-3">
                                     {{ $org->nombre }}
-                                    @if ($id = $org->identificacionFacturacion())
+                                    @if ($org->identificacionPorRevisar())
+                                        <span class="block text-xs text-amber-700">Revisar identificación</span>
+                                    @elseif ($id = $org->identificacionFacturacion())
                                         <span class="block text-xs text-gray-600">{{ $id }}</span>
                                     @else
                                         <span class="block text-xs text-amber-700">Sin datos de facturación</span>

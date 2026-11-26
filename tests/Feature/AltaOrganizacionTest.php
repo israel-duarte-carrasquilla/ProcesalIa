@@ -108,7 +108,7 @@ class AltaOrganizacionTest extends TestCase
         $this->actingAs($super)->post('/plataforma/organizaciones', [
             'organizacion' => 'Bufete Dos',
             'tipo_identificacion' => 'NIT',
-            'numero_identificacion' => '900123456',
+            'numero_identificacion' => '900123456-8',
             'name' => 'Beto Admin',
             'email' => 'beto@bufete.test',
         ])->assertRedirect('/plataforma/organizaciones');
@@ -200,7 +200,7 @@ class AltaOrganizacionTest extends TestCase
         });
 
         $this->actingAs($super)->post('/plataforma/organizaciones', [
-            'organizacion' => 'Nueva SAS', 'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456', 'name' => 'Beto', 'email' => 'beto@nueva.test',
+            'organizacion' => 'Nueva SAS', 'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456-8', 'name' => 'Beto', 'email' => 'beto@nueva.test',
         ])->assertSessionHasErrors('email');
 
         $this->assertSame($antes, Organizacion::count());

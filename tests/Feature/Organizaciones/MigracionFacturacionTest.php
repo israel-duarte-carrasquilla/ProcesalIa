@@ -3,6 +3,7 @@
 namespace Tests\Feature\Organizaciones;
 
 use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -12,104 +13,135 @@ class MigracionFacturacionTest extends TestCase
 {
     use RefreshDatabase;
 
-    /**
-     * La prueba ejecuta DDL (down/up). En SQLite es transaccional; en MySQL/MariaDB hace commit
-     * implícito, así que allí no se abre transacción. En ambos casos cada prueba deja el esquema
-     * migrado y borra sus filas en tearDown.
-     */
-    protected function connectionsToTransact(): array
-    {
-        $conexion = config('database.default');
-
-        return config("database.connections.{$conexion}.driver") === 'sqlite' ? [$conexion] : [];
-    }
-
-    /** @var list<int> */
-    private array $ids = [];
-
-    protected function tearDown(): void
-    {
-        if (! Schema::hasColumn('organizaciones', 'numero_identificacion')) {
-            $this->migracion()->up();
-        }
-        DB::table('organizaciones')->whereIn('id', $this->ids)->delete();
-
-        parent::tearDown();
-    }
-
     private const ARCHIVO = '2026_11_30_000001_datos_facturacion_en_organizaciones.php';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Estas pruebas ejecutan down()/up() (DDL). En MySQL/MariaDB la DDL no es transaccional:
+        // hace commit implícito, rompe la transacción de RefreshDatabase y alteraría el esquema
+        // que comparte el resto de la suite en CI. En SQLite la DDL se revierte con la transacción.
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('La prueba de la migración solo corre en SQLite (DDL transaccional).');
+        }
+    }
 
     private function migracion(): Migration
     {
         return require database_path('migrations/'.self::ARCHIVO);
     }
 
+    /** Vuelve a la forma anterior (columna nit) e inserta filas; devuelve sus ids por nombre. */
+    private function formaAnterior(array $nits): array
+    {
+        $this->migracion()->down();
+        $this->assertTrue(Schema::hasColumn('organizaciones', 'nit'));
+
+        $ids = [];
+        foreach ($nits as $nombre => $nit) {
+            $ids[$nombre] = DB::table('organizaciones')->insertGetId([
+                'nombre' => $nombre, 'nit' => $nit, 'estado' => 'activa', 'origen' => 'superadmin',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        return $ids;
+    }
+
+    private function fila(int $id): object
+    {
+        return DB::table('organizaciones')->find($id);
+    }
+
     public function test_backfill_desde_la_forma_anterior(): void
     {
-        $m = $this->migracion();
-        $m->down();
-        $this->assertTrue(Schema::hasColumn('organizaciones', 'nit'));
-        $this->assertFalse(Schema::hasColumn('organizaciones', 'numero_identificacion'));
+        $ids = $this->formaAnterior([
+            'Con DV' => '900123456-8',
+            'Con puntos' => '800.197.268-4',
+            'Sin guion' => ' 9001234568 ',
+            'Espacio duro' => "\u{00A0}800197268-4\u{00A0}",
+            'Sin DV' => '900123456',
+            'Inválido' => '900-ABC',
+            'Sin nit' => null,
+            'Vacío' => '   ',
+        ]);
 
-        $base = ['estado' => 'activa', 'origen' => 'superadmin', 'created_at' => now(), 'updated_at' => now()];
-        $this->ids[] = $conNit = DB::table('organizaciones')->insertGetId(['nombre' => 'Bufete Sintético SAS', 'nit' => '900123456'] + $base);
-        $this->ids[] = $sinNit = DB::table('organizaciones')->insertGetId(['nombre' => 'Otra Org', 'nit' => null] + $base);
-        $this->ids[] = $nitVacio = DB::table('organizaciones')->insertGetId(['nombre' => 'Org Vacía', 'nit' => ''] + $base);
-
-        $m->up();
+        $this->migracion()->up();
 
         $this->assertFalse(Schema::hasColumn('organizaciones', 'nit'));
-        $a = DB::table('organizaciones')->find($conNit);
-        $this->assertSame('NIT', $a->tipo_identificacion);
-        $this->assertSame('900123456', $a->numero_identificacion);
-        $this->assertSame('Bufete Sintético SAS', $a->facturacion_nombre);
-
-        $b = DB::table('organizaciones')->find($sinNit);
-        $this->assertNull($b->tipo_identificacion);
-        $this->assertNull($b->numero_identificacion);
-        $this->assertSame('Otra Org', $b->facturacion_nombre);
-
-        $c = DB::table('organizaciones')->find($nitVacio);
-        $this->assertNull($c->tipo_identificacion);
-        $this->assertNull($c->numero_identificacion);
+        $esperado = [
+            'Con DV' => ['NIT', '900123456-8'],
+            'Con puntos' => ['NIT', '800197268-4'],
+            'Sin guion' => ['NIT', '900123456-8'],
+            'Espacio duro' => ['NIT', '800197268-4'],
+            'Sin DV' => [null, '900123456'],   // no se adivina: queda para revisar
+            'Inválido' => [null, '900-ABC'],
+            'Sin nit' => [null, null],
+            'Vacío' => [null, null],
+        ];
+        foreach ($esperado as $nombre => [$tipo, $numero]) {
+            $f = $this->fila($ids[$nombre]);
+            $this->assertSame($tipo, $f->tipo_identificacion, $nombre);
+            $this->assertSame($numero, $f->numero_identificacion, $nombre);
+            $this->assertSame($nombre, $f->facturacion_nombre, $nombre);
+        }
 
         foreach (['facturacion_direccion', 'facturacion_ciudad', 'facturacion_telefono', 'contacto_facturacion_nombre',
             'contacto_facturacion_telefono', 'contacto_facturacion_correo'] as $col) {
             $this->assertTrue(Schema::hasColumn('organizaciones', $col), $col);
-            $this->assertNull($a->{$col});
         }
     }
 
-    public function test_down_restaura_nit(): void
+    public function test_up_se_niega_si_un_nit_no_cabe_sin_tocar_el_esquema(): void
     {
-        $this->ids[] = $id = DB::table('organizaciones')->insertGetId([
-            'nombre' => 'Org', 'estado' => 'activa', 'origen' => 'superadmin',
-            'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456-8', 'facturacion_nombre' => 'Org',
+        $ids = $this->formaAnterior(['Larga' => str_repeat('9', 31), 'Cabe' => '  '.str_repeat('9', 30).'  ']);
+
+        try {
+            $this->migracion()->up();
+            $this->fail('Debía negarse.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString((string) $ids['Larga'], $e->getMessage());
+            $this->assertStringNotContainsString((string) $ids['Cabe'], $e->getMessage());
+        }
+        $this->assertTrue(Schema::hasColumn('organizaciones', 'nit'));
+        $this->assertFalse(Schema::hasColumn('organizaciones', 'tipo_identificacion'));
+    }
+
+    public function test_reanuda_tras_una_migracion_parcial(): void
+    {
+        $ids = $this->formaAnterior(['Org' => '900.123.456-8']);
+        // Simula un fallo en MariaDB justo después del renombre (DDL ya confirmada, migración sin registrar).
+        Schema::table('organizaciones', fn (Blueprint $t) => $t->renameColumn('nit', 'numero_identificacion'));
+        Schema::table('organizaciones', fn (Blueprint $t) => $t->string('tipo_identificacion', 10)->nullable());
+
+        $this->migracion()->up();
+
+        $f = $this->fila($ids['Org']);
+        $this->assertSame('NIT', $f->tipo_identificacion);
+        $this->assertSame('900123456-8', $f->numero_identificacion);
+        $this->assertSame('Org', $f->facturacion_nombre);
+        $this->assertTrue(Schema::hasColumn('organizaciones', 'contacto_facturacion_correo'));
+    }
+
+    public function test_up_y_down_se_pueden_repetir(): void
+    {
+        $id = DB::table('organizaciones')->insertGetId([
+            'nombre' => 'Org', 'estado' => 'activa', 'origen' => 'superadmin', 'facturacion_nombre' => 'Razón Social',
+            'tipo_identificacion' => 'CC', 'numero_identificacion' => '1020304050',
         ]);
 
-        $this->migracion()->down();
+        $this->migracion()->up();
+        $f = $this->fila($id);
+        $this->assertSame('CC', $f->tipo_identificacion);
+        $this->assertSame('1020304050', $f->numero_identificacion);
+        $this->assertSame('Razón Social', $f->facturacion_nombre);
 
-        $this->assertSame('900123456-8', DB::table('organizaciones')->find($id)->nit);
+        $this->migracion()->down();
+        $this->migracion()->down();
+        $this->assertSame('1020304050', $this->fila($id)->nit);
         foreach (['numero_identificacion', 'tipo_identificacion', 'facturacion_nombre', 'contacto_facturacion_correo'] as $col) {
             $this->assertFalse(Schema::hasColumn('organizaciones', $col), $col);
         }
-    }
-
-    public function test_up_se_niega_si_un_nit_no_cabe(): void
-    {
-        $m = $this->migracion();
-        $m->down();
-        $this->ids[] = $id = DB::table('organizaciones')->insertGetId([
-            'nombre' => 'Org', 'estado' => 'activa', 'origen' => 'superadmin', 'nit' => str_repeat('9', 31),
-        ]);
-
-        try {
-            $m->up();
-            $this->fail('Debía negarse.');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString((string) $id, $e->getMessage());
-        }
-        $this->assertTrue(Schema::hasColumn('organizaciones', 'nit'));
-        DB::table('organizaciones')->where('id', $id)->update(['nit' => null]);
     }
 }
