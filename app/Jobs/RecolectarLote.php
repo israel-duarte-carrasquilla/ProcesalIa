@@ -212,7 +212,7 @@ class RecolectarLote implements ShouldQueue
             );
         } finally {
             if ($canal !== null) {
-                $canal->release();
+                CanalCpnu::soltar($canal);
                 CanalCpnu::registrarUso($this->proposito === self::CONFIRMACION ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS, now()->getTimestamp() - $t0);
             }
             $puesto?->release();

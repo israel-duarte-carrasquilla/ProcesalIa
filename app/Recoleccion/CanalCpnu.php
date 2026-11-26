@@ -6,6 +6,7 @@ use App\Jobs\RecolectarLote;
 use Carbon\CarbonInterface;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -23,6 +24,9 @@ use Illuminate\Support\Facades\DB;
 final class CanalCpnu
 {
     public const LOCK = 'cpnu-canal';
+
+    /** Hora (timestamp) en que se tomó el canal; vence con el lock (ocupadoDesde()). */
+    public const CLAVE_DESDE = 'cpnu-canal:desde';
 
     /**
      * Un prioritario cuenta como "esperando" si está disponible (available_at ya pasó) desde hace
@@ -45,15 +49,34 @@ final class CanalCpnu
     {
         $lock = Cache::lock(self::LOCK, $segundos);
         if ($esperar <= 0) {
-            return $lock->get() ? $lock : null;
+            if (! $lock->get()) {
+                return null;
+            }
+        } else {
+            try {
+                $lock->block($esperar);
+            } catch (LockTimeoutException) {
+                return null;
+            }
         }
-        try {
-            $lock->block($esperar);
+        Cache::put(self::CLAVE_DESDE, now()->getTimestamp(), $segundos);
 
-            return $lock;
-        } catch (LockTimeoutException) {
-            return null;
-        }
+        return $lock;
+    }
+
+    /** Suelta el canal tomado con tomar() (borra primero la marca: nadie la pisa mientras tanto). */
+    public static function soltar(Lock $lock): void
+    {
+        Cache::forget(self::CLAVE_DESDE);
+        $lock->release();
+    }
+
+    /** Desde cuándo un lote tiene el canal; null si está libre (o el lote murió y venció el lock). */
+    public static function ocupadoDesde(): ?CarbonInterface
+    {
+        $ts = Cache::get(self::CLAVE_DESDE);
+
+        return is_int($ts) ? Carbon::createFromTimestamp($ts) : null;
     }
 
     /** ¿Hay un lote prioritario esperando? Una consulta barata a `jobs` (solo con la cola database). */
