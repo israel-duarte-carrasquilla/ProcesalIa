@@ -168,8 +168,8 @@ class PlanificadorRecoleccion
      * consume el lote: se corren las demás y los casos quedan en un lote de seguimiento solo
      * con esa fuente, que espera a que venza el enfriamiento (o ESPERA_INCIDENTE_MIN si hay
      * incidente). Lo mismo para los casos que quedan sin CPNU por un límite a mitad del lote, y
- * para una falla de la búsqueda de CPNU por la fuente en sí (502, timeout, red) antes de que el
- * monitor abra un incidente: ni ese caso ni los siguientes le piden más a CPNU en el lote.
+     * para una falla de la búsqueda de CPNU por la fuente en sí (502, timeout, red) antes de que el
+     * monitor abra un incidente: ni ese caso ni los siguientes le piden más a CPNU en el lote.
      *
      * $seguimiento: el lote es de seguimiento; se saltan las fuentes que el caso ya consultó
      * bien desde $origen (por ejemplo, en la corrida de cada hora).
