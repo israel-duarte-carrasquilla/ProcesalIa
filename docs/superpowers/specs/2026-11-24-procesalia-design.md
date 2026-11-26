@@ -276,6 +276,20 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 - Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero.
   Detalle operativo: `docs/runbook.md` §8 y §8.3.
 
+**Flujo de estados por juzgado (Plan 2c).** El directorio `despachos_portal` aprende de los títulos
+de las publicaciones el prefijo con que el portal titula los estados de cada juzgado
+(`<prefijo>_DD-MM-AAAA (n).pdf`). En cada corrida, por juzgado con casos seguidos y prefijo, se busca
+la frase exacta entre comillas (día y 2 hábiles anteriores), se descarga el PDF de Justicia XXI y se
+lee (`LectorEstadoJusticiaXxi`). Solo se guardan las filas de radicados seguidos (`estado_filas`:
+fecha del estado, fecha del auto, anotación, instancia y asignación) y un `caso_publicacion` por caso;
+cada caso que aparece va a la cola prioritaria (CPNU y portal). `ResolverFilaEstado` confirma la fila
+contra CPNU (actuación del mismo día → vínculo `alta` y fijación `estado_pdf`); si CPNU no muestra el
+proceso, asignación automática de confianza media cuando el radicado y el juzgado coinciden con una
+sola instancia; si no, queda `por_revisar`. Los juzgados sin prefijo, sin formato, con prefijo vencido
+o con falla, y los radicados sin despacho, se revisan por radicado. Cada corrida guarda sus conteos
+(nunca radicados) y `/plataforma/recolector` los muestra junto con las colas, lo que queda por revisar,
+la capacidad y el directorio.
+
 **Por cada caso con al menos un seguimiento activo:**
 1. CPNU `Consulta/NumeroRadicacion` (todas las páginas). Por cada proceso devuelto:
    - Si no existe la instancia (por `cpnu_id_proceso`), crearla y traer `Detalle` y `Sujetos`;
@@ -315,6 +329,13 @@ Para cada actuación que no sea "Fijacion Estado", en este orden:
    el mismo lote que la providencia y con fecha en el nombre) → origen `portal_estado`.
 3. Si no: `fecha_fijacion = null`, origen `por_confirmar`. Nunca se usa la fecha de subida
    ni fechas encontradas en texto libre.
+
+**Origen `estado_pdf` (Plan 2c), con precedencia sobre los anteriores.** Si la actuación tiene un
+vínculo `alta` de origen `estado_fila` con una fila de un estado leído del PDF (`ResolverFilaEstado`:
+misma fecha del auto que la `fechaActuacion` y, si hay varias ese día, la que la anotación nombra),
+`fecha_fijacion` = fecha del estado al que pertenece la fila (`estado_filas.fecha_estado`), que es
+cierta porque sale del encabezado del PDF. Con varias filas de fechas distintas, la más temprana
+marcada `ambigua`. Ese vínculo confirmado no lo baja ni lo cambia el recálculo.
 
 Las publicaciones tipo `providencia` heredan la `fecha_fijacion` del estado subido en el mismo
 lote (misma instancia, misma `subida_at` exacta). Esta regla se basa en un solo caso real
