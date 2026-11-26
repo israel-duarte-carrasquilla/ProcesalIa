@@ -7,14 +7,15 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 
 /**
- * Corrida de estados por juzgado, a mano (Plan 2c). Sin interruptor: es de uso manual; la
- * programación es de la Task 5. Solo imprime conteos (nunca radicados ni nombres).
+ * Corrida de estados por juzgado (Plan 2c). Por defecto encola un trabajo por juzgado en la cola
+ * 'estados' (su worker/cron es de las Tasks 4/5); --inline los corre aquí (uso manual). Sin
+ * interruptor; la programación es de la Task 5. Solo imprime conteos (nunca radicados ni nombres).
  */
 class CorridaEstados extends Command
 {
     protected $signature = 'procesalia:corrida-estados
         {--fecha= : Día (AAAA-MM-DD) de Bogotá; por defecto, hoy en Bogotá}
-        {--en-cola : Solo encola los trabajos (por defecto corren aquí y el resumen sale completo)}';
+        {--inline : Corre cada juzgado aquí mismo (uso manual): el resumen sale completo}';
 
     protected $description = 'Lee el estado del día de cada juzgado con casos seguidos (solo imprime conteos)';
 
@@ -29,7 +30,7 @@ class CorridaEstados extends Command
             return self::INVALID;
         }
         $dia = $fecha === null ? now($zona)->startOfDay() : Carbon::createFromFormat('Y-m-d', $fecha, $zona)->startOfDay();
-        $enCola = (bool) $this->option('en-cola');
+        $enCola = ! $this->option('inline');
 
         $r = $corrida->ejecutar($dia, enLinea: ! $enCola);
 
@@ -41,6 +42,7 @@ class CorridaEstados extends Command
         $this->line("Juzgados sin formato: {$r->sinFormato}");
         $this->line("Juzgados sin prefijo: {$r->sinPrefijo}");
         $this->line("Casos a revisión por radicado: {$r->porRadicado}");
+        $this->line("Juzgados con prefijo sin resultados: {$r->prefijoSinResultados}");
         $this->line("Juzgados con falla: {$r->fallidos}");
 
         return self::SUCCESS;

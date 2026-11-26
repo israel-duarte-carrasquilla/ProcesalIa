@@ -67,6 +67,12 @@ return [
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
+    // Corrida de estados por juzgado (Plan 2c): cola propia de DescargarEstadoDespacho, para no
+    // esperar detrás de los lotes de recolección. Su worker/cron lo agregan las Tasks 4/5.
+    'estados' => [
+        'cola' => env('ESTADOS_COLA', 'estados'),
+    ],
+
     // Barrido matutino (08:00-09:00 Bogotá). Segundos por caso para estimar la capacidad (casos que
     // caben en 60 min con un worker = 3600 / segundos_por_caso). Con CPNU_PAUSA_MS=2500 un caso
     // toma unos 10 s (docs/runbook.md §8.1).

@@ -80,22 +80,23 @@ class CorridaEstadosTest extends TestCase
         return Http::response('no', 404);
     }
 
-    private function consulta(string $prefijo = self::PREF_FAM9): string
+    private function consulta(string $prefijo = self::PREF_FAM9, string $dia = self::DIA): string
     {
-        return '"'.$prefijo.'_'.self::DIA.'"';
+        return '"'.$prefijo.'_'.$dia.'"';
     }
 
     /** Publica en el portal falso un estado (búsqueda exacta + PDF). */
-    private function publicar(int $id, array $lineas, string $prefijo = self::PREF_FAM9, string $titulo = ''): void
+    private function publicar(int $id, array $lineas, string $prefijo = self::PREF_FAM9, string $titulo = '', string $dia = self::DIA): void
     {
-        $this->busquedas[$this->consulta($prefijo)][] = [$id, $titulo !== '' ? $titulo : $prefijo.'_'.self::DIA.' ('.count($this->busquedas[$this->consulta($prefijo)] ?? []) + 1 .').pdf'];
+        $consulta = $this->consulta($prefijo, $dia);
+        $this->busquedas[$consulta][] = [$id, $titulo !== '' ? $titulo : $prefijo.'_'.$dia.' ('.count($this->busquedas[$consulta] ?? []) + 1 .').pdf'];
         $this->pdfs[$id] = self::pdf($lineas);
     }
 
     /** @param  list<array{0: string, 1: string, 2: string}>  $filas */
-    private function estado(array $filas, string $numero = '203', ?int $registros = null): array
+    private function estado(array $filas, string $numero = '203', ?int $registros = null, string $encabezado = self::ENCABEZADO, string $juzgado = self::JUZGADO_FAM9): array
     {
-        return self::lineasEstado(self::JUZGADO_FAM9, $numero, self::ENCABEZADO, $filas, $registros);
+        return self::lineasEstado($juzgado, $numero, $encabezado, $filas, $registros);
     }
 
     private function filasTipicas(): array
@@ -206,13 +207,14 @@ class CorridaEstadosTest extends TestCase
 
         $r = app(CorridaEstados::class)->ejecutar(Carbon::parse('2026-11-26', 'America/Bogota'));
 
-        Queue::assertPushedOn('recoleccion', DescargarEstadoDespacho::class, fn ($j) => $j->dia === '2026-11-26');
-        Queue::assertPushed(DescargarEstadoDespacho::class, 1);
+        // El juzgado sin formato también se sigue intentando (y sus casos van por radicado).
+        Queue::assertPushedOn('estados', DescargarEstadoDespacho::class, fn ($j) => $j->dia === '2026-11-26');
+        Queue::assertPushed(DescargarEstadoDespacho::class, 2);
         $esperados = [$civ->caso_id, $sf->caso_id, $sinDespacho->caso_id];
         sort($esperados);
         $this->assertSame($esperados, $this->enviosA('recoleccion'));
         Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => ! $j->prioritaria && $j->fuentes === ['cpnu', 'portal']);
-        $this->assertSame(1, $r->juzgados);
+        $this->assertSame(2, $r->juzgados);
         $this->assertSame(1, $r->sinPrefijo);
         $this->assertSame(1, $r->sinFormato);
         $this->assertSame(3, $r->porRadicado);
@@ -241,11 +243,14 @@ class CorridaEstadosTest extends TestCase
 
             return $q['q'];
         })->values()->all();
-        $this->assertSame([
-            '"juzgado 009 familia barranquilla_'.self::DIA.'"',
-            '"otro prefijo viejo_'.self::DIA.'"',
-            $this->consulta(),
-        ], $consultas);
+        $dias = [self::DIA, '25-11-2026', '24-11-2026']; // el día y los 2 hábiles anteriores
+        $esperadas = [];
+        foreach (['juzgado 009 familia barranquilla', 'otro prefijo viejo', self::PREF_FAM9] as $p) {
+            foreach ($dias as $d) {
+                $esperadas[] = $this->consulta($p, $d);
+            }
+        }
+        $this->assertSame($esperadas, $consultas);
     }
 
     public function test_pdf_que_no_es_de_justicia_xxi_deja_el_juzgado_sin_formato_y_sus_casos_por_radicado(): void
@@ -260,6 +265,7 @@ class CorridaEstadosTest extends TestCase
         $fila = DespachoPortal::sole();
         $this->assertTrue($fila->sin_formato);
         $this->assertNotNull($fila->sin_formato_desde);
+        $this->assertNotNull($fila->sin_formato_confirmado_at);
         $this->assertSame([$a->caso_id], $this->enviosA('recoleccion'));
         $this->assertSame(0, EstadoFila::count());
         $this->assertNull(Publicacion::first()?->estado_leido_at);
@@ -406,6 +412,155 @@ class CorridaEstadosTest extends TestCase
         $this->assertSame(0, $this->pedidosPdf());
     }
 
+    public function test_el_mismo_caso_en_dos_estados_del_dia_va_dos_veces_a_prioritaria(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $a = $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8101, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']]));
+        $this->publicar(8102, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO DECRETA MEDIDA']], '204'));
+
+        $this->correr();
+
+        $this->assertSame([$a->caso_id, $a->caso_id], $this->enviosA('prioritaria'));
+        Queue::assertPushed(RecolectarLote::class, 2);
+    }
+
+    public function test_cada_fila_guarda_la_fecha_de_su_estado(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->instanciaSeguida(self::RAD_B, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        // Un PDF con dos estados: el del día y uno suplementario del día anterior.
+        $this->publicar(8101, array_merge(
+            $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']]),
+            $this->estado([[self::RAD_B, '24/11/2026', 'AUTO FIJA FECHA']], '202', encabezado: 'Miércoles, 25 De Noviembre De 2026'),
+        ));
+
+        $this->correr();
+
+        $this->assertSame(['2026-11-26', '2026-11-25'], EstadoFila::orderBy('radicado')->get()
+            ->map(fn ($f) => $f->fecha_estado->toDateString())->all());
+        $this->assertSame('2026-11-26', Publicacion::sole()->fecha_fijacion->toDateString());
+    }
+
+    public function test_estado_de_un_dia_habil_anterior_subido_tarde_se_lee(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $a = $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8101, $this->estado([[self::RAD_A, '24/11/2026', 'AUTO ADMITE DEMANDA']],
+            encabezado: 'Miércoles, 25 De Noviembre De 2026'), dia: '25-11-2026');
+
+        $this->correr();
+
+        $this->assertSame('2026-11-25', Publicacion::sole()->fecha_fijacion->toDateString());
+        $this->assertSame(1, EstadoFila::count());
+        $this->assertSame([$a->caso_id], $this->enviosA('prioritaria'));
+        $this->assertSame('2026-11-25', DespachoPortal::sole()->ultimo_estado_fecha->toDateString());
+    }
+
+    public function test_titulo_con_la_fecha_de_generacion_del_dia_anterior_se_encuentra(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        // El estado se fija el 26, pero el título lleva el 25 (día en que se generó).
+        $this->publicar(8101, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']]), dia: '25-11-2026');
+
+        $this->correr();
+
+        $this->assertSame('2026-11-26', Publicacion::sole()->fecha_fijacion->toDateString());
+        $this->assertSame('2026-11-26', EstadoFila::sole()->fecha_estado->toDateString());
+    }
+
+    public function test_prefijo_viejo_sin_resultados_manda_sus_casos_tambien_por_radicado(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $a = $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        // Último estado el viernes 20: más de 3 días hábiles antes del jueves 26.
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['ultimo_estado_fecha' => '2026-11-20']);
+
+        $r = $this->correr();
+
+        $this->assertSame([$a->caso_id], $this->enviosA('recoleccion'));
+        $this->assertSame(1, $r->prefijoSinResultados);
+        $this->assertSame(1, $r->porRadicado);
+    }
+
+    public function test_prefijo_reciente_sin_estado_hoy_no_va_por_radicado(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['ultimo_estado_fecha' => '2026-11-23']); // lunes: 3 hábiles
+
+        $r = $this->correr();
+
+        Queue::assertNotPushed(RecolectarLote::class);
+        $this->assertSame(0, $r->prefijoSinResultados);
+    }
+
+    public function test_juzgado_sin_formato_se_sigue_intentando_y_una_lectura_lo_limpia(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $a = $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, [
+            'sin_formato' => true, 'sin_formato_desde' => now()->subDays(2), 'sin_formato_confirmado_at' => now()->subDay(),
+        ]);
+        $this->publicar(8101, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']]));
+
+        $r = $this->correr();
+
+        $fila = DespachoPortal::sole();
+        $this->assertFalse($fila->sin_formato);
+        $this->assertNull($fila->sin_formato_desde);
+        $this->assertNull($fila->sin_formato_confirmado_at);
+        $this->assertSame(1, EstadoFila::count());
+        $this->assertSame([$a->caso_id], $this->enviosA('prioritaria'));
+        // Mientras estuvo sin formato, sus casos también fueron por radicado.
+        $this->assertSame([$a->caso_id], $this->enviosA('recoleccion'));
+        $this->assertSame(1, $r->sinFormato);
+    }
+
+    public function test_sin_formato_vence_a_los_7_dias_sin_una_falla_que_lo_confirme(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, [
+            'sin_formato' => true, 'sin_formato_desde' => now()->subDays(20), 'sin_formato_confirmado_at' => now()->subDays(8),
+            'ultimo_estado_fecha' => '2026-11-25',
+        ]);
+
+        $r = $this->correr();
+
+        $this->assertFalse(DespachoPortal::sole()->sin_formato);
+        $this->assertSame(0, $r->sinFormato);
+        Queue::assertNotPushed(RecolectarLote::class);
+    }
+
+    public function test_un_solo_candidato_de_otro_juzgado_queda_por_revisar(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $ejecucion = 'JUZGADO 002 CIVIL MUNICIPAL DE EJECUCION DE SENTENCIAS DE BARRANQUILLA';
+        $prefEjecucion = 'juzgado municipal - civil ejecucion 002 barranquilla';
+        // El proceso sigue con su juzgado de origen en CPNU; el de ejecución publica su estado
+        // con los mismos 23 dígitos.
+        $a = $this->instanciaSeguida(self::RAD_A, 'JUZGADO 002 CIVIL MUNICIPAL DE BARRANQUILLA');
+        $this->instanciaSeguida(self::RAD_B, $ejecucion);
+        $this->despachoPortal($ejecucion, $prefEjecucion);
+        $this->publicar(8101, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO AVOCA CONOCIMIENTO']],
+            juzgado: 'Juzgado Municipal - Civil Ejecucion 002 Barranquilla'), $prefEjecucion);
+
+        $this->correr();
+
+        $fila = EstadoFila::sole();
+        $this->assertSame(EstadoFila::POR_REVISAR, $fila->asignacion);
+        $this->assertNull($fila->instancia_id);
+        $this->assertSame('por_revisar', DB::table('caso_publicacion')->value('asignacion'));
+        $this->assertSame([$a->caso_id], $this->enviosA('prioritaria'));
+    }
+
     // ------------------------------------------------------------------ comando
 
     public function test_el_comando_imprime_solo_conteos_sin_radicados(): void
@@ -416,7 +571,7 @@ class CorridaEstadosTest extends TestCase
         $this->despachoPortal(self::FAM9, self::PREF_FAM9);
         $this->publicar(8101, $this->estado($this->filasTipicas()));
 
-        $codigo = Artisan::call('procesalia:corrida-estados', ['--fecha' => '2026-11-26']);
+        $codigo = Artisan::call('procesalia:corrida-estados', ['--fecha' => '2026-11-26', '--inline' => true]);
         $salida = Artisan::output();
 
         $this->assertSame(0, $codigo);
@@ -427,6 +582,7 @@ class CorridaEstadosTest extends TestCase
         $this->assertStringContainsString('Juzgados sin formato: 0', $salida);
         $this->assertStringContainsString('Juzgados sin prefijo: 0', $salida);
         $this->assertStringContainsString('Casos a revisión por radicado: 0', $salida);
+        $this->assertStringContainsString('Juzgados con prefijo sin resultados: 0', $salida);
         $this->assertDoesNotMatchRegularExpression('/\d{21,}/', $salida);
         $this->assertStringNotContainsString(self::PREF_FAM9, $salida);
     }
@@ -438,9 +594,9 @@ class CorridaEstadosTest extends TestCase
         $this->instanciaSeguida(self::RAD_A, self::FAM9);
         $this->despachoPortal(self::FAM9, self::PREF_FAM9);
 
-        Artisan::call('procesalia:corrida-estados', ['--en-cola' => true]);
+        Artisan::call('procesalia:corrida-estados'); // por defecto, a la cola
 
         $this->assertStringContainsString('2026-11-26', Artisan::output());
-        Queue::assertPushed(DescargarEstadoDespacho::class, fn ($j) => $j->dia === '2026-11-26');
+        Queue::assertPushedOn('estados', DescargarEstadoDespacho::class, fn ($j) => $j->dia === '2026-11-26');
     }
 }

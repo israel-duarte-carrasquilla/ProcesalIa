@@ -20,8 +20,9 @@ use Illuminate\Support\Facades\DB;
  * seguidos (estado_filas y caso_publicacion). Las filas ajenas no se guardan.
  *
  * Asignación de cada fila (ruling del dueño):
- * - instancia seguida con ese radicado exacto (una, o la de este juzgado entre varias) y estado
- *   completo: automatica en estado_filas y en caso_publicacion;
+ * - instancia seguida con ese radicado exacto y del juzgado de este estado (directorio o
+ *   comparador, aunque sea la única) y estado completo: automatica en estado_filas y en
+ *   caso_publicacion; si el juzgado no es el suyo, por_revisar sin instancia;
  * - estado incompleto: por_revisar, con la instancia candidata en estado_filas (la reconciliación
  *   prioritaria la resuelve con ResolverFilaEstado);
  * - sin instancia seguida pero con el caso (21 dígitos) seguido: instancia nueva posible,
@@ -42,8 +43,10 @@ final class RegistradorEstado
     }
 
     /**
+     * Devuelve también la publicación y la fecha del estado principal (el de $dia, o el primero).
+     *
      * @param  list<EstadoLeido>  $estados  no vacía
-     * @return array{filas: int, casos: list<int>, incompletos: int}
+     * @return array{publicacion_id: int, fecha: string, filas: int, casos: list<int>, incompletos: int}
      */
     public function registrar(ResultadoPortal $res, ?string $urlPdf, array $estados, DespachoPortal $juzgado, string $dia): array
     {
@@ -64,8 +67,10 @@ final class RegistradorEstado
 
         $guardadas = 0;
         $casos = [];
-        $this->bandeja->transaccion(function () use ($res, $urlPdf, $principal, $incompletos, $filas, $candidatas, $casosPorBase, $juzgado, &$guardadas, &$casos) {
+        $pubId = 0;
+        $this->bandeja->transaccion(function () use ($res, $urlPdf, $principal, $incompletos, $filas, $candidatas, $casosPorBase, $juzgado, &$guardadas, &$casos, &$pubId) {
             $pub = $this->publicacion($res, $urlPdf, $principal, $incompletos > 0);
+            $pubId = (int) $pub->id;
 
             /** @var array<int, list<array{0: ?int, 1: string}>> $porCaso caso => [instancia, asignación] */
             $porCaso = [];
@@ -81,7 +86,7 @@ final class RegistradorEstado
                     continue; // radicado ajeno: no se guarda nada
                 }
                 $asignacion = $instancia !== null && ! $estado->incompleto ? EstadoFila::AUTOMATICA : EstadoFila::POR_REVISAR;
-                $this->guardarFila($pub, $casoId, $instancia, $fila, $asignacion);
+                $this->guardarFila($pub, $casoId, $instancia, $estado, $fila, $asignacion);
                 $guardadas++;
                 $porCaso[$casoId][] = [$instancia?->id, $asignacion];
             }
@@ -95,7 +100,7 @@ final class RegistradorEstado
             $casos = array_map('intval', array_keys($porCaso));
         });
 
-        return ['filas' => $guardadas, 'casos' => $casos, 'incompletos' => $incompletos];
+        return ['publicacion_id' => $pubId, 'fecha' => $principal->fecha, 'filas' => $guardadas, 'casos' => $casos, 'incompletos' => $incompletos];
     }
 
     private function publicacion(ResultadoPortal $res, ?string $urlPdf, EstadoLeido $principal, bool $incompleto): Publicacion
@@ -125,7 +130,7 @@ final class RegistradorEstado
         return $pub;
     }
 
-    private function guardarFila(Publicacion $pub, int $casoId, ?Instancia $instancia, FilaEstado $fila, string $asignacion): void
+    private function guardarFila(Publicacion $pub, int $casoId, ?Instancia $instancia, EstadoLeido $estado, FilaEstado $fila, string $asignacion): void
     {
         $hash = EstadoFila::hash($fila->anotacion);
         $existente = EstadoFila::where('publicacion_id', $pub->id)->where('radicado', $fila->radicado23)
@@ -140,6 +145,7 @@ final class RegistradorEstado
             'caso_id' => $casoId,
             'instancia_id' => $instancia?->id,
             'radicado' => $fila->radicado23,
+            'fecha_estado' => $estado->fecha,
             'fecha_auto' => $fila->fechaAuto,
             'anotacion' => $fila->anotacion,
             'anotacion_hash' => $hash,

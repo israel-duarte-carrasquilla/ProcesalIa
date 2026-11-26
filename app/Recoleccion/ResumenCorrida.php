@@ -14,7 +14,7 @@ final class ResumenCorrida
 {
     public const CAMPOS = [
         'juzgados', 'estadosEncontrados', 'estadosLeidos', 'estadosIncompletos', 'filasSeguidas',
-        'casosPrioritaria', 'sinFormato', 'sinPrefijo', 'porRadicado', 'fallidos',
+        'casosPrioritaria', 'sinFormato', 'sinPrefijo', 'porRadicado', 'fallidos', 'prefijoSinResultados',
     ];
 
     private const TTL_HORAS = 48;
@@ -41,6 +41,9 @@ final class ResumenCorrida
 
     /** Juzgados cuyo estado no se pudo consultar (portal caído, sin PDF...): van por radicado. */
     public int $fallidos = 0;
+
+    /** Juzgados cuyo último estado leído es viejo (o nunca): sus casos fueron también por radicado. */
+    public int $prefijoSinResultados = 0;
 
     public function __construct(public readonly string $corridaId, public readonly string $dia) {}
 
