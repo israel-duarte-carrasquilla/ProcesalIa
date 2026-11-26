@@ -39,6 +39,18 @@ final class CalendarioHabil
         return $dia;
     }
 
+    /** Último día hábil estrictamente anterior a la fecha (a las 00:00 de Bogotá). */
+    public function anteriorHabil(DateTimeInterface $fecha): DateTimeImmutable
+    {
+        $dia = $this->aBogota($fecha)->setTime(0, 0);
+
+        do {
+            $dia = $dia->modify('-1 day');
+        } while (! $this->esHabil($dia));
+
+        return $dia;
+    }
+
     private function aBogota(DateTimeInterface $fecha): DateTimeImmutable
     {
         return DateTimeImmutable::createFromInterface($fecha)->setTimezone(new DateTimeZone(self::ZONA));
