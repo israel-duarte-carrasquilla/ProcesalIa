@@ -30,9 +30,10 @@ use Throwable;
  *
  * Nunca se pierde un caso:
  * - PDF que no es de Justicia XXI (lector vacío, texto ilegible o una bomba que TextoPdf corta):
- *   el juzgado queda sin_formato y sus casos van por radicado. Se sigue buscando su estado en
- *   cada corrida (con sus casos también por radicado); la primera lectura buena lo limpia, y
- *   vence a los 7 días sin una falla que lo confirme.
+ *   el juzgado queda sin_formato y sus casos van por radicado; ese archivo queda con
+ *   lectura_fallida_at y no se vuelve a descargar. Se siguen buscando sus estados NUEVOS en cada
+ *   corrida (con sus casos también por radicado); la primera lectura buena lo limpia, y vence a
+ *   los 7 días sin una falla que lo confirme.
  * - Falla de la búsqueda o la descarga: sus casos van por radicado en esta corrida.
  * - Prefijo viejo (sin estado leído en 3 días hábiles, o nunca): sus casos van también por
  *   radicado ("prefijo sin resultados").
@@ -152,6 +153,7 @@ class DescargarEstadoDespacho implements ShouldQueue
             }
             unset($bytes);
             if ($estados === []) {
+                $registrador->marcarLecturaFallida($res, $url); // ese archivo no se vuelve a bajar
                 $this->marcarSinFormato($directorio, $juzgado);
                 $problema = true;
 
@@ -261,7 +263,10 @@ class DescargarEstadoDespacho implements ShouldQueue
     {
         [$columna, $id] = $res->columnaIdentidad();
 
-        return Publicacion::where($columna, $id)->whereNotNull('estado_leido_at')->exists();
+        // Leído, o ilegible (lectura_fallida_at): ninguno se vuelve a descargar.
+        return Publicacion::where($columna, $id)
+            ->where(fn ($q) => $q->whereNotNull('estado_leido_at')->orWhereNotNull('lectura_fallida_at'))
+            ->exists();
     }
 
     private function marcarSinFormato(DirectorioDespachos $directorio, DespachoPortal $juzgado): void

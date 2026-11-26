@@ -273,6 +273,29 @@ class CorridaEstadosTest extends TestCase
         $this->assertSame(1, $r->porRadicado);
     }
 
+    public function test_un_pdf_ilegible_no_se_vuelve_a_descargar_y_solo_se_prueban_estados_nuevos(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8101, ['Acta de reparto', 'Texto libre sin formato de Justicia XXI']);
+        $this->correr();
+
+        $this->assertNotNull(Publicacion::where('portal_file_entry_id', 8101)->sole()->lectura_fallida_at);
+
+        Carbon::setTestNow('2026-11-26 17:00:00');
+        $this->correr();
+        $this->assertSame(1, $this->pedidosPdf()); // el ilegible no se vuelve a pedir
+
+        // Un estado NUEVO del juzgado sin formato sí se prueba (y, legible, limpia el flag).
+        $this->publicar(8102, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']], '204'));
+        Carbon::setTestNow('2026-11-26 19:00:00');
+        $this->correr();
+        $this->assertSame(2, $this->pedidosPdf());
+        $this->assertFalse(DespachoPortal::sole()->sin_formato);
+        $this->assertSame(1, EstadoFila::count());
+    }
+
     public function test_bomba_de_pdf_se_trata_igual_que_sin_formato(): void
     {
         Queue::fake([RecolectarLote::class]);

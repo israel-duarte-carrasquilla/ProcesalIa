@@ -103,10 +103,28 @@ final class RegistradorEstado
         return ['publicacion_id' => $pubId, 'fecha' => $principal->fecha, 'filas' => $guardadas, 'casos' => $casos, 'incompletos' => $incompletos];
     }
 
-    private function publicacion(ResultadoPortal $res, ?string $urlPdf, EstadoLeido $principal, bool $incompleto): Publicacion
+    /**
+     * El PDF de este resultado no se pudo leer como estado: se guarda la publicación (solo
+     * metadatos) con lectura_fallida_at, para no volver a descargar ese archivo.
+     */
+    public function marcarLecturaFallida(ResultadoPortal $res, ?string $urlPdf): void
+    {
+        DB::transaction(function () use ($res, $urlPdf) {
+            $pub = $this->existenteOnueva($res);
+            $pub->tipo ??= 'estado';
+            if ($pub->url_pdf === null && $urlPdf !== null) {
+                $pub->fill(['url_pdf' => $urlPdf, 'url_pdf_intentos' => (int) $pub->url_pdf_intentos + 1, 'url_pdf_intentado_at' => now()]);
+            }
+            $pub->lectura_fallida_at = now();
+            $pub->save();
+        });
+    }
+
+    private function existenteOnueva(ResultadoPortal $res): Publicacion
     {
         [$columna, $id] = $res->columnaIdentidad();
-        $pub = Publicacion::where($columna, $id)->lockForUpdate()->first() ?? new Publicacion([
+
+        return Publicacion::where($columna, $id)->lockForUpdate()->first() ?? new Publicacion([
             $columna => $id,
             'titulo' => TextoFuente::corto($res->titulo),
             'subida_at' => $res->subidaAt === null ? null : Carbon::instance($res->subidaAt)->utc(),
@@ -115,6 +133,11 @@ final class RegistradorEstado
             'extracto' => $res->extracto,
             'vista_primera_vez_at' => now(),
         ]);
+    }
+
+    private function publicacion(ResultadoPortal $res, ?string $urlPdf, EstadoLeido $principal, bool $incompleto): Publicacion
+    {
+        $pub = $this->existenteOnueva($res);
         $pub->fill([
             'tipo' => 'estado',
             'numero_estado' => TextoFuente::corto($principal->numero !== '' ? $principal->numero : $pub->numero_estado),
