@@ -253,4 +253,60 @@ class ClientePortalTest extends TestCase
         }
         Http::assertSentCount(1);
     }
+
+    // ---------------------------------------------------------------- descargarPdf
+
+    private const PDF_URL = 'https://publicacionesprocesales.ramajudicial.gov.co/documents/1/2/estado.pdf/abc?version=1.0';
+
+    public function test_descarga_los_bytes_del_pdf(): void
+    {
+        Http::fake(['*' => Http::response('%PDF-1.4 contenido', 200, ['Content-Type' => 'application/pdf'])]);
+
+        $this->assertSame('%PDF-1.4 contenido', app(ClientePortal::class)->descargarPdf(self::PDF_URL));
+        Http::assertSent(fn (Request $q) => $q->url() === self::PDF_URL);
+    }
+
+    public function test_descarga_rechaza_otro_host_sin_pedir_nada(): void
+    {
+        Http::fake();
+        foreach (['https://evil.example/documents/1.pdf', 'ftp://publicacionesprocesales.ramajudicial.gov.co/documents/1.pdf', '/documents/1.pdf'] as $url) {
+            try {
+                app(ClientePortal::class)->descargarPdf($url);
+                $this->fail("Debió rechazar {$url}");
+            } catch (ErrorFuente $e) {
+                $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+            }
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_descarga_corta_al_pasar_el_tope_de_tamano(): void
+    {
+        Http::fake(['*' => Http::response('%PDF-'.str_repeat('x', 2000), 200)]);
+        try {
+            app(ClientePortal::class)->descargarPdf(self::PDF_URL, 1000);
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+            $this->assertStringContainsString('1000', $e->getMessage());
+        }
+    }
+
+    public function test_descarga_rechaza_content_length_mayor_que_el_tope(): void
+    {
+        Http::fake(['*' => Http::response('%PDF-', 200, ['Content-Length' => '999999999'])]);
+        $this->expectException(ErrorFuente::class);
+        app(ClientePortal::class)->descargarPdf(self::PDF_URL, 1000);
+    }
+
+    public function test_descarga_con_http_de_error_lanza_error_http(): void
+    {
+        Http::fake(['*' => Http::response('no', 404)]);
+        try {
+            app(ClientePortal::class)->descargarPdf(self::PDF_URL);
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::HTTP, $e->tipo);
+        }
+    }
 }
