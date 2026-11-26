@@ -348,4 +348,22 @@ class SeguimientoLotesTest extends TestCase
         $this->assertSame(['http', 'omitido'], Revision::where('caso_id', $a->id)->orderBy('id')->pluck('error_tipo')->all());
         $this->assertSame(['omitido'], Revision::where('caso_id', $b->id)->pluck('error_tipo')->all());
     }
+
+    // ------------------------------------------------------------------ compatibilidad y atraso
+
+    public function test_un_lote_serializado_por_la_clase_anterior_corre_como_lote_normal(): void
+    {
+        $a = $this->caso(self::R1);
+        // Forma del payload antes del despliegue: sin origen ni disponibleDesde.
+        $viejo = 'O:23:"App\\Jobs\\RecolectarLote":3:{s:7:"casoIds";a:1:{i:0;i:'.$a->id.';}'
+            .'s:7:"fuentes";a:2:{i:0;s:4:"cpnu";i:1;s:6:"portal";}s:5:"queue";s:11:"recoleccion";}';
+
+        $job = unserialize($viejo);
+        $this->assertInstanceOf(RecolectarLote::class, $job);
+        $this->assertFalse($job->esSeguimiento());
+        $this->assertSame(RecolectarLote::class, $job->displayName());
+        $this->correr($job)->assertNotReleased();
+
+        $this->assertEqualsCanonicalizing(['cpnu', 'portal'], Revision::where('caso_id', $a->id)->pluck('fuente')->all());
+    }
 }

@@ -47,8 +47,15 @@ class RecolectarLote implements ShouldQueue
 
     public bool $failOnTimeout = true;
 
-    /** Timestamp del despacho del lote original. */
-    public int $origen;
+    /**
+     * Timestamp del despacho del lote original. Con valor por defecto (y $disponibleDesde fuera
+     * del constructor): un lote serializado antes de estas propiedades se deserializa sin ellas y
+     * corre como lote normal, con origen = cuando corre.
+     */
+    public ?int $origen = null;
+
+    /** Timestamp desde el que corre un lote de seguimiento; null en los lotes normales. */
+    public ?int $disponibleDesde = null;
 
     /**
      * @param  list<int>  $casoIds
@@ -56,9 +63,10 @@ class RecolectarLote implements ShouldQueue
      * @param  ?int  $origen  timestamp del lote original (un seguimiento conserva el de su origen)
      * @param  ?int  $disponibleDesde  timestamp; solo en los lotes de seguimiento
      */
-    public function __construct(public array $casoIds, public array $fuentes, ?int $origen = null, public ?int $disponibleDesde = null)
+    public function __construct(public array $casoIds, public array $fuentes, ?int $origen = null, ?int $disponibleDesde = null)
     {
         $this->origen = $origen ?? now()->getTimestamp();
+        $this->disponibleDesde = $disponibleDesde;
         // Cola propia: un lote largo no frena los correos (worker aparte, ver docs/runbook.md §8).
         $this->onQueue((string) config('fuentes.recoleccion.cola', 'recoleccion'));
     }
@@ -102,7 +110,7 @@ class RecolectarLote implements ShouldQueue
                     }
                 }
             }
-            $planificador->recolectarLote($this->casoIds, $this->fuentes, Carbon::createFromTimestamp($this->origen), $this->esSeguimiento());
+            $planificador->recolectarLote($this->casoIds, $this->fuentes, Carbon::createFromTimestamp($this->origen ?? now()->getTimestamp()), $this->esSeguimiento());
         } finally {
             $puesto->release();
         }
