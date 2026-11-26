@@ -20,9 +20,15 @@ class PortalFalso extends ClientePortal
     /** @var array<int, true> fileEntryId cuyo PDF falla */
     public array $pdfFalla = [];
 
+    /** @var ?callable(string): void se llama en cada búsqueda (p. ej. para simular algo que pasa a mitad del lote) */
+    public $alBuscar = null;
+
     public function buscar(string $radicado23): array
     {
         $this->llamadas[] = "buscar:{$radicado23}";
+        if ($this->alBuscar !== null) {
+            ($this->alBuscar)($radicado23);
+        }
         $r = $this->resultados[$radicado23] ?? [];
         if ($r instanceof \Throwable) {
             throw $r;
