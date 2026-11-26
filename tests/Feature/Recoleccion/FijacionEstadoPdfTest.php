@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Models\Actuacion;
 use App\Models\EstadoFila;
 use App\Models\Instancia;
+use App\Models\Publicacion;
 use App\Recoleccion\ReconciliadorCaso;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -114,5 +115,45 @@ class FijacionEstadoPdfTest extends TestCase
         $auto->refresh();
         $this->assertSame('cpnu_fijacion', $auto->fecha_fijacion_origen);
         $this->assertSame(0, DB::table('actuacion_publicacion')->count());
+    }
+
+    public function test_vinculo_confirmado_no_baja_aunque_el_vinculador_de_por_revisar_al_mismo_par(): void
+    {
+        // Dos autos fijados el 26 (CPNU) y dos providencias del lote del estado del 26: el
+        // vinculador no puede emparejarlos y da por_revisar a todos los pares, también al par
+        // (auto, publicación) que ResolverFilaEstado confirmó.
+        $auto = $this->actuacion(1, 'Auto admite demanda', '2026-11-25');
+        $this->actuacion(2, 'Auto requiere parte', '2026-11-25');
+        $this->actuacion(3, 'Fijacion Estado', '2026-11-25', '2026-11-26');
+        $lote = ['subida_at' => '2026-11-26 12:05:00', 'subida_por' => 'Funcionario'];
+        Publicacion::create(['portal_file_entry_id' => 9001, 'titulo' => 'estado 203 '.self::PREF_FAM9.'_26-11-2026.pdf', 'tipo' => 'estado'] + $lote);
+        $pub = Publicacion::create(['portal_file_entry_id' => 9002, 'titulo' => 'documento uno.pdf', 'tipo' => 'providencia',
+            'numero_estado' => '203', 'fecha_fijacion' => '2026-11-26', 'estado_leido_at' => now()] + $lote);
+        $otra = Publicacion::create(['portal_file_entry_id' => 9003, 'titulo' => 'documento dos.pdf', 'tipo' => 'providencia'] + $lote);
+        foreach (Publicacion::all() as $p) {
+            $this->vincularCaso($p, $this->inst->caso_id, $this->inst->id, 'automatica');
+        }
+        $fila = EstadoFila::create([
+            'publicacion_id' => $pub->id, 'caso_id' => $this->inst->caso_id, 'instancia_id' => $this->inst->id,
+            'radicado' => self::RAD, 'fecha_auto' => '2026-11-25', 'fecha_estado' => '2026-11-26',
+            'anotacion' => 'AUTO ADMITE', 'anotacion_hash' => EstadoFila::hash('AUTO ADMITE'),
+            'asignacion' => EstadoFila::AUTOMATICA, 'confirmada_cpnu_at' => now(),
+        ]);
+        DB::table('actuacion_publicacion')->insert([
+            'actuacion_id' => $auto->id, 'publicacion_id' => $pub->id, 'confianza' => 'alta',
+            'origen' => 'estado_fila', 'estado_fila_id' => $fila->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->recalcular();
+        // Control: el vinculador sí da por_revisar en este escenario.
+        $this->assertSame('por_revisar', DB::table('actuacion_publicacion')->where('publicacion_id', $otra->id)->where('actuacion_id', $auto->id)->value('confianza'));
+        $this->inst->caso->forceFill(['fijacion_recalculada_at' => null])->save();
+        $this->recalcular();
+
+        $v = DB::table('actuacion_publicacion')->where('actuacion_id', $auto->id)->where('publicacion_id', $pub->id)->sole();
+        $this->assertSame(['alta', 'estado_fila', $fila->id], [$v->confianza, $v->origen, (int) $v->estado_fila_id]);
+        $auto->refresh();
+        $this->assertSame('estado_pdf', $auto->fecha_fijacion_origen);
+        $this->assertSame('2026-11-26', $auto->fecha_fijacion?->toDateString());
     }
 }

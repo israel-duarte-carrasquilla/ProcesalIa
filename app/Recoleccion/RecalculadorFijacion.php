@@ -307,11 +307,6 @@ final class RecalculadorFijacion
     private function sincronizarVinculos(array $actuacionIds, array $vinculos, array $documentosCpnu, array $delEstado = []): void
     {
         $deseados = [];
-        foreach ($delEstado as $actId => $estados) {
-            foreach ($estados as $e) {
-                $deseados["{$actId}-{$e['publicacion_id']}"] = [$actId, $e['publicacion_id'], VinculadorPublicaciones::ALTA];
-            }
-        }
         foreach ($vinculos as [$actId, $pubId, $confianza]) {
             $deseados["{$actId}-{$pubId}"] = [$actId, $pubId, $confianza];
         }
@@ -320,10 +315,22 @@ final class RecalculadorFijacion
                 $deseados["{$actId}-{$pubId}"] = [$actId, $pubId, 'alta'];
             }
         }
+        // Los de ResolverFilaEstado mandan: se aplican al final y el vinculador nunca les cambia
+        // la confianza ni el origen (si no, el vínculo cierto se perdería en el recálculo).
+        $confirmados = [];
+        foreach ($delEstado as $actId => $estados) {
+            foreach ($estados as $e) {
+                $confirmados["{$actId}-{$e['publicacion_id']}"] = true;
+                unset($deseados["{$actId}-{$e['publicacion_id']}"]);
+            }
+        }
 
         $actuales = DB::table('actuacion_publicacion')->whereIn('actuacion_id', $actuacionIds)->get();
         foreach ($actuales as $fila) {
             $clave = "{$fila->actuacion_id}-{$fila->publicacion_id}";
+            if (isset($confirmados[$clave])) {
+                continue; // fila origen estado_fila confirmada: intacta
+            }
             if (! isset($deseados[$clave])) {
                 DB::table('actuacion_publicacion')->where('id', $fila->id)->delete();
             } elseif ($fila->confianza !== $deseados[$clave][2]) {
