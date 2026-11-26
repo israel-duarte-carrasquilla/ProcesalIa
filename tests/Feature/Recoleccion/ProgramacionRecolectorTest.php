@@ -147,4 +147,27 @@ class ProgramacionRecolectorTest extends TestCase
         $this->assertSame([], $this->eventos('procesalia:recolectar'));
         $this->assertSame([], $this->eventos('procesalia:barrido-matutino'));
     }
+
+    public function test_si_el_comando_falla_la_franja_se_libera_y_otro_minuto_lo_reintenta(): void
+    {
+        $this->assertTrue($this->corre('procesalia:corrida-estados', '2026-11-26 08:02'));
+        foreach ($this->eventos('procesalia:corrida-estados') as $e) {
+            $e->exitCode = 1; // el comando lanzó
+            $e->callAfterCallbacks($this->app);
+        }
+
+        $this->assertTrue($this->corre('procesalia:corrida-estados', '2026-11-26 08:03'));
+        $this->assertFalse($this->corre('procesalia:corrida-estados', '2026-11-26 08:04'));
+    }
+
+    public function test_si_el_comando_termina_bien_la_franja_queda_tomada(): void
+    {
+        $this->assertTrue($this->corre('procesalia:confirmar-casos', '2026-11-26 11:31'));
+        foreach ($this->eventos('procesalia:confirmar-casos') as $e) {
+            $e->exitCode = 0;
+            $e->callAfterCallbacks($this->app);
+        }
+
+        $this->assertFalse($this->corre('procesalia:confirmar-casos', '2026-11-26 11:32'));
+    }
 }

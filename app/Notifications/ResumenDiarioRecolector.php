@@ -87,7 +87,7 @@ class ResumenDiarioRecolector extends Notification implements ShouldQueue
         }
 
         $fallidos = (int) ($this->datos['fallidos'] ?? 0);
-        $l[] = "Trabajos fallidos en las últimas 24 h: {$fallidos}.";
+        $l[] = "Trabajos fallidos desde el resumen anterior: {$fallidos}.";
         if ($fallidos > 0) {
             $problemas = true;
             $l[] = 'Qué hacer: revíselos con php artisan queue:failed (los casos de un lote fallido se reencolan solos; un fallo que se repite es un error a corregir).';

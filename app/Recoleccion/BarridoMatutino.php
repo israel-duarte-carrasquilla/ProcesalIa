@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\Log;
  *   (ninguna corrida registró nada en la ventana) y sin prefijo;
  * - cubierto por estado: todas las instancias seguidas del caso están en juzgados cuyo estado se
  *   leyó en la ventana (el caso aparece en él o, si no, consta que no tuvo providencia ese día) o
- *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día);
+ *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día y sin
+ *   incidente del portal en la ventana: entonces una búsqueda vacía no prueba nada);
  *   y ningún radicado del caso queda sin despacho;
  * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) en la ventana en
  *   CPNU y en el portal, o solo en CPNU si el portal estuvo en incidente en la ventana;
@@ -87,6 +88,8 @@ final class BarridoMatutino
         $fecha = $desde->copy()->setTimezone(self::ZONA)->format('Y-m-d');
         $ids = $this->casosActivosDesde($desde);
 
+        // Durante un incidente del portal, una búsqueda vacía (sin estado) no prueba nada: no cubre.
+        $portalCaido = $this->portalEnIncidente($desde, $hasta);
         $juzgados = array_fill_keys(self::RESULTADOS, 0);
         $porJuzgado = [];
         $cubre = [];
@@ -96,7 +99,7 @@ final class BarridoMatutino
             if ($d->portal !== null) {
                 $porJuzgado[(int) $d->portal->id] = $r;
             }
-            $cubre[$d->despacho_nombre] = in_array($r, EstadosDelDia::CUBREN, true);
+            $cubre[$d->despacho_nombre] = $r === EstadosDelDia::LEIDO || ($r === EstadosDelDia::SIN_ESTADO && ! $portalCaido);
         }
         ksort($porJuzgado);
 
@@ -121,7 +124,7 @@ final class BarridoMatutino
                 $resto[] = $id;
             }
         }
-        $porRadicado = $this->revisadosPorRadicado($resto, $desde, $hasta);
+        $porRadicado = $this->revisadosPorRadicado($resto, $desde, $hasta, $portalCaido);
         $sinRevisar = count($resto) - $porRadicado;
 
         $res = [
@@ -161,10 +164,8 @@ final class BarridoMatutino
      *
      * @param  list<int>  $ids
      */
-    private function revisadosPorRadicado(array $ids, Carbon $desde, Carbon $hasta): int
+    private function revisadosPorRadicado(array $ids, Carbon $desde, Carbon $hasta, bool $portalCaido): int
     {
-        $portalCaido = IncidenteFuente::where('fuente', 'portal')->where('inicio_at', '<=', $hasta)
-            ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $desde))->exists();
         $n = 0;
         foreach (array_chunk($ids, 500) as $parte) {
             $fuentes = [];
@@ -183,5 +184,12 @@ final class BarridoMatutino
         }
 
         return $n;
+    }
+
+    /** ¿Estuvo el portal en incidente en algún momento de la ventana? */
+    private function portalEnIncidente(Carbon $desde, Carbon $hasta): bool
+    {
+        return IncidenteFuente::where('fuente', 'portal')->where('inicio_at', '<=', $hasta)
+            ->where(fn ($q) => $q->whereNull('fin_at')->orWhere('fin_at', '>=', $desde))->exists();
     }
 }

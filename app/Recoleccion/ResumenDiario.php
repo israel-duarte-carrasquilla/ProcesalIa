@@ -14,12 +14,14 @@ use Illuminate\Support\Facades\Notification;
 /**
  * Resumen diario del recolector (Plan 2c, "nunca en silencio"): un correo por día a los
  * superadministradores con la verificación de las 09:50, el déficit de capacidad de la
- * confirmación continua y los trabajos fallidos de las últimas 24 h. Solo conteos.
+ * confirmación continua y los trabajos fallidos desde el resumen anterior. Solo conteos.
  *
  * - El resumen del día D está listo a las 10:00 de D (después de la verificación de las 09:50) y
  *   sale en la primera ventana de HorarioComunicaciones desde entonces: el de un día hábil, ese
  *   mismo día; el de un sábado, domingo o festivo, el siguiente día hábil a las 07:00.
- * - Una sola vez por día (Cache::add antes de enviar).
+ * - Una sola vez por día: el día se marca solo después de encolar el correo (si falla, sigue
+ *   pendiente). Los trabajos fallidos se cuentan desde el resumen anterior (no se pierden los de un
+ *   fin de semana).
  * - Solo con FUENTES_AVISOS_ACTIVOS; con el interruptor apagado no se marca nada (sale al encenderlo).
  */
 final class ResumenDiario
@@ -27,6 +29,9 @@ final class ResumenDiario
     public const PREFIJO_ENVIADO = 'resumen-diario:enviado:';
 
     public const HORA_LISTO = 10;
+
+    /** Hora del último resumen enviado: los trabajos fallidos se cuentan desde ella. */
+    public const CLAVE_ULTIMO_ENVIO = 'resumen-diario:ultimo-envio';
 
     /** Colas cuyos trabajos fallidos se cuentan. */
     public const COLAS = ['recoleccion', 'prioritaria', 'estados'];
@@ -46,12 +51,17 @@ final class ResumenDiario
             ->whereNull('organizacion_id')->where('rol', Rol::Superadmin->value)->get();
         $enviados = 0;
         foreach ($this->diasPendientes() as $dia) {
-            if (! Cache::add(self::PREFIJO_ENVIADO.$dia, now()->getTimestamp(), now()->addDays(10))) {
+            if (Cache::has(self::PREFIJO_ENVIADO.$dia)) {
                 continue;
             }
+            $desde = $this->ultimoEnvio();
             if ($destinatarios->isNotEmpty()) {
-                Notification::send($destinatarios, new ResumenDiarioRecolector($dia, $this->datos($dia)));
+                Notification::send($destinatarios, new ResumenDiarioRecolector($dia, $this->datos($dia, $desde)));
             }
+            // Solo después de encolar bien: si el envío falla, el día sigue pendiente. (El comando
+            // corre con withoutOverlapping: no hay dos envíos a la vez.)
+            Cache::put(self::PREFIJO_ENVIADO.$dia, now()->getTimestamp(), now()->addDays(10));
+            Cache::forever(self::CLAVE_ULTIMO_ENVIO, now()->getTimestamp());
             $enviados++;
         }
 
@@ -80,14 +90,22 @@ final class ResumenDiario
         return array_reverse($dias);
     }
 
+    /** Desde cuándo contar los fallidos: el último resumen enviado, o 24 h atrás si no hay. */
+    private function ultimoEnvio(): Carbon
+    {
+        $ts = Cache::get(self::CLAVE_ULTIMO_ENVIO);
+
+        return is_int($ts) ? Carbon::createFromTimestamp($ts) : now()->subDay();
+    }
+
     /** @return array<string, mixed> conteos del día */
-    public function datos(string $dia): array
+    public function datos(string $dia, ?Carbon $fallidosDesde = null): array
     {
         $verificacion = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
         $fallidos = DB::connection(config('queue.failed.database'))
             ->table((string) config('queue.failed.table', 'failed_jobs'))
             ->whereIn('queue', self::COLAS)
-            ->where('failed_at', '>=', now()->subDay())
+            ->where('failed_at', '>', $fallidosDesde ?? now()->subDay())
             ->count();
 
         return [

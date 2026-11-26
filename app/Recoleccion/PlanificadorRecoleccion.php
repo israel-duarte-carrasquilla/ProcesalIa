@@ -234,6 +234,7 @@ class PlanificadorRecoleccion
             }
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
+            $lote?->enCurso($id);
             $r = $this->recolectarCaso($caso, $deCaso);
             if ($r === null) {
                 $out['saltados']++;

@@ -277,4 +277,29 @@ class BarridoMatutinoTest extends TestCase
             ->doesntExpectOutputToContain('familia')
             ->assertSuccessful();
     }
+
+    public function test_sin_estado_con_el_portal_en_incidente_no_cubre(): void
+    {
+        $fa = $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::SIN_ESTADO);
+        // Durante un incidente del portal, una búsqueda vacía no prueba que no hubo estado.
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 08:00'), 'fin_at' => $this->bogota('2026-11-26 08:40')]);
+
+        $res = $this->verificar();
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['sin_revisar']);
+
+        // Con revisión por radicado (CPNU; el portal estuvo en incidente) sí queda cubierto.
+        $this->revision($fa->caso_id, 'cpnu', '2026-11-26 09:10');
+        $this->assertSame(0, $this->verificar()['sin_revisar']);
+    }
+
+    public function test_leido_con_el_portal_en_incidente_sigue_cubriendo(): void
+    {
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::LEIDO);
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 08:30')]);
+
+        $this->assertSame(1, $this->verificar()['cubiertos_por_estado']);
+    }
 }

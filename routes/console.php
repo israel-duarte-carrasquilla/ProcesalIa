@@ -27,16 +27,19 @@ $habil = fn () => (new CalendarioHabil)->esHabil(now());
 Schedule::command('procesalia:corrida-estados')->everyMinute()
     ->when($activa)->when($habil)
     ->when(fn () => FranjaProgramada::abrir('corrida-estados', [7, 8, 9, 12, 14, 15, 16, 17, 19]))
+    ->onFailure(fn () => FranjaProgramada::liberar('corrida-estados'))
     ->withoutOverlapping(10)->onOneServer();
 // Fines de semana y festivos: una corrida a las 09:00 (decisión del dueño 2026-11-26).
 Schedule::command('procesalia:corrida-estados')->everyMinute()
     ->when($activa)->skip($habil)
     ->when(fn () => FranjaProgramada::abrir('corrida-estados-no-habil', [9]))
+    ->onFailure(fn () => FranjaProgramada::liberar('corrida-estados-no-habil'))
     ->withoutOverlapping(10)->onOneServer();
 // Verificación de las 09:50 (días hábiles): casos revisados entre las 08:00 y las 09:50.
 Schedule::command('procesalia:verificar-barrido')->everyMinute()
     ->when($activa)->when($habil)
     ->when(fn () => FranjaProgramada::abrir('verificar-barrido', [9], 50))
+    ->onFailure(fn () => FranjaProgramada::liberar('verificar-barrido'))
     ->withoutOverlapping(10)->onOneServer();
 // Confirmación continua (reemplaza la recolección completa de cada hora): cada hora, los casos
 // confirmados hace más tiempo. A la media hora: el respaldo por radicado de la corrida de estados
@@ -44,6 +47,7 @@ Schedule::command('procesalia:verificar-barrido')->everyMinute()
 Schedule::command('procesalia:confirmar-casos')->everyMinute()
     ->when($activa)
     ->when(fn () => FranjaProgramada::abrir('confirmar-casos', range(0, 23), 30))
+    ->onFailure(fn () => FranjaProgramada::liberar('confirmar-casos'))
     ->withoutOverlapping(10)->onOneServer();
 // Resumen diario a los superadministradores (verificación, capacidad, fallidos): idempotente por día,
 // sale dentro del horario de comunicaciones; solo con FUENTES_AVISOS_ACTIVOS (lo comprueba el comando).

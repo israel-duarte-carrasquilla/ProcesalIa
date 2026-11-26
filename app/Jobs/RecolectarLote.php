@@ -74,6 +74,8 @@ class RecolectarLote implements ShouldQueue
 
     public const PREFIJO_HECHOS = 'recolectar-lote:hechos:';
 
+    public const PREFIJO_EN_CURSO = 'recolectar-lote:en-curso:';
+
     public int $timeout = 300;
 
     public int $maxExceptions = 1;
@@ -245,23 +247,37 @@ class RecolectarLote implements ShouldQueue
      */
     public function failed(?Throwable $e = null): void
     {
-        $hechos = (array) Cache::pull(self::PREFIJO_HECHOS.$this->loteId, []);
-        $restantes = array_values(array_diff($this->casoIds, array_map('intval', $hechos)));
+        $hechos = array_map('intval', (array) Cache::pull(self::PREFIJO_HECHOS.$this->loteId, []));
+        $enCurso = Cache::pull(self::PREFIJO_EN_CURSO.$this->loteId);
+        $restantes = array_values(array_diff($this->casoIds, $hechos));
         if ($restantes === []) {
             return;
         }
+        // El caso que corría cuando falló va en un lote propio: si él es el problema, no frena a
+        // los demás, y al tope de 6 h solo se abandona él.
+        $grupos = is_int($enCurso) && in_array($enCurso, $restantes, true) && count($restantes) > 1
+            ? [[$enCurso], array_values(array_diff($restantes, [$enCurso]))]
+            : [$restantes];
         $limite = Carbon::createFromTimestamp($this->origen ?? now()->getTimestamp())->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO);
-        if (now()->addMinutes(self::ESPERA_FALLA_MIN)->gt($limite)) {
-            if ($this->proposito !== null) {
-                foreach ($restantes as $id) {
-                    Cache::forget(self::clavePendiente($this->proposito, $id));
+        foreach ($grupos as $ids) {
+            if (now()->addMinutes(self::ESPERA_FALLA_MIN)->gt($limite)) {
+                if ($this->proposito !== null) {
+                    foreach ($ids as $id) {
+                        Cache::forget(self::clavePendiente($this->proposito, $id));
+                    }
                 }
-            }
-            app(PlanificadorRecoleccion::class)->abandonarLote($restantes, $this->fuentes);
+                app(PlanificadorRecoleccion::class)->abandonarLote($ids, $this->fuentes);
 
-            return;
+                continue;
+            }
+            dispatch($this->copia($ids, self::ESPERA_FALLA_MIN * 60));
         }
-        dispatch($this->copia($restantes, self::ESPERA_FALLA_MIN * 60));
+    }
+
+    /** El lote empieza este caso (si falla en medio, failed() lo separa de los demás). */
+    public function enCurso(int $casoId): void
+    {
+        Cache::put(self::PREFIJO_EN_CURSO.$this->loteId, $casoId, now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1));
     }
 
     /**

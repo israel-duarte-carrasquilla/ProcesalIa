@@ -15,8 +15,11 @@ use App\Models\EstadoFila;
 use App\Models\Revision;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ColasEstados;
+use App\Recoleccion\DespachadorNovedades;
 use App\Recoleccion\LimiteCpnu;
 use App\Recoleccion\PlanificadorRecoleccion;
+use App\Recoleccion\ReconciliadorCaso;
+use App\Recoleccion\ResultadoRecoleccion;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -482,5 +485,57 @@ class ColaPrioritariaTest extends TestCase
         $hora = Carbon::parse('2026-11-26 15:00:00');
         $this->assertSame(40, CanalCpnu::usoEnHora($hora, CanalCpnu::OTROS));
         $this->assertSame(40, CanalCpnu::usoEnHora($hora, CanalCpnu::CONFIRMACION));
+    }
+
+    public function test_un_caso_que_siempre_falla_va_solo_y_no_frena_a_los_demas(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $c = $this->caso(self::R3);
+        $malo = $a->id;
+        $this->app->bind(ReconciliadorCaso::class, fn ($app) => new class($app->make(DespachadorNovedades::class), $malo) extends ReconciliadorCaso
+        {
+            public function __construct(DespachadorNovedades $d, private int $malo)
+            {
+                parent::__construct($d);
+            }
+
+            public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES): ResultadoRecoleccion
+            {
+                if ((int) $caso->id === $this->malo) {
+                    throw new \RuntimeException('caso que rompe');
+                }
+
+                return parent::recolectar($caso, $cpnu, $portal, $fuentes);
+            }
+        });
+
+        // Como el worker: handle() lanza y luego se llama failed().
+        $correrYFallar = function (RecolectarLote $lote): void {
+            try {
+                $lote->handle(app(PlanificadorRecoleccion::class));
+            } catch (\RuntimeException $e) {
+                $lote->failed($e);
+            }
+        };
+        $correrYFallar(RecolectarLote::prioritaria([$a->id, $b->id, $c->id]));
+
+        $lotes = Queue::pushed(RecolectarLote::class)->values();
+        $this->assertSame([[$a->id], [$b->id, $c->id]], $lotes->map(fn ($j) => $j->casoIds)->all());
+        $this->assertTrue($lotes->every(fn ($j) => $j->prioritaria));
+
+        // El resto corre bien.
+        Carbon::setTestNow(now()->addMinutes(6));
+        $this->correr($lotes[1])->assertNotReleased();
+        $this->assertSame(1, Revision::where('caso_id', $b->id)->where('fuente', 'cpnu')->count());
+        $this->assertSame(1, Revision::where('caso_id', $c->id)->where('fuente', 'cpnu')->count());
+
+        // El malo, solo, sigue fallando hasta el tope de 6 h: solo él se abandona.
+        Carbon::setTestNow(now()->addHours(6));
+        $correrYFallar($lotes[0]);
+        $this->assertSame(2, Revision::where('caso_id', $a->id)->where('error_tipo', PlanificadorRecoleccion::OMITIDO)->count());
+        $this->assertSame(0, Revision::whereIn('caso_id', [$b->id, $c->id])->where('error_tipo', PlanificadorRecoleccion::OMITIDO)->count());
+        $this->assertCount(2, Queue::pushed(RecolectarLote::class));
     }
 }

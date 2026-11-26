@@ -92,7 +92,7 @@ class ResumenDiarioTest extends TestCase
                 && str_contains($todo, 'Faltan 7 casos') && str_contains($todo, 'Estado leído: 20')
                 && str_contains($todo, 'Sin formato: 2') && str_contains($todo, 'Sin prefijo: 3')
                 && str_contains($todo, 'faltan hasta 139 casos por hora') && str_contains($todo, 'CONFIRMACION_CADA_DIAS')
-                && str_contains($todo, 'Trabajos fallidos en las últimas 24 h: 1')
+                && str_contains($todo, 'Trabajos fallidos desde el resumen anterior: 1')
                 && substr_count($todo, 'Qué hacer') >= 5
                 && str_contains($n->toMail($this->super)->subject, 'requiere atención');
         });
@@ -164,5 +164,42 @@ class ResumenDiarioTest extends TestCase
         $evento = collect($this->app->make(Schedule::class)->events())->first(fn ($e) => str_contains((string) $e->command, 'procesalia:resumen-diario'));
         $this->assertNotNull($evento);
         $this->assertTrue($evento->withoutOverlapping);
+    }
+
+    public function test_los_fallidos_se_cuentan_desde_el_resumen_anterior(): void
+    {
+        $fallido = fn (string $bogota) => DB::table('failed_jobs')->insert(['uuid' => (string) Str::uuid(), 'connection' => 'database',
+            'queue' => 'recoleccion', 'payload' => '{}', 'exception' => 'x', 'failed_at' => $this->bogota($bogota)]);
+        $this->enviar('2026-11-27 10:00'); // viernes: resumen enviado
+        $fallido('2026-11-27 12:00');
+        $fallido('2026-11-28 03:00'); // sábado de madrugada: más de 24 h antes del lunes
+
+        $this->enviar('2026-11-30 10:00'); // lunes: salen sábado, domingo y lunes
+
+        $total = 0;
+        Notification::assertSentTo($this->super, ResumenDiarioRecolector::class, function (ResumenDiarioRecolector $n) use (&$total) {
+            if ($n->dia !== '2026-11-27') {
+                $total += (int) $n->datos['fallidos'];
+            }
+
+            return true;
+        });
+        $this->assertSame(2, $total);
+    }
+
+    public function test_si_el_envio_falla_el_dia_no_queda_marcado(): void
+    {
+        $original = Notification::getFacadeRoot();
+        Notification::shouldReceive('send')->once()->andThrow(new \RuntimeException('cola caída'));
+        Carbon::setTestNow($this->bogota('2026-11-26 10:00'));
+        try {
+            app(ResumenDiario::class)->enviarPendientes();
+            $this->fail('Debió propagar la falla');
+        } catch (\RuntimeException) {
+        }
+        Notification::swap($original);
+
+        $this->enviar('2026-11-26 10:05');
+        Notification::assertSentToTimes($this->super, ResumenDiarioRecolector::class, 1);
     }
 }
