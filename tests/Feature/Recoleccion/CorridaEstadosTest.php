@@ -616,6 +616,42 @@ class CorridaEstadosTest extends TestCase
         $this->assertStringNotContainsString(self::PREF_FAM9, $salida);
     }
 
+    public function test_cada_corrida_queda_registrada_para_la_pagina_con_los_conteos_de_sus_trabajos(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->instanciaSeguida(self::RAD_B, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8101, $this->estado($this->filasTipicas()));
+
+        $this->correr();
+        Carbon::setTestNow('2026-11-26 14:00:00'); // 09:00 Bogotá: nada nuevo
+        $segunda = $this->correr();
+
+        $hoy = ResumenCorrida::delDia('2026-11-26');
+        $this->assertCount(2, $hoy);
+        $this->assertSame([1, 1, 2, 2], [$hoy[0]->juzgados, $hoy[0]->estadosLeidos, $hoy[0]->filasSeguidas, $hoy[0]->casosPrioritaria]);
+        $this->assertSame('2026-11-26T13:00:00+00:00', $hoy[0]->inicio);
+        $this->assertSame([1, 0, 0], [$hoy[1]->juzgados, $hoy[1]->estadosLeidos, $hoy[1]->filasSeguidas]);
+        $this->assertSame($segunda->corridaId, ResumenCorrida::ultima()?->corridaId);
+        $this->assertSame([], ResumenCorrida::delDia('2026-11-25'));
+    }
+
+    public function test_corrida_encolada_suma_los_conteos_de_sus_trabajos_al_terminar(): void
+    {
+        Queue::fake();
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+
+        $r = app(CorridaEstados::class)->ejecutar(Carbon::parse('2026-11-26', 'America/Bogota'));
+        $this->assertSame(0, ResumenCorrida::ultima()?->estadosLeidos);
+        ResumenCorrida::sumar($r->corridaId, 'estadosLeidos', 3);
+
+        $this->assertSame(3, ResumenCorrida::ultima()?->estadosLeidos);
+        $this->assertSame(3, ResumenCorrida::delDia('2026-11-26')[0]->estadosLeidos);
+        $this->assertSame(1, ResumenCorrida::ultima()?->juzgados);
+    }
+
     public function test_el_comando_sin_fecha_usa_hoy_en_bogota(): void
     {
         Queue::fake();
