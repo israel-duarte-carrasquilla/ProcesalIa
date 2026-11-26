@@ -92,7 +92,7 @@ rm ~/listado.md
 - `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` (y `MAIL_SCHEME` si aplica)
 - `QUEUE_CONNECTION` = `database`, `DB_QUEUE_RETRY_AFTER` = `360` (mayor que 300; ver sección 8.1)
 - Interruptores del recolector (sección 7.1): `RECOLECCION_ACTIVA`, `FUENTES_AVISOS_ACTIVOS` (`false` hasta terminar la validación)
-- Opcionales del recolector: `FUENTES_RADICADO_CONTROL`, `FUENTES_SONDA_TIMEOUT`, `FUENTES_USER_AGENT`, `RECOLECCION_CRON`, `RECOLECCION_LOTE`, `RECOLECCION_MAX_WORKERS`, `RECOLECCION_MAX_DOCUMENTOS`, `RECOLECCION_MAX_VISTAS`, `AVISOS_POR_MINUTO`
+- Opcionales del recolector: `FUENTES_RADICADO_CONTROL`, `FUENTES_SONDA_TIMEOUT`, `FUENTES_USER_AGENT`, `RECOLECCION_CRON`, `RECOLECCION_LOTE`, `RECOLECCION_MAX_WORKERS`, `RECOLECCION_MAX_DOCUMENTOS`, `RECOLECCION_MAX_VISTAS`, `BARRIDO_SEGUNDOS_POR_CASO` (sección 8.3), `AVISOS_POR_MINUTO`
 - `SESSION_DRIVER` = `database`, `SESSION_SECURE_COOKIE` = `true`
 - `LOG_LEVEL` = `warning`
 
@@ -154,7 +154,7 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 7. En la herramienta de cron de Spaceship: edite `procesalia-queue` para que use `--queue=default` y cree `procesalia-recoleccion` con `flock` (líneas de la sección 8).
 8. Validación de la Task 9 del plan (20 radicados elegidos con el dueño, `procesalia:recolectar {radicado}` a mano; funciona con los interruptores apagados). Anote cuánto tarda cada radicado.
 9. Encienda los interruptores: `RECOLECCION_ACTIVA=true` y `FUENTES_AVISOS_ACTIVOS=true` en `.env`, y luego `/usr/local/bin/php ~/procesalia/artisan config:cache` (sin él, la configuración cacheada sigue con los valores viejos). Un incidente que siga abierto al encender los avisos se avisa con las reglas normales; los ya cerrados no envían correo.
-10. Vigile `/plataforma/recolector` durante 2 días hábiles (corridas omitidas, novedades pendientes o agotadas, incidentes).
+10. Vigile `/plataforma/recolector` durante 2 días hábiles (corridas omitidas, novedades pendientes o agotadas, incidentes, trabajos fallidos, el barrido matutino y los lotes de seguimiento; sección 8.3).
 
 ## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
@@ -191,7 +191,7 @@ La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según 
 - Los correos de aviso comparten un "siguiente minuto libre" en la caché (`avisos-fuentes:siguiente-minuto-libre`): las tandas de distintos avisos nunca se solapan.
 - Al cerrar un incidente se encola una recolección completa de la fuente, a lo sumo una cada 30 min por fuente.
 - Los avisos se marcan y encolan en una sola transacción (exactamente una vez). Esto exige que la cola use la **misma** base de datos: no defina `DB_QUEUE_CONNECTION` apuntando a otra conexión ni active `after_commit` en `config/queue.php`.
-- Capacidad aproximada: ~10 casos por minuto (~600 por hora). Si el log muestra corridas omitidas por lotes pendientes, aumente `RECOLECCION_CRON` o el número de workers.
+- Si el log muestra corridas omitidas por lotes pendientes, revise la capacidad (sección 8.3) antes de cambiar `RECOLECCION_CRON`.
 
 ### 8.2 Verificación previa al despliegue (sondas)
 
@@ -203,6 +203,39 @@ curl -s -o /dev/null -w '%{http_code} %{time_total}s\n' 'https://publicacionespr
 ```
 
 Si alguna devuelve 403 o 429, es posible que la Rama esté bloqueando la IP del hosting: no despliegue el monitor hasta aclararlo (abriría incidentes y enviaría avisos). El incidente guarda el último estado HTTP (`ultimo_http_status`).
+
+### 8.3 Barrido matutino, lotes de seguimiento y capacidad
+
+**Barrido matutino (requisito del dueño: todos los casos se consultan entre las 08:00 y las 09:00 de Bogotá, todos los días).**
+
+- `procesalia:barrido-matutino` corre a las **08:00 de Bogotá** (`->timezone('America/Bogota')` en `routes/console.php`; 13:00 UTC) y encola lotes con **todos** los casos con seguimiento activo, en ambas fuentes, primero los que llevan más tiempo sin una consulta correcta (los nunca consultados van primero). No se omite por lotes pendientes. Solo con `RECOLECCION_ACTIVA=true`.
+- La corrida de cada hora (`procesalia:recolectar`) **no corre en la hora de las 08:00 de Bogotá**, para no solaparse con el barrido.
+- `procesalia:verificar-barrido` corre a las **09:00 de Bogotá**: cuenta, por fuente, los casos sin una revisión correcta (`ok` o `sin_cambios`) desde las 08:00. Si falta alguno, o si los casos no caben en una hora con el ritmo configurado, deja un **`critical`** en el log con conteos (nunca radicados). El resultado queda en la caché (`barrido-matutino:resultado`, sin tabla nueva) y se ve en `/plataforma/recolector`.
+- Manual: `php artisan procesalia:barrido-matutino` (encola) y `php artisan procesalia:verificar-barrido` (imprime X de Y por fuente).
+
+**Lotes de seguimiento (desde 2026-11-26).** El 2026-11-25 un lote con CPNU caída o en enfriamiento se consumía sin consultarla (151 de 167 casos quedaron sin datos de CPNU). Ahora:
+
+- Si una fuente que el lote necesita está bloqueada (incidente abierto, o el enfriamiento `cpnu-limitado-hasta` tras un 403/429), el lote corre las demás fuentes y encola un **lote de seguimiento** con los mismos casos y **solo** esa fuente: disponible cuando vence el enfriamiento, o en **10 min** si hay incidente.
+- Lo mismo con los casos que quedan sin CPNU por un límite a mitad del lote: el caso que recibió el 403 y los siguientes (los anteriores ya se consultaron).
+- Sin duplicados: un caso con un seguimiento pendiente de esa fuente no se vuelve a encolar (clave `recoleccion-seguimiento:{fuente}:{caso}` en la caché). El seguimiento salta los casos que ya consultaron bien esa fuente desde el despacho original (p. ej. en la corrida de cada hora).
+- Tope: **6 h desde el despacho original**. Al pasarlo, el seguimiento se abandona: `warning` en el log (vía `report()`, solo conteos) y una revisión `error` / `omitido` por caso.
+- Los seguimientos se distinguen en `jobs` por el `displayName` `RecolectarLote:seguimiento:{fuente}`; **no** cuentan como "lotes pendientes" de la corrida de cada hora.
+- Siguen valiendo el lock por caso y los puestos `recoleccion-worker-slot-{n}`.
+
+**Capacidad (con el ritmo actual: `CPNU_PAUSA_MS=2500`, `RECOLECCION_LOTE=3`).**
+
+```
+t_caso  ≈ n_cpnu × (CPNU_PAUSA_MS/1000 + latencia_cpnu) + n_portal × (PORTAL_PAUSA_MS/1000 + latencia_portal)
+        ≈ 3 × (2,5 + 0,5) s + 1 × (0,5 + 1) s ≈ 10 s      (búsqueda + actuaciones + documentos; detalle y sujetos una vez al día)
+T       ≈ N × t_caso / W                                 (W = workers de recolección = 1)
+casos que caben en 60 min = 3600 × W / t_caso ≈ 360
+```
+
+Ejemplo: 167 casos × 10 s / 1 worker ≈ **28 min** (56 lotes de 3). El worker se reinicia cada 5 min (`--max-time=290`) y puede perder hasta un ciclo si un lote termina después del siguiente cron: cuente con un margen de ~15 % (≈ 300 casos en la hora). Cada 403 de CPNU durante el barrido corre CPNU de los casos restantes al fin del enfriamiento (15 min); dos ráfagas pueden sacar el barrido de la hora, y la verificación de las 09:00 lo reporta. `BARRIDO_SEGUNDOS_POR_CASO` (10 por defecto) es el `t_caso` de la estimación: calíbrelo con la `duracion_ms` de las revisiones del barrido (suma de las dos fuentes por caso). Si la verificación reporta "no caben en una hora", aumente la capacidad antes de que falten casos.
+
+**Workers durante el barrido: se deja `RECOLECCION_MAX_WORKERS=1`.** El cron `procesalia-recoleccion` usa `flock -n`, así que nunca hay más de un proceso de recolección: subir `RECOLECCION_MAX_WORKERS` a 2 no tiene efecto sin una segunda línea de cron, y con ella se duplicaría el ritmo contra CPNU, que es lo que dispara los 403 y el enfriamiento de 15 min. Con 167 casos sobra la hora con un worker. Si los casos crecen por encima de ~300, primero mida `t_caso`; luego evalúe con el dueño un segundo worker de recolección (cron aparte con otro `flock`) y `RECOLECCION_MAX_WORKERS=2`.
+
+**En `/plataforma/recolector` (superadmin, sin radicados ni payloads):** trabajos fallidos de la cola `recoleccion` (conteo y hora del último fallo), el último barrido matutino (fecha, X de Y casos consultados por fuente, a tiempo o tarde, y aviso de capacidad) y los lotes de seguimiento pendientes por fuente (cuántos y cuándo queda disponible el próximo).
 
 ## 9. Respaldos y restauración
 
