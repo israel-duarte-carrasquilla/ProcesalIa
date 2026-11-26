@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Plataforma;
 use App\Acciones\CrearOrganizacionActiva;
 use App\Acciones\InvitarUsuario;
 use App\Enums\Rol;
+use App\Enums\TipoIdentificacion;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Plataforma\ActualizarOrganizacionRequest;
+use App\Http\Requests\Plataforma\CrearOrganizacionRequest;
 use App\Models\Organizacion;
-use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,20 +29,15 @@ class OrganizacionesController extends Controller
         return view('plataforma.organizaciones.create');
     }
 
-    public function store(Request $request, CrearOrganizacionActiva $crear, InvitarUsuario $invitar): RedirectResponse
+    public function store(CrearOrganizacionRequest $request, CrearOrganizacionActiva $crear, InvitarUsuario $invitar): RedirectResponse
     {
-        $datos = $request->validate([
-            'organizacion' => ['required', 'string', 'max:255'],
-            'nit' => ['nullable', 'string', 'max:50'],
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
-        ], ['email.unique' => InvitarUsuario::MENSAJE_CORREO_TOMADO]);
+        $datos = $request->datos();
 
         $super = $request->user();
 
         // Organización y primer administrador en una sola transacción; el correo sale después del commit.
         $admin = DB::transaction(function () use ($datos, $super, $crear, $invitar) {
-            $org = $crear->ejecutar($datos['organizacion'], $datos['nit'] ?? null, $super, ['admin_email' => $datos['email']]);
+            $org = $crear->ejecutar($datos['organizacion'], $datos, $super, ['admin_email' => $datos['email']]);
 
             return $invitar->crear($org, $super, $datos['name'], $datos['email'], Rol::AdminOrganizacion);
         }, 3);
@@ -54,6 +51,22 @@ class OrganizacionesController extends Controller
 
         return redirect()->route('plataforma.organizaciones.index')
             ->with('status', 'Organización creada. Se envió al administrador un enlace para definir su contraseña.');
+    }
+
+    public function edit(Organizacion $organizacion): View
+    {
+        return view('plataforma.organizaciones.edit', [
+            'organizacion' => $organizacion,
+            'tipos' => TipoIdentificacion::cases(),
+        ]);
+    }
+
+    public function update(ActualizarOrganizacionRequest $request, Organizacion $organizacion): RedirectResponse
+    {
+        $organizacion->actualizarDatos($request->datos(), $request->user());
+
+        return redirect()->route('plataforma.organizaciones.edit', $organizacion)
+            ->with('status', 'Datos de la organización actualizados.');
     }
 
     public function aprobar(Request $request, Organizacion $organizacion): RedirectResponse

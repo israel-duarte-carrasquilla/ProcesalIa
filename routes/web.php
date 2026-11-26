@@ -62,6 +62,9 @@ Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataform
     Route::get('/organizaciones', [OrganizacionesController::class, 'index'])->name('organizaciones.index');
     Route::get('/organizaciones/crear', [OrganizacionesController::class, 'create'])->name('organizaciones.create');
     Route::post('/organizaciones', [OrganizacionesController::class, 'store'])->name('organizaciones.store');
+    // Organizacion no tiene OrganizacionScope: el superadmin resuelve cualquier organización.
+    Route::get('/organizaciones/{organizacion}/editar', [OrganizacionesController::class, 'edit'])->whereNumber('organizacion')->name('organizaciones.edit');
+    Route::put('/organizaciones/{organizacion}', [OrganizacionesController::class, 'update'])->whereNumber('organizacion')->name('organizaciones.update');
     Route::post('/organizaciones/{organizacion}/aprobar', [OrganizacionesController::class, 'aprobar'])->name('organizaciones.aprobar');
     Route::post('/organizaciones/{organizacion}/rechazar', [OrganizacionesController::class, 'rechazar'])->name('organizaciones.rechazar');
     Route::post('/organizaciones/{organizacion}/suspender', [OrganizacionesController::class, 'suspender'])->name('organizaciones.suspender');
