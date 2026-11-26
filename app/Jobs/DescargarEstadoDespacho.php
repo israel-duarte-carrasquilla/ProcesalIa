@@ -13,6 +13,7 @@ use App\Models\DespachoPortal;
 use App\Models\Publicacion;
 use App\Recoleccion\ColasEstados;
 use App\Recoleccion\DirectorioDespachos;
+use App\Recoleccion\EstadosDelDia;
 use App\Recoleccion\RegistradorEstado;
 use App\Recoleccion\ResumenCorrida;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -80,6 +81,7 @@ class DescargarEstadoDespacho implements ShouldQueue
         } catch (Throwable $e) {
             // Error inesperado: los casos del juzgado no se pierden, van por radicado.
             $this->sumar('fallidos');
+            $this->resultado(EstadosDelDia::FALLIDO);
             $this->casosPorRadicado($directorio);
             throw $e;
         }
@@ -88,6 +90,7 @@ class DescargarEstadoDespacho implements ShouldQueue
     /** Timeout (failOnTimeout) u otra falla en la cola: sus casos van por radicado (sin duplicar). */
     public function failed(?Throwable $e = null): void
     {
+        $this->resultado(EstadosDelDia::FALLIDO);
         $this->casosPorRadicado(app(DirectorioDespachos::class));
     }
 
@@ -185,10 +188,26 @@ class DescargarEstadoDespacho implements ShouldQueue
         // Un prefijo que dejó de servir da cero resultados en silencio: si el último estado leído
         // es de hace más de DIAS_PREFIJO_VIEJO días hábiles (o nunca), sus casos van también
         // por radicado.
-        if (! $sinFormato && ! $problema && $this->prefijoViejo($juzgado)) {
+        $viejo = ! $sinFormato && ! $problema && $this->prefijoViejo($juzgado);
+        if ($viejo) {
             $this->sumar('prefijoSinResultados');
             $this->porRadicado($directorio, $juzgado);
         }
+
+        // Resultado del día del juzgado (verificación de las 09:00). Los problemas ya lo registraron.
+        if (! $problema) {
+            $this->resultado(match (true) {
+                $leidos > 0 || $juzgado->ultimo_estado_fecha?->format('Y-m-d') === $this->dia => EstadosDelDia::LEIDO,
+                $sinFormato => EstadosDelDia::SIN_FORMATO,
+                $viejo => EstadosDelDia::PREFIJO_VIEJO,
+                default => EstadosDelDia::SIN_ESTADO,
+            });
+        }
+    }
+
+    private function resultado(string $resultado): void
+    {
+        EstadosDelDia::registrar($this->dia, $this->despachoPortalId, $resultado);
     }
 
     /** @return list<string> 'Y-m-d': el día y los DIAS_ANTERIORES hábiles anteriores */
@@ -280,6 +299,7 @@ class DescargarEstadoDespacho implements ShouldQueue
             'sin_formato_confirmado_at' => now(),
         ])->save();
         Log::warning('Corrida de estados: el estado del juzgado no tiene el formato de Justicia XXI; sus casos se revisan por radicado.', ['despacho_portal_id' => $juzgado->id]);
+        $this->resultado(EstadosDelDia::SIN_FORMATO);
         $this->porRadicado($directorio, $juzgado);
     }
 
@@ -294,6 +314,7 @@ class DescargarEstadoDespacho implements ShouldQueue
             'despacho_portal_id' => $juzgado->id, 'tipo' => $e->tipo, 'mensaje' => $e->getMessage(),
         ]);
         $this->sumar('fallidos');
+        $this->resultado(EstadosDelDia::FALLIDO);
         $this->porRadicado($directorio, $juzgado);
     }
 

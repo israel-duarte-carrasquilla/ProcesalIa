@@ -9,6 +9,7 @@ use App\Models\DespachoPortal;
 use App\Models\EstadoFila;
 use App\Models\Publicacion;
 use App\Recoleccion\CorridaEstados;
+use App\Recoleccion\EstadosDelDia;
 use App\Recoleccion\ResumenCorrida;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -46,6 +47,8 @@ class CorridaEstadosTest extends TestCase
     /** @var array<int, string> fileEntryId => bytes del PDF */
     private array $pdfs = [];
 
+    private bool $busquedaFalla = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -64,6 +67,9 @@ class CorridaEstadosTest extends TestCase
     {
         $url = $req->url();
         if (str_contains($url, '/web/publicaciones-procesales/search')) {
+            if ($this->busquedaFalla) {
+                return Http::response('caído', 503);
+            }
             parse_str((string) parse_url($url, PHP_URL_QUERY), $q);
 
             return Http::response(self::htmlBusqueda($this->busquedas[$q['q'] ?? ''] ?? []), 200);
@@ -621,5 +627,72 @@ class CorridaEstadosTest extends TestCase
 
         $this->assertStringContainsString('2026-11-26', Artisan::output());
         Queue::assertPushedOn('estados', DescargarEstadoDespacho::class, fn ($j) => $j->dia === '2026-11-26');
+    }
+    // ------------------------------------------------------------------ resultado de cada juzgado en el día (verificación de las 09:00)
+
+    private function resultadoDelDia(): ?string
+    {
+        return EstadosDelDia::de('2026-11-26', (int) DespachoPortal::sole()->id);
+    }
+
+    public function test_resultado_del_dia_estado_leido_y_se_conserva_en_las_corridas_siguientes(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8401, $this->estado($this->filasTipicas()));
+
+        $this->correr();
+        $this->assertSame(EstadosDelDia::LEIDO, $this->resultadoDelDia());
+
+        $this->correr(); // nada nuevo
+        $this->assertSame(EstadosDelDia::LEIDO, $this->resultadoDelDia());
+    }
+
+    public function test_resultado_del_dia_sin_estado_con_prefijo_reciente(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['ultimo_estado_fecha' => '2026-11-25']);
+
+        $this->correr();
+
+        $this->assertSame(EstadosDelDia::SIN_ESTADO, $this->resultadoDelDia());
+    }
+
+    public function test_resultado_del_dia_prefijo_viejo(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['ultimo_estado_fecha' => '2026-11-20']);
+
+        $this->correr();
+
+        $this->assertSame(EstadosDelDia::PREFIJO_VIEJO, $this->resultadoDelDia());
+    }
+
+    public function test_resultado_del_dia_sin_formato(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->publicar(8402, ['Acta de reparto', 'Texto libre sin formato de Justicia XXI']);
+
+        $this->correr();
+
+        $this->assertSame(EstadosDelDia::SIN_FORMATO, $this->resultadoDelDia());
+    }
+
+    public function test_resultado_del_dia_fallido_si_la_busqueda_falla(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        config(['fuentes.portal.reintentos' => 0]);
+        $this->instanciaSeguida(self::RAD_A, self::FAM9);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['ultimo_estado_fecha' => '2026-11-25']);
+        $this->busquedaFalla = true;
+
+        $this->correr();
+
+        $this->assertSame(EstadosDelDia::FALLIDO, $this->resultadoDelDia());
     }
 }
