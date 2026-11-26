@@ -11,14 +11,15 @@ use Illuminate\Support\Facades\DB;
 class CrearOrganizacionActiva
 {
     /**
+     * @param  array<string, mixed>  $facturacion  campos de Organizacion::CAMPOS_FACTURACION ya validados
      * @param  array<string, mixed>  $extraAuditoria
      */
-    public function ejecutar(string $nombre, ?string $nit, User $super, array $extraAuditoria = []): Organizacion
+    public function ejecutar(string $nombre, array $facturacion, User $super, array $extraAuditoria = []): Organizacion
     {
-        return DB::transaction(function () use ($nombre, $nit, $super, $extraAuditoria) {
+        return DB::transaction(function () use ($nombre, $facturacion, $super, $extraAuditoria) {
             $org = Organizacion::create([
+                ...array_intersect_key($facturacion, array_flip(Organizacion::CAMPOS_FACTURACION)),
                 'nombre' => $nombre,
-                'nit' => $nit,
                 'origen' => 'superadmin',
             ]);
             $org->forceFill([

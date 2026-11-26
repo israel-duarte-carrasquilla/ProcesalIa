@@ -14,11 +14,33 @@
                     <x-input-error :messages="$errors->get('organizacion')" class="mt-2" />
                 </div>
 
-                <div class="mt-4">
-                    <x-input-label for="nit" value="NIT (opcional)" />
-                    <x-text-input id="nit" class="block mt-1 w-full" type="text" name="nit" :value="old('nit')" />
-                    <x-input-error :messages="$errors->get('nit')" class="mt-2" />
-                </div>
+                <fieldset class="mt-4">
+                    <legend class="text-sm font-medium text-gray-700">Datos de facturación (opcionales; se pueden completar después)</legend>
+
+                    <div class="mt-2 grid gap-4 sm:grid-cols-2">
+                        <div>
+                            <x-input-label for="tipo_identificacion" value="Tipo de identificación" />
+                            <select id="tipo_identificacion" name="tipo_identificacion" class="block mt-1 w-full border-gray-300 rounded-md shadow-sm">
+                                <option value="">Sin definir</option>
+                                @foreach (\App\Enums\TipoIdentificacion::cases() as $tipo)
+                                    <option value="{{ $tipo->value }}" @selected(old('tipo_identificacion') === $tipo->value)>{{ $tipo->etiqueta() }}</option>
+                                @endforeach
+                            </select>
+                            <x-input-error :messages="$errors->get('tipo_identificacion')" class="mt-2" />
+                        </div>
+                        <div>
+                            <x-input-label for="numero_identificacion" value="Número de identificación" />
+                            <x-text-input id="numero_identificacion" class="block mt-1 w-full" type="text" name="numero_identificacion" :value="old('numero_identificacion')" maxlength="30" />
+                            <x-input-error :messages="$errors->get('numero_identificacion')" class="mt-2" />
+                        </div>
+                    </div>
+
+                    <div class="mt-4">
+                        <x-input-label for="correo_facturacion" value="Correo de facturación" />
+                        <x-text-input id="correo_facturacion" class="block mt-1 w-full" type="email" name="correo_facturacion" :value="old('correo_facturacion')" maxlength="255" />
+                        <x-input-error :messages="$errors->get('correo_facturacion')" class="mt-2" />
+                    </div>
+                </fieldset>
 
                 <div class="mt-4">
                     <x-input-label for="name" value="Nombre del administrador" />

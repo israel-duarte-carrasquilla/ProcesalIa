@@ -48,7 +48,7 @@ class ImportarListado extends Command
             }
 
             $org = Organizacion::where('nombre', $grupo)->first()
-                ?? $crear->ejecutar($grupo, null, $super, ['origen_importacion' => 'listado']);
+                ?? $crear->ejecutar($grupo, [], $super, ['origen_importacion' => 'listado']);
 
             $r = $importador->importar($org, $super, $filasGrupo);
             $this->line(sprintf(
