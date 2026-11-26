@@ -7,6 +7,7 @@ use DateTimeInterface;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -22,12 +23,19 @@ use Illuminate\Support\Facades\Cache;
  * el despacho) limita cuánto puede esperar un puesto, y maxExceptions = 1 conserva "una sola
  * ejecución fallida": la primera excepción (o el timeout, por failOnTimeout) lo marca fallido y
  * la próxima corrida programada lo repite.
+ *
+ * Seguimiento: si una fuente estaba bloqueada (incidente o enfriamiento de CPNU), el
+ * planificador encola un lote de seguimiento con esos casos y solo esa fuente, disponible desde
+ * $disponibleDesde. $origen es el despacho del lote original (tope de 6 h para los seguimientos).
  */
 class RecolectarLote implements ShouldQueue
 {
     use Queueable;
 
     public const PREFIJO_PUESTO = 'recoleccion-worker-slot-';
+
+    /** Nombre en el payload de los seguimientos ("displayName"); así se cuentan aparte en `jobs`. */
+    public const NOMBRE_SEGUIMIENTO = 'RecolectarLote:seguimiento:';
 
     public const ESPERA_SIN_PUESTO = 60;
 
@@ -39,14 +47,30 @@ class RecolectarLote implements ShouldQueue
 
     public bool $failOnTimeout = true;
 
+    /** Timestamp del despacho del lote original. */
+    public int $origen;
+
     /**
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
+     * @param  ?int  $origen  timestamp del lote original (un seguimiento conserva el de su origen)
+     * @param  ?int  $disponibleDesde  timestamp; solo en los lotes de seguimiento
      */
-    public function __construct(public array $casoIds, public array $fuentes)
+    public function __construct(public array $casoIds, public array $fuentes, ?int $origen = null, public ?int $disponibleDesde = null)
     {
+        $this->origen = $origen ?? now()->getTimestamp();
         // Cola propia: un lote largo no frena los correos (worker aparte, ver docs/runbook.md §8).
         $this->onQueue((string) config('fuentes.recoleccion.cola', 'recoleccion'));
+    }
+
+    public function esSeguimiento(): bool
+    {
+        return $this->disponibleDesde !== null;
+    }
+
+    public function displayName(): string
+    {
+        return $this->esSeguimiento() ? self::NOMBRE_SEGUIMIENTO.implode(',', $this->fuentes) : static::class;
     }
 
     public function retryUntil(): DateTimeInterface
@@ -56,6 +80,13 @@ class RecolectarLote implements ShouldQueue
 
     public function handle(PlanificadorRecoleccion $planificador): void
     {
+        // Un seguimiento que llega antes de tiempo (p. ej. con la cola sync) vuelve a esperar.
+        $faltan = (int) $this->disponibleDesde - now()->getTimestamp();
+        if ($this->esSeguimiento() && $faltan > 0) {
+            $this->release($faltan);
+
+            return;
+        }
         $puesto = $this->tomarPuesto();
         if ($puesto === null) {
             $this->release(self::ESPERA_SIN_PUESTO);
@@ -63,7 +94,15 @@ class RecolectarLote implements ShouldQueue
             return;
         }
         try {
-            $planificador->recolectarLote($this->casoIds, $this->fuentes);
+            if ($this->esSeguimiento()) {
+                // Libera sus claves antes de correr: si la fuente sigue bloqueada, se reencola.
+                foreach ($this->fuentes as $fuente) {
+                    foreach ($this->casoIds as $id) {
+                        Cache::forget(PlanificadorRecoleccion::claveSeguimiento($fuente, $id));
+                    }
+                }
+            }
+            $planificador->recolectarLote($this->casoIds, $this->fuentes, Carbon::createFromTimestamp($this->origen), $this->esSeguimiento());
         } finally {
             $puesto->release();
         }

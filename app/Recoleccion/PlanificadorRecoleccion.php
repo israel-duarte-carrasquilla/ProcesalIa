@@ -3,11 +3,16 @@
 namespace App\Recoleccion;
 
 use App\Fuentes\Cpnu\ClienteCpnu;
+use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Portal\ClientePortal;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
 use App\Models\IncidenteFuente;
+use App\Models\Revision;
 use App\Models\Seguimiento;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -22,12 +27,24 @@ use Illuminate\Support\Facades\Log;
  * - Los lotes van a su propia cola (config fuentes.recoleccion.cola) para no frenar el correo.
  * - La corrida programada no encola si aún hay lotes de la anterior en la cola (atraso).
  * - La recolección completa tras un incidente tiene antirrebote de ANTIRREBOTE_SEGUNDOS por fuente.
+ * - Un lote no se consume por una fuente bloqueada: deja un lote de seguimiento (recolectarLote()).
  */
 class PlanificadorRecoleccion
 {
     public const LOCK_SEGUNDOS = 600;
 
     public const ANTIRREBOTE_SEGUNDOS = 1800;
+
+    /** Tope de los lotes de seguimiento, desde el despacho del lote original. */
+    public const HORAS_SEGUIMIENTO = 6;
+
+    /** Espera del seguimiento de una fuente con incidente abierto. */
+    public const ESPERA_INCIDENTE_MIN = 10;
+
+    /** error_tipo de la revisión que deja un seguimiento abandonado. */
+    public const OMITIDO = 'omitido';
+
+    public const PREFIJO_SEGUIMIENTO = 'recoleccion-seguimiento:';
 
     public function __construct(private readonly ReconciliadorCaso $reconciliador) {}
 
@@ -72,19 +89,45 @@ class PlanificadorRecoleccion
         return $this->despacharLotes([$fuente]);
     }
 
-    /** Trabajos en la cola de recolección (pendientes o en curso). Solo se mide con la cola database. */
+    /**
+     * Lotes en la cola de recolección (pendientes o en curso), sin los de seguimiento: esos
+     * esperan a propósito y no son atraso. Solo se mide con la cola database.
+     */
     public function lotesPendientes(): int
+    {
+        return $this->trabajosEnCola()?->where('payload', 'not like', '%"displayName":"'.RecolectarLote::NOMBRE_SEGUIMIENTO.'%')->count() ?? 0;
+    }
+
+    /** Lotes de seguimiento en la cola (de una fuente o de todas). Solo con la cola database. */
+    public function seguimientosPendientes(?string $fuente = null): int
+    {
+        return $this->seguimientosEnCola($fuente)?->count() ?? 0;
+    }
+
+    /** Hora en que el próximo seguimiento de la fuente queda disponible; null si no hay. */
+    public function proximoSeguimiento(string $fuente): ?CarbonInterface
+    {
+        $ts = $this->seguimientosEnCola($fuente)?->min('available_at');
+
+        return $ts === null ? null : Carbon::createFromTimestamp((int) $ts);
+    }
+
+    private function seguimientosEnCola(?string $fuente): ?Builder
+    {
+        return $this->trabajosEnCola()?->where('payload', 'like', '%"displayName":"'.RecolectarLote::NOMBRE_SEGUIMIENTO.($fuente ?? '').'%');
+    }
+
+    private function trabajosEnCola(): ?Builder
     {
         $conexion = (string) config('queue.default');
         $cfg = (array) config("queue.connections.{$conexion}", []);
         if (($cfg['driver'] ?? null) !== 'database') {
-            return 0;
+            return null;
         }
 
         return DB::connection($cfg['connection'] ?? null)
             ->table($cfg['table'] ?? 'jobs')
-            ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'))
-            ->count();
+            ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'));
     }
 
     /**
@@ -107,24 +150,158 @@ class PlanificadorRecoleccion
     }
 
     /**
+     * Recolecta un lote. Una fuente bloqueada (incidente abierto o enfriamiento de CPNU) no
+     * consume el lote: se corren las demás y los casos quedan en un lote de seguimiento solo
+     * con esa fuente, que espera a que venza el enfriamiento (o ESPERA_INCIDENTE_MIN si hay
+     * incidente). Lo mismo para los casos que quedan sin CPNU por un límite a mitad del lote.
+     *
+     * $seguimiento: el lote es de seguimiento; se saltan las fuentes que el caso ya consultó
+     * bien desde $origen (por ejemplo, en la corrida de cada hora).
+     *
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
      * @return array{recolectados: int, saltados: int}
      */
-    public function recolectarLote(array $casoIds, array $fuentes): array
+    public function recolectarLote(array $casoIds, array $fuentes, ?CarbonInterface $origen = null, bool $seguimiento = false): array
     {
         $out = ['recolectados' => 0, 'saltados' => 0];
-        $sanas = $this->sinCpnuSiLimitada($this->fuentesSanas($fuentes));
-        if ($sanas === []) {
-            return $out;
+        $origen ??= now();
+        $pedidas = array_values(array_intersect(ReconciliadorCaso::FUENTES, $fuentes));
+        $bloqueos = $this->bloqueos($pedidas);
+        $sanas = array_values(array_diff($pedidas, array_keys($bloqueos)));
+
+        $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get();
+        $pendientes = array_fill_keys(array_keys($bloqueos), []);
+        foreach ($casos as $caso) {
+            $necesita = $seguimiento ? $this->sinConsultarDesde($caso->id, $pedidas, $origen) : $pedidas;
+            foreach (array_keys($bloqueos) as $f) {
+                if (in_array($f, $necesita, true)) {
+                    $pendientes[$f][] = (int) $caso->id;
+                }
+            }
+            $deCaso = array_values(array_intersect($sanas, $necesita));
+            if ($deCaso === []) {
+                continue;
+            }
+            // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
+            // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
+            $r = $this->recolectarCaso($caso, $deCaso);
+            if ($r === null) {
+                $out['saltados']++;
+
+                continue;
+            }
+            $out['recolectados']++;
+            if (in_array('cpnu', $deCaso, true) && self::quedoLimitado($r)) {
+                $pendientes['cpnu'][] = (int) $caso->id;
+                $bloqueos['cpnu'] ??= LimiteCpnu::hasta() ?? now()->addMinutes(max(1, (int) config('fuentes.cpnu.enfriamiento_min', 15)));
+            }
         }
-        // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
-        // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
-        foreach (Caso::whereIn('id', $casoIds)->orderBy('id')->get() as $caso) {
-            $this->recolectarCaso($caso, $sanas) === null ? $out['saltados']++ : $out['recolectados']++;
+
+        foreach ($pendientes as $fuente => $ids) {
+            if ($ids !== []) {
+                $this->despacharSeguimiento($ids, $fuente, $bloqueos[$fuente], $origen);
+            }
         }
 
         return $out;
+    }
+
+    /**
+     * Lote de seguimiento con una sola fuente, disponible desde $hasta. Sin duplicados: un caso
+     * que ya tiene un seguimiento pendiente de esa fuente no se vuelve a encolar. Si $hasta pasa
+     * de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report() (warning) y una
+     * revisión 'error'/'omitido' por caso.
+     *
+     * @param  list<int>  $casoIds
+     */
+    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen): void
+    {
+        if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
+            $this->abandonar($casoIds, $fuente);
+
+            return;
+        }
+        // La clave dura lo que puede esperar el seguimiento (incluida la espera por puesto); el
+        // seguimiento la borra al empezar a correr.
+        $ttl = $hasta->copy()->addHours(RecolectarLote::HORAS_DE_ESPERA)->addMinutes(10);
+        $nuevos = array_values(array_filter(
+            $casoIds,
+            fn (int $id) => Cache::add(self::claveSeguimiento($fuente, $id), $hasta->getTimestamp(), $ttl),
+        ));
+        if ($nuevos === []) {
+            return;
+        }
+        RecolectarLote::dispatch($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp())->delay($hasta);
+        Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String()]);
+    }
+
+    public static function claveSeguimiento(string $fuente, int $casoId): string
+    {
+        return self::PREFIJO_SEGUIMIENTO."{$fuente}:{$casoId}";
+    }
+
+    /** @param  list<int>  $casoIds */
+    private function abandonar(array $casoIds, string $fuente): void
+    {
+        report(new SeguimientoAgotado($fuente, count($casoIds)));
+        foreach ($casoIds as $id) {
+            Revision::create([
+                'fuente' => $fuente,
+                'caso_id' => $id,
+                'inicio' => now(),
+                'duracion_ms' => 0,
+                'resultado' => 'error',
+                'error_tipo' => self::OMITIDO,
+                'error_mensaje' => "Sin consultar: {$fuente} no estuvo disponible en las ".self::HORAS_SEGUIMIENTO.' h siguientes al despacho del lote.',
+            ]);
+        }
+    }
+
+    /**
+     * Fuentes pedidas que no se pueden consultar ahora, con la hora desde la que se reintenta.
+     *
+     * @param  list<string>  $fuentes
+     * @return array<string, CarbonInterface>
+     */
+    private function bloqueos(array $fuentes): array
+    {
+        $caidas = IncidenteFuente::fuentesCaidas();
+        $out = [];
+        foreach ($fuentes as $f) {
+            if (in_array($f, $caidas, true)) {
+                $out[$f] = now()->addMinutes(self::ESPERA_INCIDENTE_MIN);
+            } elseif ($f === 'cpnu' && LimiteCpnu::activo()) {
+                Log::info('Recolección sin CPNU: enfriamiento por límite de CPNU (403/429) en curso.');
+                $out[$f] = LimiteCpnu::hasta() ?? now()->addMinutes(self::ESPERA_INCIDENTE_MIN);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  list<string>  $fuentes
+     * @return list<string> las que el caso no consultó bien (ok o sin_cambios) desde $desde
+     */
+    private function sinConsultarDesde(int $casoId, array $fuentes, CarbonInterface $desde): array
+    {
+        $hechas = Revision::where('caso_id', $casoId)->whereIn('fuente', $fuentes)
+            ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
+            ->distinct()->pluck('fuente')->all();
+
+        return array_values(array_diff($fuentes, $hechas));
+    }
+
+    private static function quedoLimitado(ResultadoRecoleccion $r): bool
+    {
+        foreach ($r->errores['cpnu'] ?? [] as $e) {
+            if ($e['tipo'] === ErrorFuente::LIMITADO) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

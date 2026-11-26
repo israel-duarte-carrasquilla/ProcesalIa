@@ -24,8 +24,18 @@ final class LimiteCpnu
 
     public static function activo(): bool
     {
-        $hasta = Cache::get(self::CLAVE);
+        return self::hasta() !== null;
+    }
 
-        return $hasta !== null && Carbon::parse($hasta)->isFuture();
+    /** Fin del enfriamiento en curso; null si no hay. */
+    public static function hasta(): ?Carbon
+    {
+        $hasta = Cache::get(self::CLAVE);
+        if ($hasta === null) {
+            return null;
+        }
+        $hasta = Carbon::parse($hasta);
+
+        return $hasta->isFuture() ? $hasta : null;
     }
 }
