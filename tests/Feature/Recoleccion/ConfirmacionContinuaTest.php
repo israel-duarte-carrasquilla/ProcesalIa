@@ -6,10 +6,12 @@ use App\Enums\Rol;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
 use App\Models\Revision;
+use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ConfirmacionContinua;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Tests\Concerns\CreaEscenarios;
@@ -111,12 +113,78 @@ class ConfirmacionContinuaTest extends TestCase
 
     public function test_el_tamano_por_defecto_cubre_todos_los_casos_en_24_horas_redondeando_hacia_arriba(): void
     {
-        $this->assertSame(['necesarios' => 1, 'capacidad' => 153], ConfirmacionContinua::tamano(1, true, 20.0));
-        $this->assertSame(['necesarios' => 8, 'capacidad' => 153], ConfirmacionContinua::tamano(170, true, 20.0));
-        $this->assertSame(['necesarios' => 9, 'capacidad' => 153], ConfirmacionContinua::tamano(170, false, 20.0));
-        // 7000 casos: 292 por hora; con 20 s por caso caben 153 (85 % de la hora).
-        $this->assertSame(['necesarios' => 292, 'capacidad' => 153], ConfirmacionContinua::tamano(7000, true, 20.0));
-        $this->assertSame(['necesarios' => 0, 'capacidad' => 153], ConfirmacionContinua::tamano(0, true, 20.0));
+        // Capacidad: 90 % de la hora (3240 s) menos el canal que usaron los otros lotes, entre t_caso.
+        $this->assertSame(['necesarios' => 1, 'capacidad' => 162], ConfirmacionContinua::tamano(1, true, 20.0));
+        $this->assertSame(['necesarios' => 8, 'capacidad' => 162], ConfirmacionContinua::tamano(170, true, 20.0));
+        $this->assertSame(['necesarios' => 9, 'capacidad' => 162], ConfirmacionContinua::tamano(170, false, 20.0));
+        // 7000 casos: 292 por hora; con 20 s por caso caben 162.
+        $this->assertSame(['necesarios' => 292, 'capacidad' => 162], ConfirmacionContinua::tamano(7000, true, 20.0));
+        $this->assertSame(['necesarios' => 0, 'capacidad' => 162], ConfirmacionContinua::tamano(0, true, 20.0));
+        // La prioritaria y lo por radicado usaron 1620 s del canal la hora anterior: queda la mitad.
+        $this->assertSame(['necesarios' => 292, 'capacidad' => 81], ConfirmacionContinua::tamano(7000, true, 20.0, 1620));
+        $this->assertSame(['necesarios' => 292, 'capacidad' => 0], ConfirmacionContinua::tamano(7000, true, 20.0, 5000));
+    }
+
+    public function test_confirmacion_cada_dias_reparte_la_confirmacion_en_varios_dias_habiles(): void
+    {
+        config(['fuentes.confirmacion.cada_dias' => 2]);
+
+        $this->assertSame(146, ConfirmacionContinua::tamano(7000, true, 20.0)['necesarios']); // 7000 / 48
+        $this->assertSame(350, ConfirmacionContinua::tamano(7000, false, 20.0)['necesarios']); // fin de semana: todos (1 a 1)
+    }
+
+    public function test_descuenta_el_canal_usado_por_los_demas_lotes_la_hora_anterior(): void
+    {
+        Log::spy();
+        config(['fuentes.confirmacion.horas_habil' => 1, 'fuentes.confirmacion.segundos_por_caso' => 810]); // caben 4 por hora
+        Carbon::setTestNow($this->bogota('2026-11-26 09:30'));
+        CanalCpnu::registrarUso(CanalCpnu::OTROS, 1620); // 08:30: prioritaria y por radicado
+        CanalCpnu::registrarUso(CanalCpnu::CONFIRMACION, 3000); // la propia confirmación no se descuenta
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        $this->casos(4);
+
+        $res = app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame(1620, $res['usado_otros_s']);
+        $this->assertSame(2, $res['capacidad']);
+        $this->assertSame(2, $res['encolados']);
+        $this->assertSame(2, $res['deficit']);
+    }
+
+    public function test_descuenta_los_lotes_de_confirmacion_aun_en_cola(): void
+    {
+        Log::spy();
+        config(['queue.default' => 'database', 'fuentes.confirmacion.horas_habil' => 1, 'fuentes.recoleccion.lote' => 1]);
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        $this->casos(4);
+        foreach ([1, 2] as $i) {
+            DB::table('jobs')->insert(['queue' => 'recoleccion', 'attempts' => 0, 'available_at' => now()->getTimestamp(), 'created_at' => now()->getTimestamp(),
+                'payload' => json_encode(['displayName' => 'RecolectarLote:'.RecolectarLote::CONFIRMACION])]);
+        }
+        config(['fuentes.confirmacion.segundos_por_caso' => 1080]); // caben 3
+
+        $res = app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame(2, $res['atraso']);
+        $this->assertSame(1, $res['encolados']); // 3 de capacidad menos 2 en cola
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'atraso') && ($ctx['casos_en_cola'] ?? null) === 2);
+    }
+
+    public function test_los_lotes_de_confirmacion_llevan_su_proposito_y_se_sueltan_al_hacerse(): void
+    {
+        config(['fuentes.confirmacion.horas_habil' => 4]);
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        [$a, $b] = $this->casos(2);
+        $this->revision($b, 'cpnu', '2026-11-26 07:00');
+
+        app(ConfirmacionContinua::class)->despachar();
+        $lote = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame(RecolectarLote::CONFIRMACION, $lote->proposito);
+        $lote->hecho($a->id); // el lote corrió
+        // A sigue siendo el más viejo (Queue::fake no corre CPNU), pero ya no está en cola: se vuelve a encolar.
+        app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame([$a->id, $a->id], $this->encolados());
     }
 
     // ------------------------------------------------------------------ fin de semana y festivo
@@ -160,7 +228,7 @@ class ConfirmacionContinuaTest extends TestCase
     public function test_si_no_cabe_en_la_hora_encola_la_capacidad_y_avisa_el_deficit(): void
     {
         Log::spy();
-        config(['fuentes.confirmacion.horas_habil' => 1, 'fuentes.confirmacion.segundos_por_caso' => 1500]); // caben 2 por hora
+        config(['fuentes.confirmacion.horas_habil' => 1, 'fuentes.confirmacion.segundos_por_caso' => 1620]); // caben 2 por hora
         Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
         $this->casos(4);
 
@@ -174,6 +242,7 @@ class ConfirmacionContinuaTest extends TestCase
         Log::shouldHaveReceived('warning')->once()->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'capacidad')
             && ($ctx['deficit_por_hora'] ?? null) === 2 && ($ctx['casos'] ?? null) === 4 && ($ctx['capacidad_por_hora'] ?? null) === 2);
         $this->assertSame(2, Cache::get(ConfirmacionContinua::CLAVE_RESULTADO)['deficit']);
+        $this->assertSame(2, ConfirmacionContinua::deficitMaximoDelDia('2026-11-26'));
     }
 
     public function test_con_capacidad_menor_que_un_caso_encola_igual_uno_y_avisa(): void
