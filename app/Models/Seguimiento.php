@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\FechasMonotonas;
 use App\Models\Concerns\PerteneceAOrganizacion;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -11,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 class Seguimiento extends Model
 {
-    use PerteneceAOrganizacion;
+    use FechasMonotonas, PerteneceAOrganizacion;
 
     protected $table = 'seguimientos';
 
@@ -23,6 +25,7 @@ class Seguimiento extends Model
             'activo_desde' => 'date',
             'activo_hasta' => 'date',
             'organizacion_id' => 'integer',
+            'ultima_novedad_reportada_at' => 'datetime',
         ];
     }
 
@@ -64,5 +67,16 @@ class Seguimiento extends Model
             ->orderBy('radicado')
             ->pluck('radicado')
             ->all();
+    }
+
+    /**
+     * Se le reportó a esta organización (por correo o webhook) una novedad del caso en $cuando.
+     * Monótona: una fecha anterior a la guardada no la cambia.
+     *
+     * Todavía nadie la llama: la usará el envío de avisos (Plan 4) al confirmar cada envío.
+     */
+    public function marcarNovedadReportada(CarbonInterface $cuando): void
+    {
+        $this->adelantarFecha('ultima_novedad_reportada_at', $cuando);
     }
 }
