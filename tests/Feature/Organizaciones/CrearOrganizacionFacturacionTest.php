@@ -68,4 +68,28 @@ class CrearOrganizacionFacturacionTest extends TestCase
         $this->crear(['numero_identificacion' => '900123456'])->assertSessionHasErrors('tipo_identificacion');
         $this->crear(['tipo_identificacion' => 'NIT'])->assertSessionHasErrors('numero_identificacion');
     }
+
+    public function test_formulario_vacio_muestra_mensajes_en_espanol(): void
+    {
+        $super = User::factory()->create(['rol' => Rol::Superadmin, 'organizacion_id' => null]);
+
+        $this->actingAs($super)->from('/plataforma/organizaciones/crear')->followingRedirects()
+            ->post('/plataforma/organizaciones', ['organizacion' => '', 'name' => '', 'email' => '', 'numero_identificacion' => '900123456'])
+            ->assertSee('El nombre de la organización es obligatorio.')
+            ->assertSee('El nombre del administrador es obligatorio.')
+            ->assertSee('El correo del administrador es obligatorio.')
+            ->assertSee('Indica también el tipo de identificación.')
+            ->assertDontSee('field is required')
+            ->assertDontSee('The ');
+    }
+
+    public function test_correo_en_mayusculas_y_tipo_invalido_en_espanol(): void
+    {
+        $this->crear(['email' => 'Beto@Tres.test', 'tipo_identificacion' => 'XX', 'numero_identificacion' => '123', 'correo_facturacion' => 'x'])
+            ->assertSessionHasErrors([
+                'email' => 'Escribe el correo en minúsculas.',
+                'tipo_identificacion' => 'Selecciona un tipo de identificación válido.',
+                'correo_facturacion' => 'Escribe un correo electrónico válido.',
+            ]);
+    }
 }

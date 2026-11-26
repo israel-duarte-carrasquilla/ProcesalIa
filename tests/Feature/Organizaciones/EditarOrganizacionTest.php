@@ -274,4 +274,42 @@ class EditarOrganizacionTest extends TestCase
 
         $this->assertSame('Bufete Nuevo', $org->refresh()->facturacion_nombre);
     }
+
+    public function test_formulario_vacio_muestra_mensajes_en_espanol(): void
+    {
+        $org = $this->organizacion();
+        $vacio = array_fill_keys(['nombre', 'facturacion_nombre', 'tipo_identificacion', 'numero_identificacion', 'correo_facturacion'], '');
+
+        $this->actingAs($this->superadmin())->from("/plataforma/organizaciones/{$org->id}/editar")->followingRedirects()
+            ->put("/plataforma/organizaciones/{$org->id}", $vacio)
+            ->assertSee('El nombre de la organización es obligatorio.')
+            ->assertSee('El nombre o razón social de facturación es obligatorio.')
+            ->assertSee('El tipo de identificación es obligatorio.')
+            ->assertSee('El número de identificación es obligatorio.')
+            ->assertSee('El correo de facturación es obligatorio.')
+            ->assertDontSee('field is required')
+            ->assertDontSee('The ');
+    }
+
+    public function test_otros_mensajes_en_espanol(): void
+    {
+        $org = $this->organizacion();
+
+        $r = $this->actingAs($this->superadmin())->put("/plataforma/organizaciones/{$org->id}", $this->datos([
+            'tipo_identificacion' => 'RUT',
+            'correo_facturacion' => 'malo',
+            'contacto_facturacion_correo' => 'malo',
+            'facturacion_ciudad' => str_repeat('a', 101),
+        ]));
+
+        $r->assertSessionHasErrors([
+            'tipo_identificacion' => 'Selecciona un tipo de identificación válido.',
+            'correo_facturacion' => 'Escribe un correo electrónico válido.',
+            'contacto_facturacion_correo' => 'Escribe un correo electrónico válido.',
+            'facturacion_ciudad' => 'Máximo 100 caracteres.',
+        ]);
+        foreach (session('errors')->all() as $m) {
+            $this->assertStringNotContainsString('The ', $m);
+        }
+    }
 }

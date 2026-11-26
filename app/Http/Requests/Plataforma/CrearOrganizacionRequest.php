@@ -30,15 +30,16 @@ class CrearOrganizacionRequest extends FormRequest
 
     public function messages(): array
     {
-        return ['email.unique' => InvitarUsuario::MENSAJE_CORREO_TOMADO];
+        return ['email.unique' => InvitarUsuario::MENSAJE_CORREO_TOMADO] + $this->mensajesEnEspanol();
     }
 
     public function attributes(): array
     {
         return [
-            'tipo_identificacion' => 'tipo de identificación',
-            'numero_identificacion' => 'número de identificación',
-            'correo_facturacion' => 'correo de facturación',
+            'organizacion' => 'el nombre de la organización',
+            ...$this->atributosIdentificacion(),
+            'name' => 'el nombre del administrador',
+            'email' => 'el correo del administrador',
         ];
     }
 

@@ -22,6 +22,36 @@ trait ValidaIdentificacion
     }
 
     /**
+     * Mensajes en español para todas las reglas que usan estos formularios (la app no tiene lang/).
+     *
+     * @return array<string, string>
+     */
+    protected function mensajesEnEspanol(): array
+    {
+        return [
+            'required' => ':Attribute es obligatorio.',
+            'required_with' => 'Indica también :attribute.',
+            'string' => ':Attribute debe ser texto.',
+            'email' => 'Escribe un correo electrónico válido.',
+            'max' => 'Máximo :max caracteres.',
+            'in' => 'El valor seleccionado no es válido.',
+            'enum' => 'El valor seleccionado no es válido.',
+            'tipo_identificacion.enum' => 'Selecciona un tipo de identificación válido.',
+            'lowercase' => 'Escribe el correo en minúsculas.',
+        ];
+    }
+
+    /** @return array<string, string> */
+    protected function atributosIdentificacion(): array
+    {
+        return [
+            'tipo_identificacion' => 'el tipo de identificación',
+            'numero_identificacion' => 'el número de identificación',
+            'correo_facturacion' => 'el correo de facturación',
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $datos  datos ya validados
      * @return array<string, mixed>
      */

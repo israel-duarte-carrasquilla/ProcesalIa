@@ -34,18 +34,21 @@ class ActualizarOrganizacionRequest extends FormRequest
     public function attributes(): array
     {
         return [
-            'nombre' => 'nombre de la organización',
-            'facturacion_nombre' => 'nombres y apellidos o razón social',
-            'tipo_identificacion' => 'tipo de identificación',
-            'numero_identificacion' => 'número de identificación',
-            'correo_facturacion' => 'correo de facturación',
-            'facturacion_direccion' => 'dirección',
-            'facturacion_ciudad' => 'ciudad',
-            'facturacion_telefono' => 'teléfono',
-            'contacto_facturacion_nombre' => 'nombre de quien recibe las facturas',
-            'contacto_facturacion_telefono' => 'teléfono de quien recibe las facturas',
-            'contacto_facturacion_correo' => 'correo de quien recibe las facturas',
+            'nombre' => 'el nombre de la organización',
+            'facturacion_nombre' => 'el nombre o razón social de facturación',
+            ...$this->atributosIdentificacion(),
+            'facturacion_direccion' => 'la dirección',
+            'facturacion_ciudad' => 'la ciudad',
+            'facturacion_telefono' => 'el teléfono',
+            'contacto_facturacion_nombre' => 'el nombre de quien recibe las facturas',
+            'contacto_facturacion_telefono' => 'el teléfono de quien recibe las facturas',
+            'contacto_facturacion_correo' => 'el correo de quien recibe las facturas',
         ];
+    }
+
+    public function messages(): array
+    {
+        return $this->mensajesEnEspanol();
     }
 
     /** Datos validados con el número de identificación normalizado. */
