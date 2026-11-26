@@ -10,7 +10,8 @@ use Tests\TestCase;
 /**
  * Programación del recolector desde el Plan 2c (Task 5), en hora de Bogotá:
  * - días hábiles: corrida de estados a las 07, 08, 09, 12, 14, 15, 16, 17 y 19; verificación a
- *   las 09:00;
+ *   las 09:50;
+ * - cada evento corre una vez dentro de una franja de 10 minutos (un cron atrasado no la pierde);
  * - fines de semana y festivos: una corrida de estados a las 09:00 (decisión del dueño) y la
  *   verificación 1 a 1 de todos los casos (confirmación continua, cada hora);
  * - todos los días, cada hora: confirmación continua;
@@ -87,11 +88,38 @@ class ProgramacionRecolectorTest extends TestCase
         $this->assertCount(2, $this->eventos('procesalia:corrida-estados'));
     }
 
-    public function test_verificacion_a_las_9_solo_en_dia_habil(): void
+    public function test_verificacion_a_las_9_50_solo_en_dia_habil(): void
     {
-        $this->assertSame([9], $this->horas('procesalia:verificar-barrido', '2026-11-26'));
-        $this->assertSame([], $this->horas('procesalia:verificar-barrido', '2026-11-28'));
-        $this->assertSame([], $this->horas('procesalia:verificar-barrido', '2026-12-08'));
+        $this->assertTrue($this->corre('procesalia:verificar-barrido', '2026-11-26 09:50'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-11-26 09:00'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-11-26 10:00'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-11-28 09:50'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-12-08 09:50'));
+    }
+
+    // ------------------------------------------------------------------ franja de 10 minutos, una vez por franja
+
+    public function test_un_cron_atrasado_dentro_de_la_franja_igual_corre_una_sola_vez(): void
+    {
+        // El cron del hosting llegó tarde: 08:07 en vez de 08:00.
+        $this->assertTrue($this->corre('procesalia:corrida-estados', '2026-11-26 08:07'));
+        // Segunda invocación en la misma franja: no hace nada.
+        $this->assertFalse($this->corre('procesalia:corrida-estados', '2026-11-26 08:08'));
+        // Fuera de la franja (08:10 en adelante) no corre.
+        $this->assertFalse($this->corre('procesalia:corrida-estados', '2026-11-26 09:10'));
+        // La franja siguiente sí.
+        $this->assertTrue($this->corre('procesalia:corrida-estados', '2026-11-26 09:09'));
+    }
+
+    public function test_cada_evento_programado_tiene_su_franja(): void
+    {
+        $this->assertTrue($this->corre('procesalia:corrida-estados', '2026-11-28 09:05')); // sábado
+        $this->assertFalse($this->corre('procesalia:corrida-estados', '2026-11-28 09:06'));
+        $this->assertTrue($this->corre('procesalia:verificar-barrido', '2026-11-26 09:57'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-11-26 09:58'));
+        $this->assertTrue($this->corre('procesalia:confirmar-casos', '2026-11-26 13:39'));
+        $this->assertFalse($this->corre('procesalia:confirmar-casos', '2026-11-26 13:39'));
+        $this->assertFalse($this->corre('procesalia:confirmar-casos', '2026-11-26 13:40'));
     }
 
     public function test_confirmacion_continua_cada_hora_todos_los_dias(): void
@@ -109,7 +137,7 @@ class ProgramacionRecolectorTest extends TestCase
 
         $this->assertSame([], $this->horas('procesalia:corrida-estados', '2026-11-26'));
         $this->assertSame([], $this->horas('procesalia:corrida-estados', '2026-11-28'));
-        $this->assertSame([], $this->horas('procesalia:verificar-barrido', '2026-11-26'));
+        $this->assertFalse($this->corre('procesalia:verificar-barrido', '2026-11-26 09:50'));
         $this->assertSame([], $this->horas('procesalia:confirmar-casos', '2026-11-26'));
         $this->assertSame([], $this->horas('procesalia:confirmar-casos', '2026-11-28'));
     }

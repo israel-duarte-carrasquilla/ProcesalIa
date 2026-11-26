@@ -331,7 +331,7 @@ class OrquestacionTest extends TestCase
 
         // Plan 2c: la recolección completa de cada hora se reemplazó por la confirmación continua.
         $confirmar = $this->programado('procesalia:confirmar-casos');
-        $this->assertSame('30 * * * *', $confirmar->expression);
+        $this->assertSame('* * * * *', $confirmar->expression); // corre una vez en su franja (FranjaProgramada)
         $this->assertTrue($confirmar->withoutOverlapping);
         $this->assertSame(10, $confirmar->expiresAt);
 

@@ -1,7 +1,7 @@
 <?php
 
 use App\Dominio\Calendario\CalendarioHabil;
-use App\Recoleccion\BarridoMatutino;
+use App\Recoleccion\FranjaProgramada;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -17,26 +17,32 @@ Schedule::command('procesalia:depurar-contactos')->daily();
 Schedule::command('procesalia:verificar-fuentes')->everyMinute()->withoutOverlapping(2)->onOneServer();
 // Bandeja de salida: novedades que no se despacharon al confirmar.
 Schedule::command('procesalia:despachar-novedades')->everyMinute()->withoutOverlapping(5)->onOneServer();
-// Plan 2c (Task 5), todo solo con RECOLECCION_ACTIVA y en hora de Bogotá (docs/runbook.md §8.3).
+// Plan 2c, todo solo con RECOLECCION_ACTIVA y en hora de Bogotá (docs/runbook.md §8.3). Cada evento se
+// evalúa cada minuto y corre una vez dentro de su franja de 10 min (FranjaProgramada): un cron del
+// hosting atrasado no pierde la corrida. La franja va como último filtro.
 $activa = fn () => (bool) config('fuentes.recoleccion.activa', false);
 $habil = fn () => (new CalendarioHabil)->esHabil(now());
 // Corrida de estados por juzgado (encola un trabajo por juzgado en la cola 'estados'). Días hábiles:
-// 07, 08, 09, 12, 14, 15, 16, 17 y 19; las de 07-09 cubren la garantía de las 08:00-09:00.
-Schedule::command('procesalia:corrida-estados')->cron('0 7,8,9,12,14,15,16,17,19 * * *')->timezone(BarridoMatutino::ZONA)
+// 07, 08, 09, 12, 14, 15, 16, 17 y 19; las de 08 y 09 cubren la garantía de las 08:00-09:50.
+Schedule::command('procesalia:corrida-estados')->everyMinute()
     ->when($activa)->when($habil)
+    ->when(fn () => FranjaProgramada::abrir('corrida-estados', [7, 8, 9, 12, 14, 15, 16, 17, 19]))
     ->withoutOverlapping(10)->onOneServer();
 // Fines de semana y festivos: una corrida a las 09:00 (decisión del dueño 2026-11-26).
-Schedule::command('procesalia:corrida-estados')->dailyAt('09:00')->timezone(BarridoMatutino::ZONA)
+Schedule::command('procesalia:corrida-estados')->everyMinute()
     ->when($activa)->skip($habil)
+    ->when(fn () => FranjaProgramada::abrir('corrida-estados-no-habil', [9]))
     ->withoutOverlapping(10)->onOneServer();
-// Verificación de las 09:00 (días hábiles): casos revisados desde las 07:00 por estado o por radicado.
-Schedule::command('procesalia:verificar-barrido')->dailyAt('09:00')->timezone(BarridoMatutino::ZONA)
+// Verificación de las 09:50 (días hábiles): casos revisados entre las 08:00 y las 09:50.
+Schedule::command('procesalia:verificar-barrido')->everyMinute()
     ->when($activa)->when($habil)
+    ->when(fn () => FranjaProgramada::abrir('verificar-barrido', [9], 50))
     ->withoutOverlapping(10)->onOneServer();
 // Confirmación continua (reemplaza la recolección completa de cada hora): cada hora, los casos
-// confirmados hace más tiempo; hábil casos/24, fin de semana o festivo casos/20 (verificación 1 a 1).
-// A la media hora, para no coincidir con las corridas de estados.
-Schedule::command('procesalia:confirmar-casos')->hourlyAt(30)
+// confirmados hace más tiempo. A la media hora: el respaldo por radicado de la corrida de estados
+// de la hora en punto ya está en la cola antes que ella.
+Schedule::command('procesalia:confirmar-casos')->everyMinute()
     ->when($activa)
+    ->when(fn () => FranjaProgramada::abrir('confirmar-casos', range(0, 23), 30))
     ->withoutOverlapping(10)->onOneServer();
 // Depuración diaria de revisiones y novedades despachadas, después del respaldo de las 08:30 UTC.

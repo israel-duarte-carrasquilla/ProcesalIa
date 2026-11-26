@@ -695,4 +695,19 @@ class CorridaEstadosTest extends TestCase
 
         $this->assertSame(EstadosDelDia::FALLIDO, $this->resultadoDelDia());
     }
+
+    public function test_el_trabajo_del_juzgado_es_unico_por_juzgado_y_dia(): void
+    {
+        Queue::fake();
+
+        dispatch(new DescargarEstadoDespacho(7, '2026-11-26'));
+        dispatch(new DescargarEstadoDespacho(7, '2026-11-26')); // corrida siguiente con el anterior aún en cola
+        dispatch(new DescargarEstadoDespacho(7, '2026-11-27'));
+        dispatch(new DescargarEstadoDespacho(8, '2026-11-26'));
+
+        Queue::assertPushed(DescargarEstadoDespacho::class, 3);
+        $job = new DescargarEstadoDespacho(7, '2026-11-26');
+        $this->assertSame('7:2026-11-26', $job->uniqueId());
+        $this->assertSame(7200, $job->uniqueFor);
+    }
 }

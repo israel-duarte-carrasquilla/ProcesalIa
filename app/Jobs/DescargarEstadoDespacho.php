@@ -16,6 +16,7 @@ use App\Recoleccion\DirectorioDespachos;
 use App\Recoleccion\EstadosDelDia;
 use App\Recoleccion\RegistradorEstado;
 use App\Recoleccion\ResumenCorrida;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Carbon;
@@ -45,7 +46,7 @@ use Throwable;
  * Un intento, 120 s, failOnTimeout (un PDF hostil lento no retiene al worker; el worker de
  * producción vive unos 290 s).
  */
-class DescargarEstadoDespacho implements ShouldQueue
+class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
 {
     use Queueable;
 
@@ -64,6 +65,9 @@ class DescargarEstadoDespacho implements ShouldQueue
 
     public bool $failOnTimeout = true;
 
+    /** Único por juzgado y día: una corrida no lo encola de nuevo mientras el anterior siga en cola o en curso. */
+    public int $uniqueFor = 7200;
+
     /**
      * @param  string  $dia  'Y-m-d', día de Bogotá
      * @param  ?string  $corridaId  para sumar los conteos de la corrida (ResumenCorrida)
@@ -72,6 +76,11 @@ class DescargarEstadoDespacho implements ShouldQueue
     {
         // Cola propia: no espera detrás de los lotes de recolección de 300 s.
         $this->onQueue((string) config('fuentes.estados.cola', 'estados'));
+    }
+
+    public function uniqueId(): string
+    {
+        return "{$this->despachoPortalId}:{$this->dia}";
     }
 
     public function handle(ClientePortal $portal, TextoPdf $textoPdf, LectorEstadoJusticiaXxi $lector, RegistradorEstado $registrador, DirectorioDespachos $directorio): void

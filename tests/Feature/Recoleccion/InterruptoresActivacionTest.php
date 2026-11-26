@@ -10,6 +10,7 @@ use App\Models\IncidenteFuente;
 use App\Notifications\FuenteCaida;
 use App\Notifications\FuenteRestablecida;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -42,6 +43,7 @@ class InterruptoresActivacionTest extends TestCase
         }
 
         config(['fuentes.recoleccion.activa' => true]);
+        $this->travelTo(Carbon::parse('2026-11-26 10:30', 'America/Bogota')); // dentro de su franja
         $this->assertTrue($confirmar->filtersPass($this->app));
     }
 
