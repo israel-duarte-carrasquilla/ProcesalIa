@@ -27,9 +27,10 @@ class TextoPdfTest extends TestCase
 
     public function test_de_punta_a_punta_pdf_sintetico_a_estado_leido(): void
     {
-        $e = (new LectorEstadoJusticiaXxi)->leer((new TextoPdf)->extraer($this->pdf()));
+        $estados = (new LectorEstadoJusticiaXxi)->leer((new TextoPdf)->extraer($this->pdf()));
 
-        $this->assertNotNull($e);
+        $this->assertCount(1, $estados);
+        $e = $estados[0];
         $this->assertSame('Juzgado Municipal - Civil 004 Soledad', $e->juzgado);
         $this->assertSame('57', $e->numero);
         $this->assertSame('2026-03-03', $e->fecha);
