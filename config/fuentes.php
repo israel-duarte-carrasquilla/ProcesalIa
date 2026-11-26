@@ -12,6 +12,8 @@ return [
         'pausa_ms' => (int) env('CPNU_PAUSA_MS', 1000),
         // Tras un 403/429 (límite de CPNU), minutos sin pedirle nada a CPNU en la recolección.
         'enfriamiento_min' => (int) env('CPNU_ENFRIAMIENTO_MIN', 15),
+        // Segundos que un lote prioritario espera el canal de CPNU (CanalCpnu) antes de volver a la cola.
+        'espera_canal_prioritaria' => 90,
         // Espera base del reintento; la k-ésima espera es base * 3^k (500 ms, 1500 ms).
         'reintento_ms' => 500,
         'reintentos' => 2,
@@ -48,12 +50,10 @@ return [
     ],
 
     'recoleccion' => [
-        // Interruptor de la recolección PROGRAMADA (y de la recolección completa al cerrar un
-        // incidente). Apagado por defecto: nada arranca solo al desplegar. La manual
+        // Interruptor de todo lo PROGRAMADO del recolector (corridas de estados, confirmación continua,
+        // verificación de las 09:00) y de la recolección completa al cerrar un incidente. Apagado por defecto: nada arranca solo al desplegar. La manual
         // `procesalia:recolectar {radicado}` funciona siempre.
         'activa' => (bool) env('RECOLECCION_ACTIVA', false),
-        // Expresión cron de la recolección programada (todos los días). Por defecto, cada hora.
-        'cron' => env('RECOLECCION_CRON', '0 * * * *'),
         // Casos por trabajo de la cola (RecolectarLote).
         'lote' => (int) env('RECOLECCION_LOTE', 10),
         // Cola propia de los lotes (worker aparte, con --timeout=300), para no frenar el correo.
@@ -67,11 +67,24 @@ return [
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
     ],
 
-    // Barrido matutino (08:00-09:00 Bogotá). Segundos por caso para estimar la capacidad (casos que
-    // caben en 60 min con un worker = 3600 / segundos_por_caso). Con CPNU_PAUSA_MS=2500 un caso
-    // toma unos 10 s (docs/runbook.md §8.1).
-    'barrido' => [
-        'segundos_por_caso' => (float) env('BARRIDO_SEGUNDOS_POR_CASO', 10),
+    // Corrida de estados por juzgado (Plan 2c): cola propia de DescargarEstadoDespacho, para no
+    // esperar detrás de los lotes de recolección (worker procesalia-estados, docs/runbook.md §8).
+    'estados' => [
+        'cola' => env('ESTADOS_COLA', 'estados'),
+    ],
+
+    // Confirmación continua (procesalia:confirmar-casos, cada hora; docs/runbook.md §8.3). Casos por
+    // hora = ceil(casos_activos / (horas × cada_dias)), con tope floor((3600 × 0,9 − canal usado por los
+    // demás lotes la hora anterior) / segundos_por_caso) menos los casos de confirmación aún en cola.
+    // segundos_por_caso (CPNU + portal) se mide de la duracion_ms de las últimas 24 h; este valor se
+    // usa mientras no hay muestras. Con CPNU_PAUSA_MS=5000 un caso toma unos 20 s.
+    'confirmacion' => [
+        'segundos_por_caso' => (float) env('CONFIRMACION_SEGUNDOS_POR_CASO', 20),
+        'horas_habil' => 24,
+        // Días hábiles entre confirmaciones de CPNU de cada caso (1 = todos los días). Los autos nuevos
+        // se siguen detectando el mismo día por los estados; 2 solo afecta lo que los estados no cubren.
+        'cada_dias' => (int) env('CONFIRMACION_CADA_DIAS', 1),
+        'horas_no_habil' => 20,
     ],
 
     'avisos' => [

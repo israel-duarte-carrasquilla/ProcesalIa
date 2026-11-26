@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Enums\Rol;
 use App\Models\User;
 use App\Recoleccion\BarridoMatutino;
+use App\Recoleccion\ConfirmacionContinua;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -13,7 +14,7 @@ use Illuminate\Support\Str;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
 
-/** /plataforma/recolector: trabajos fallidos, último barrido y seguimientos. Sin radicados. Datos sintéticos. */
+/** /plataforma/recolector: trabajos fallidos, verificación de las 09:00, confirmación continua y seguimientos. Sin radicados. Datos sintéticos. */
 class RecolectorBarridoYSeguimientosTest extends TestCase
 {
     use CreaEscenarios, RefreshDatabase;
@@ -68,44 +69,45 @@ class RecolectorBarridoYSeguimientosTest extends TestCase
         $this->ver()->assertOk()->assertSeeInOrder(['Trabajos de recolección fallidos', '0']);
     }
 
-    public function test_ultimo_barrido_a_tiempo_y_tarde(): void
+    private function verificacion(array $cambios = []): void
     {
-        Cache::forever(BarridoMatutino::CLAVE_RESULTADO, [
-            'fecha' => '2026-11-26', 'casos' => 167, 'consultados' => ['cpnu' => 160, 'portal' => 167],
-            'faltan' => ['cpnu' => 7, 'portal' => 0], 'a_tiempo' => false, 'capacidad' => 360,
-            'minutos_estimados' => 28, 'excede_capacidad' => false, 'verificado_at' => '2026-11-26T14:00:00+00:00',
+        Cache::forever(BarridoMatutino::CLAVE_RESULTADO, $cambios + [
+            'fecha' => '2026-11-26', 'casos' => 167, 'cubiertos_por_estado' => 150, 'cubiertos_por_radicado' => 10,
+            'sin_revisar' => 7, 'a_tiempo' => false, 'verificado_at' => '2026-11-26T14:00:00+00:00',
+            'juzgados' => ['leido' => 20, 'sin_estado' => 5, 'prefijo_sin_resultados' => 1, 'sin_formato' => 2,
+                'fallido' => 1, 'sin_consultar' => 0, 'sin_prefijo' => 3],
+            'por_juzgado' => [],
+        ]);
+    }
+
+    public function test_verificacion_de_las_9_a_tiempo_y_tarde(): void
+    {
+        $this->verificacion();
+
+        $this->ver()->assertOk()
+            ->assertSeeInOrder(['Verificación 08:00–09:50', '26/11/2026', 'Tarde'])
+            ->assertSeeInOrder(['Casos cubiertos', '160 de 167', 'por estado: 150', 'por radicado: 10', 'Sin revisar: 7'])
+            ->assertSeeInOrder(['Estado leído', '20', 'Sin estado', '5', 'Sin formato', '2', 'Fallidos', '1', 'Sin prefijo', '3']);
+
+        $this->verificacion(['cubiertos_por_radicado' => 17, 'sin_revisar' => 0, 'a_tiempo' => true]);
+        $this->ver()->assertOk()->assertSeeInOrder(['Verificación 08:00–09:50', '26/11/2026', 'A tiempo']);
+    }
+
+    public function test_confirmacion_continua_con_deficit_de_capacidad(): void
+    {
+        Cache::forever(ConfirmacionContinua::CLAVE_RESULTADO, [
+            'despachado_at' => '2026-11-26T15:30:00+00:00', 'habil' => true, 'horas' => 24, 'casos' => 7000,
+            'necesarios' => 292, 'capacidad' => 153, 'segundos_por_caso' => 20.0, 'encolados' => 153, 'deficit' => 139,
         ]);
 
         $this->ver()->assertOk()
-            ->assertSeeInOrder(['Barrido matutino', '26/11/2026', 'Tarde'])
-            ->assertSeeInOrder(['Consulta de Procesos', '160 de 167'])
-            ->assertSeeInOrder(['Publicaciones Procesales', '167 de 167']);
-
-        Cache::forever(BarridoMatutino::CLAVE_RESULTADO, ['a_tiempo' => true, 'consultados' => ['cpnu' => 167, 'portal' => 167], 'faltan' => ['cpnu' => 0, 'portal' => 0]] + Cache::get(BarridoMatutino::CLAVE_RESULTADO));
-        $this->ver()->assertOk()->assertSeeInOrder(['Barrido matutino', '26/11/2026', 'A tiempo']);
+            ->assertSeeInOrder(['Confirmación continua', '26/11/2026 10:30', '153 de 292 casos por hora'])
+            ->assertSee('Capacidad insuficiente: faltan 139 casos por hora');
     }
 
-    public function test_barrido_que_no_cabe_en_una_hora(): void
+    public function test_sin_verificacion_registrada(): void
     {
-        Cache::forever(BarridoMatutino::CLAVE_RESULTADO, [
-            'fecha' => '2026-11-26', 'casos' => 400, 'consultados' => ['cpnu' => 400, 'portal' => 400],
-            'faltan' => ['cpnu' => 0, 'portal' => 0], 'a_tiempo' => true, 'capacidad' => 360,
-            'minutos_estimados' => 67, 'excede_capacidad' => true, 'verificado_at' => '2026-11-26T14:00:00+00:00',
-        ]);
-
-        $this->ver()->assertOk()->assertSee('no caben en una hora');
-    }
-
-    public function test_sin_barrido_registrado(): void
-    {
-        $this->ver()->assertOk()->assertSee('Sin barrido registrado');
-    }
-
-    public function test_barrido_encolado_aun_sin_verificar(): void
-    {
-        Cache::forever(BarridoMatutino::CLAVE_DESPACHO, ['fecha' => '2026-11-26', 'despachado_at' => '2026-11-26T13:00:05+00:00', 'casos' => 167, 'lotes' => 56]);
-
-        $this->ver()->assertOk()->assertSeeInOrder(['Barrido matutino', '26/11/2026 08:00', '167 casos en 56 lotes']);
+        $this->ver()->assertOk()->assertSee('Sin verificación registrada')->assertSee('Sin confirmación registrada');
     }
 
     public function test_seguimientos_pendientes_por_fuente(): void

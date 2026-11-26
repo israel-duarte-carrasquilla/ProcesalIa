@@ -2,32 +2,47 @@
 
 namespace Tests\Feature\Recoleccion;
 
-use App\Enums\Rol;
-use App\Jobs\RecolectarLote;
 use App\Models\Caso;
+use App\Models\DespachoPortal;
+use App\Models\IncidenteFuente;
 use App\Models\Revision;
 use App\Recoleccion\BarridoMatutino;
-use Illuminate\Console\Scheduling\Event as EventoProgramado;
-use Illuminate\Console\Scheduling\Schedule;
+use App\Recoleccion\EstadosDelDia;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Queue;
-use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
 
-/** Requisito del dueño: todos los casos se consultan entre las 08:00 y las 09:00 (Bogotá). Datos sintéticos. */
+/**
+ * Verificación de las 09:50 (requisito del dueño: todos los casos revisados entre las 08:00 y las
+ * 09:00 de los días hábiles; se verifica la ventana 08:00-09:50, que incluye la corrida de las
+ * 09:00). Un caso está cubierto si el estado de TODOS sus juzgados se consultó con éxito en la
+ * ventana (leído, o sin estado ese día), o si tuvo una revisión por radicado correcta en la ventana
+ * en las DOS fuentes (o CPNU con el portal en incidente). Datos sintéticos.
+ */
 class BarridoMatutinoTest extends TestCase
 {
-    use CreaEscenarios, RefreshDatabase;
+    use EscenarioEstados, RefreshDatabase;
 
-    private const R1 = '05001310300120240000100';
+    private const CIV1 = 'JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN';
 
-    private const R2 = '05001310300120240000200';
+    private const PREF_CIV1 = 'juzgado de circuito - civil 001 medellin';
 
-    private const R3 = '05001310300120240000300';
+    private const FAM9_A = '08001311000920260012300';
+
+    private const FAM9_B = '08001311000920260014500';
+
+    private const CIV1_A = '05001310300120240000100';
+
+    private const SIN_DESPACHO = '05001310300120240000900';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes de las 08:00
+        $this->prepararEscenarioEstados();
+    }
 
     protected function tearDown(): void
     {
@@ -40,229 +55,251 @@ class BarridoMatutinoTest extends TestCase
         return Carbon::parse($cuando, 'America/Bogota')->utc();
     }
 
-    private function caso(string $radicado): Caso
+    private function revision(int $casoId, string $fuente, string $bogota, string $resultado = 'ok'): void
     {
-        $org = $this->organizacionActiva('Org '.$radicado);
-        $this->seguir($org, $this->usuarioDe($org, Rol::AdminOrganizacion), $radicado);
-
-        return Caso::where('radicado_base', substr($radicado, 0, 21))->firstOrFail();
-    }
-
-    private function revision(Caso $caso, string $fuente, Carbon $inicio, string $resultado = 'ok'): void
-    {
-        Revision::create(['fuente' => $fuente, 'caso_id' => $caso->id, 'inicio' => $inicio, 'resultado' => $resultado,
+        Revision::create(['fuente' => $fuente, 'caso_id' => $casoId, 'inicio' => $this->bogota($bogota), 'resultado' => $resultado,
             'error_tipo' => $resultado === 'error' ? 'http' : null]);
     }
 
-    private function programado(string $comando): EventoProgramado
+    /** Las dos fuentes bien: revisión por radicado completa. */
+    private function porRadicado(int $casoId, string $bogota): void
     {
-        foreach ($this->app->make(Schedule::class)->events() as $e) {
-            if (str_contains((string) $e->command, $comando)) {
-                return $e;
-            }
-        }
-        $this->fail("No está programado {$comando}");
+        $this->revision($casoId, 'cpnu', $bogota);
+        $this->revision($casoId, 'portal', $bogota, 'sin_cambios');
     }
 
-    private function corre(string $comando): bool
+    /** Resultado del juzgado registrado por una corrida a esa hora (Bogotá). */
+    private function resultado(DespachoPortal $d, string $r, string $bogota = '2026-11-26 08:05', string $dia = '2026-11-26'): void
     {
-        $e = $this->programado($comando);
-
-        return $e->isDue($this->app) && $e->filtersPass($this->app);
+        $antes = now();
+        Carbon::setTestNow($this->bogota($bogota));
+        EstadosDelDia::registrar($dia, (int) $d->id, $r);
+        Carbon::setTestNow($antes);
     }
 
-    // ------------------------------------------------------------------ programación
-
-    public function test_el_barrido_se_programa_a_las_8_de_bogota_todos_los_dias(): void
+    private function sinDespacho(): int
     {
-        $e = $this->programado('procesalia:barrido-matutino');
-        $this->assertSame('America/Bogota', $e->timezone);
-        $this->assertSame('0 8 * * *', $e->expression);
-
-        Carbon::setTestNow($this->bogota('2026-11-28 08:00')); // sábado
-        $this->assertTrue($this->corre('procesalia:barrido-matutino'));
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00'));
-        $this->assertFalse($this->corre('procesalia:barrido-matutino'));
-        // 08:00 UTC no es 08:00 en Bogotá.
-        Carbon::setTestNow(Carbon::parse('2026-11-26 08:00', 'UTC'));
-        $this->assertFalse($this->corre('procesalia:barrido-matutino'));
+        return $this->seguir($this->org, $this->admin, self::SIN_DESPACHO)->caso_id;
     }
 
-    public function test_el_barrido_solo_corre_con_la_recoleccion_activa(): void
+    private function verificar(): array
     {
-        config(['fuentes.recoleccion.activa' => false]);
-        Carbon::setTestNow($this->bogota('2026-11-26 08:00'));
+        Carbon::setTestNow($this->bogota('2026-11-26 09:50'));
+        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
 
-        $this->assertFalse($this->corre('procesalia:barrido-matutino'));
-        $this->assertFalse($this->corre('procesalia:verificar-barrido'));
+        return Cache::get(BarridoMatutino::CLAVE_RESULTADO);
     }
 
-    public function test_la_corrida_de_cada_hora_no_corre_a_las_8_de_bogota(): void
-    {
-        Carbon::setTestNow($this->bogota('2026-11-26 08:00'));
-        $this->assertFalse($this->corre('procesalia:recolectar'));
-
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00'));
-        $this->assertTrue($this->corre('procesalia:recolectar'));
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
-        $this->assertTrue($this->corre('procesalia:recolectar'));
-    }
-
-    public function test_la_verificacion_se_programa_a_las_9_de_bogota(): void
-    {
-        $e = $this->programado('procesalia:verificar-barrido');
-        $this->assertSame('America/Bogota', $e->timezone);
-
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
-        $this->assertTrue($this->corre('procesalia:verificar-barrido'));
-        Carbon::setTestNow($this->bogota('2026-11-26 08:00'));
-        $this->assertFalse($this->corre('procesalia:verificar-barrido'));
-    }
-
-    // ------------------------------------------------------------------ despacho
-
-    public function test_el_barrido_encola_todos_los_casos_empezando_por_los_menos_recientes(): void
-    {
-        Queue::fake();
-        config(['fuentes.recoleccion.lote' => 1]);
-        Carbon::setTestNow($this->bogota('2026-11-26 08:00'));
-        $a = $this->caso(self::R1);
-        $b = $this->caso(self::R2);
-        $c = $this->caso(self::R3);
-        $this->revision($a, 'cpnu', $this->bogota('2026-11-25 19:00'));
-        $this->revision($a, 'portal', $this->bogota('2026-11-25 19:00'));
-        // C: el portal es reciente, pero CPNU solo lo consultó bien hace dos días.
-        $this->revision($c, 'cpnu', $this->bogota('2026-11-24 10:00'));
-        $this->revision($c, 'cpnu', $this->bogota('2026-11-25 20:00'), 'error');
-        $this->revision($c, 'portal', $this->bogota('2026-11-25 20:00'));
-        // B nunca se consultó: va primero.
-
-        $this->artisan('procesalia:barrido-matutino')->assertSuccessful();
-
-        $orden = Queue::pushed(RecolectarLote::class)->map(fn (RecolectarLote $j) => $j->casoIds)->values()->all();
-        $this->assertSame([[$b->id], [$c->id], [$a->id]], $orden);
-        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['cpnu', 'portal'] && $j->queue === 'recoleccion');
-
-        $despacho = Cache::get(BarridoMatutino::CLAVE_DESPACHO);
-        $this->assertSame('2026-11-26', $despacho['fecha']);
-        $this->assertSame(3, $despacho['casos']);
-        $this->assertSame(3, $despacho['lotes']);
-    }
-
-    public function test_el_barrido_no_se_omite_por_lotes_pendientes(): void
-    {
-        config(['queue.default' => 'database']);
-        Queue::fake();
-        Carbon::setTestNow($this->bogota('2026-11-26 08:00'));
-        $this->caso(self::R1);
-        DB::table('jobs')->insert(['queue' => 'recoleccion', 'payload' => '{}', 'attempts' => 0, 'available_at' => time(), 'created_at' => time()]);
-
-        $this->artisan('procesalia:barrido-matutino')->assertSuccessful();
-
-        Queue::assertPushed(RecolectarLote::class, 1);
-    }
-
-    // ------------------------------------------------------------------ verificación de las 09:00
-
-    public function test_verificacion_con_el_barrido_completo(): void
+    public function test_casos_cubiertos_por_estado_y_por_radicado_sin_critical(): void
     {
         Log::spy();
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
-        foreach ([self::R1, self::R2] as $r) {
-            $caso = $this->caso($r);
-            $this->revision($caso, 'cpnu', $this->bogota('2026-11-26 08:05'));
-            $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:06'), 'sin_cambios');
-        }
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        $fa = $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->instanciaSeguida(self::FAM9_B, self::FAM9);
+        $c = $this->instanciaSeguida(self::CIV1_A, self::CIV1);
+        $otro = $this->sinDespacho();
+        $fam9 = $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $civ1 = $this->despachoPortal(self::CIV1, self::PREF_CIV1);
+        $this->resultado($fam9, EstadosDelDia::LEIDO);
+        $this->resultado($civ1, EstadosDelDia::SIN_FORMATO);
+        $this->porRadicado($c->caso_id, '2026-11-26 08:30'); // sin formato: por radicado
+        $this->porRadicado($otro, '2026-11-26 09:40'); // sin despacho: por radicado (incluye la corrida de las 09:00)
+        $this->revision($fa->caso_id, 'cpnu', '2026-11-26 08:10', 'error'); // no hace falta: lo cubre el estado
 
-        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
+        $res = $this->verificar();
 
         Log::shouldNotHaveReceived('critical');
-        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
         $this->assertSame('2026-11-26', $res['fecha']);
-        $this->assertSame(2, $res['casos']);
-        $this->assertSame(['cpnu' => 2, 'portal' => 2], $res['consultados']);
-        $this->assertSame(['cpnu' => 0, 'portal' => 0], $res['faltan']);
+        $this->assertSame('08:00', $res['ventana_desde']);
+        $this->assertSame('09:50', $res['ventana_hasta']);
+        $this->assertSame(4, $res['casos']);
+        $this->assertSame(2, $res['cubiertos_por_estado']);
+        $this->assertSame(2, $res['cubiertos_por_radicado']);
+        $this->assertSame(0, $res['sin_revisar']);
         $this->assertTrue($res['a_tiempo']);
-        $this->assertFalse($res['excede_capacidad']);
+        $this->assertSame(1, $res['juzgados'][EstadosDelDia::LEIDO]);
+        $this->assertSame(1, $res['juzgados'][EstadosDelDia::SIN_FORMATO]);
+        $this->assertSame(0, $res['juzgados'][EstadosDelDia::FALLIDO]);
+        $this->assertSame([(int) $fam9->id => EstadosDelDia::LEIDO, (int) $civ1->id => EstadosDelDia::SIN_FORMATO], $res['por_juzgado']);
     }
 
-    public function test_verificacion_con_el_barrido_incompleto_deja_un_critical_solo_con_conteos(): void
+    public function test_por_radicado_exige_las_dos_fuentes_o_cpnu_con_el_portal_en_incidente(): void
+    {
+        $a = $this->sinDespacho();
+        $this->revision($a, 'cpnu', '2026-11-26 08:20');
+        $this->revision($a, 'portal', '2026-11-26 08:20', 'error');
+
+        $this->assertSame(1, $this->verificar()['sin_revisar']);
+
+        // El portal estuvo caído en la ventana (incidente abierto a las 08:15): basta CPNU.
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 08:15')]);
+        $res = $this->verificar();
+        $this->assertSame(0, $res['sin_revisar']);
+        $this->assertSame(1, $res['cubiertos_por_radicado']);
+    }
+
+    public function test_un_incidente_del_portal_cerrado_antes_de_la_ventana_no_sirve(): void
+    {
+        $a = $this->sinDespacho();
+        $this->revision($a, 'cpnu', '2026-11-26 08:20');
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 05:00'), 'fin_at' => $this->bogota('2026-11-26 07:30')]);
+
+        $this->assertSame(1, $this->verificar()['sin_revisar']);
+    }
+
+    public function test_un_caso_sin_revision_en_la_ventana_deja_un_critical_solo_con_conteos(): void
     {
         Log::spy();
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
-        $a = $this->caso(self::R1);
-        $b = $this->caso(self::R2);
-        $c = $this->caso(self::R3);
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
-        foreach ([$a, $b, $c] as $caso) {
-            $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:10'));
-        }
-        $this->revision($a, 'cpnu', $this->bogota('2026-11-26 08:10'));
-        $this->revision($b, 'cpnu', $this->bogota('2026-11-26 08:12'), 'error'); // falla: no cuenta
-        $this->revision($c, 'cpnu', $this->bogota('2026-11-26 07:59')); // antes de las 08:00: no cuenta
+        $fa = $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->instanciaSeguida(self::CIV1_A, self::CIV1);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::FALLIDO);
+        $this->resultado($this->despachoPortal(self::CIV1, self::PREF_CIV1), EstadosDelDia::SIN_ESTADO);
+        $this->porRadicado($fa->caso_id, '2026-11-26 07:59'); // antes de las 08:00: no cuenta
+        $this->revision($fa->caso_id, 'cpnu', '2026-11-26 08:00', 'error'); // falla: no cuenta
 
-        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
+        $res = $this->verificar();
 
+        $this->assertSame(1, $res['sin_revisar']);
+        $this->assertSame(1, $res['cubiertos_por_estado']);
+        $this->assertFalse($res['a_tiempo']);
         Log::shouldHaveReceived('critical')->once()->withArgs(function ($msg, $ctx = []) {
             $todo = $msg.json_encode($ctx);
 
-            return ($ctx['faltan'] ?? null) === ['cpnu' => 2, 'portal' => 0]
-                && ($ctx['casos'] ?? null) === 3
-                && ! str_contains($todo, substr(self::R1, 0, 21))
-                && ! str_contains($todo, substr(self::R2, 0, 21))
-                && ! str_contains($todo, substr(self::R3, 0, 21));
+            return ($ctx['sin_revisar'] ?? null) === 1 && ($ctx['casos'] ?? null) === 2
+                && ($ctx['juzgados'][EstadosDelDia::FALLIDO] ?? null) === 1
+                && ! str_contains($todo, substr(self::FAM9_A, 0, 21)) && ! str_contains($todo, substr(self::CIV1_A, 0, 21))
+                && ! str_contains($todo, 'familia') && ! str_contains($todo, 'FAMILIA');
         });
-        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
-        $this->assertFalse($res['a_tiempo']);
-        $this->assertSame(['cpnu' => 1, 'portal' => 3], $res['consultados']);
     }
 
-    public function test_verificacion_avisa_si_los_casos_no_caben_en_una_hora(): void
+    public function test_un_estado_leido_antes_de_las_8_no_cubre(): void
     {
-        Log::spy();
-        config(['fuentes.barrido.segundos_por_caso' => 1800]); // caben 2 casos por hora
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00')); // seguidos antes del barrido
-        foreach ([self::R1, self::R2, self::R3] as $r) {
-            $caso = $this->caso($r);
-            $this->revision($caso, 'cpnu', $this->bogota('2026-11-26 08:05'));
-            $this->revision($caso, 'portal', $this->bogota('2026-11-26 08:06'));
-        }
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $fam9 = $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->resultado($fam9, EstadosDelDia::LEIDO, '2026-11-26 07:05');
 
-        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
+        $res = $this->verificar();
 
-        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
-        $this->assertTrue($res['a_tiempo']);
-        $this->assertSame(2, $res['capacidad']);
-        $this->assertTrue($res['excede_capacidad']);
-        Log::shouldHaveReceived('critical')->once()->withArgs(fn ($msg, $ctx = []) => ($ctx['excede_capacidad'] ?? null) === true && ($ctx['capacidad'] ?? null) === 2);
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['juzgados'][BarridoMatutino::SIN_CONSULTAR]);
+        $this->assertSame(1, $res['sin_revisar']);
     }
 
-    public function test_la_verificacion_no_cuenta_casos_activados_despues_de_las_8(): void
+    public function test_leido_en_la_ventana_sigue_cubriendo_aunque_una_corrida_posterior_falle(): void
+    {
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $fam9 = $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->resultado($fam9, EstadosDelDia::LEIDO, '2026-11-26 08:05');
+        $this->resultado($fam9, EstadosDelDia::FALLIDO, '2026-11-26 09:03');
+
+        $res = $this->verificar();
+
+        $this->assertSame(1, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['juzgados'][EstadosDelDia::LEIDO]);
+    }
+
+    public function test_juzgado_sin_prefijo_o_de_otro_dia_no_cubre_a_sus_casos(): void
     {
         Log::spy();
-        Carbon::setTestNow($this->bogota('2026-11-26 07:00'));
-        $a = $this->caso(self::R1);
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->instanciaSeguida(self::CIV1_A, self::CIV1);
+        $fam9 = $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $this->resultado($fam9, EstadosDelDia::LEIDO, '2026-11-26 08:05', '2026-11-25'); // la corrida era de otro día
+        // CIV1 no tiene fila en el directorio: sin prefijo.
+
+        $res = $this->verificar();
+
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(2, $res['sin_revisar']);
+        $this->assertSame(1, $res['juzgados'][BarridoMatutino::SIN_CONSULTAR]);
+        $this->assertSame(1, $res['juzgados'][BarridoMatutino::SIN_PREFIJO]);
+        Log::shouldHaveReceived('critical')->once();
+    }
+
+    public function test_un_caso_con_instancias_en_dos_juzgados_necesita_que_los_dos_cubran(): void
+    {
+        $fa = $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        // Segunda instancia del mismo caso (otra terminación) en el juzgado civil.
+        $this->instanciaDe($fa->caso_id, substr(self::FAM9_A, 0, 21).'01', self::CIV1);
+        $this->seguir($this->org, $this->admin, substr(self::FAM9_A, 0, 21).'01');
+        $fam9 = $this->despachoPortal(self::FAM9, self::PREF_FAM9);
+        $civ1 = $this->despachoPortal(self::CIV1, self::PREF_CIV1);
+        $this->resultado($fam9, EstadosDelDia::LEIDO);
+        $this->resultado($civ1, EstadosDelDia::PREFIJO_VIEJO);
+
+        $res = $this->verificar();
+        $this->assertSame(1, $res['casos']);
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['sin_revisar']);
+
+        $this->resultado($civ1, EstadosDelDia::SIN_ESTADO, '2026-11-26 09:02');
+        $res = $this->verificar();
+        $this->assertSame(1, $res['cubiertos_por_estado']);
+        $this->assertSame(0, $res['sin_revisar']);
+    }
+
+    public function test_un_radicado_sin_despacho_del_caso_obliga_a_revisarlo_por_radicado(): void
+    {
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->seguir($this->org, $this->admin, substr(self::FAM9_A, 0, 21).'02'); // aún sin instancia
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::LEIDO);
+
+        $res = $this->verificar();
+
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['sin_revisar']);
+        $this->assertSame(1, Caso::count());
+    }
+
+    public function test_no_cuenta_casos_activados_despues_de_las_8(): void
+    {
+        Log::spy();
+        $a = $this->sinDespacho();
         Carbon::setTestNow($this->bogota('2026-11-26 08:30'));
-        $this->caso(self::R2); // empezó a seguirse durante el barrido: no estaba en él
-        $this->revision($a, 'cpnu', $this->bogota('2026-11-26 08:05'));
-        $this->revision($a, 'portal', $this->bogota('2026-11-26 08:06'));
-        Carbon::setTestNow($this->bogota('2026-11-26 09:00'));
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9); // empezó a seguirse después de las 08:00
+        $this->porRadicado($a, '2026-11-26 08:05');
 
-        $this->artisan('procesalia:verificar-barrido')->assertSuccessful();
+        $res = $this->verificar();
 
         Log::shouldNotHaveReceived('critical');
-        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
         $this->assertSame(1, $res['casos']);
         $this->assertTrue($res['a_tiempo']);
     }
 
-    public function test_capacidad_con_el_ritmo_de_produccion(): void
+    public function test_el_comando_imprime_conteos_sin_nombres(): void
     {
-        // 10 s por caso con un worker: 360 casos por hora; 167 casos tardan unos 28 min.
-        config(['fuentes.barrido.segundos_por_caso' => 10]);
-        $this->assertSame(360, BarridoMatutino::capacidadPorHora());
-        $this->assertSame(28, BarridoMatutino::minutosEstimados(167));
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::LEIDO);
+        Carbon::setTestNow($this->bogota('2026-11-26 09:50'));
+
+        $this->artisan('procesalia:verificar-barrido')
+            ->expectsOutputToContain('Casos cubiertos entre las 08:00 y las 09:50: 1 de 1 (por estado: 1; por radicado: 0)')
+            ->expectsOutputToContain('Juzgados: estado leído 1')
+            ->doesntExpectOutputToContain('familia')
+            ->assertSuccessful();
+    }
+
+    public function test_sin_estado_con_el_portal_en_incidente_no_cubre(): void
+    {
+        $fa = $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::SIN_ESTADO);
+        // Durante un incidente del portal, una búsqueda vacía no prueba que no hubo estado.
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 08:00'), 'fin_at' => $this->bogota('2026-11-26 08:40')]);
+
+        $res = $this->verificar();
+        $this->assertSame(0, $res['cubiertos_por_estado']);
+        $this->assertSame(1, $res['sin_revisar']);
+
+        // Con revisión por radicado (CPNU; el portal estuvo en incidente) sí queda cubierto.
+        $this->revision($fa->caso_id, 'cpnu', '2026-11-26 09:10');
+        $this->assertSame(0, $this->verificar()['sin_revisar']);
+    }
+
+    public function test_leido_con_el_portal_en_incidente_sigue_cubriendo(): void
+    {
+        $this->instanciaSeguida(self::FAM9_A, self::FAM9);
+        $this->resultado($this->despachoPortal(self::FAM9, self::PREF_FAM9), EstadosDelDia::LEIDO);
+        IncidenteFuente::create(['fuente' => 'portal', 'inicio_at' => $this->bogota('2026-11-26 08:30')]);
+
+        $this->assertSame(1, $this->verificar()['cubiertos_por_estado']);
     }
 }

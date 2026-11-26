@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Notifications;
+
+use App\Recoleccion\BarridoMatutino;
+use App\Recoleccion\EstadosDelDia;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification;
+use Illuminate\Support\Carbon;
+
+/**
+ * Resumen diario del recolector a los superadministradores (ResumenDiario). Solo conteos: nunca
+ * radicados, casos ni nombres de juzgados. Cada problema dice qué hacer.
+ */
+class ResumenDiarioRecolector extends Notification implements ShouldQueue
+{
+    use Queueable;
+
+    /** @param  array<string, mixed>  $datos */
+    public function __construct(public readonly string $dia, public readonly array $datos) {}
+
+    /** @return list<string> */
+    public function via(object $notifiable): array
+    {
+        return ['mail'];
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        [$lineas, $problemas] = $this->lineas();
+        $fecha = Carbon::createFromFormat('Y-m-d', $this->dia)->format('d/m/Y');
+        $m = (new MailMessage)
+            ->subject("ProcesalIA: resumen del recolector del {$fecha}".($problemas ? ' (requiere atención)' : ''))
+            ->greeting('Hola '.$notifiable->name);
+        foreach ($lineas as $l) {
+            $m->line($l);
+        }
+
+        return $m->line('Detalle en /plataforma/recolector y en docs/runbook.md §8.3.')->salutation('ProcesalIA');
+    }
+
+    /** @return array{0: list<string>, 1: bool} líneas y si hay algún problema */
+    public function lineas(): array
+    {
+        $l = [];
+        $problemas = false;
+        $v = $this->datos['verificacion'] ?? null;
+        if (is_array($v)) {
+            $cubiertos = (int) $v['cubiertos_por_estado'] + (int) $v['cubiertos_por_radicado'];
+            $l[] = "Casos revisados entre las {$v['ventana_desde']} y las {$v['ventana_hasta']}: {$cubiertos} de {$v['casos']} (por estado: {$v['cubiertos_por_estado']}; por radicado: {$v['cubiertos_por_radicado']}).";
+            if ((int) $v['sin_revisar'] > 0) {
+                $problemas = true;
+                $l[] = "Faltan {$v['sin_revisar']} casos sin revisar en la ventana. Qué hacer: revise /plataforma/recolector y el log (critical); si CPNU o el portal estuvieron caídos, los lotes de seguimiento los completan; si se repite, aumente la capacidad.";
+            }
+            $j = (array) $v['juzgados'];
+            $l[] = 'Juzgados: Estado leído: '.(int) ($j[EstadosDelDia::LEIDO] ?? 0).'; Sin estado: '.(int) ($j[EstadosDelDia::SIN_ESTADO] ?? 0)
+                .'; Sin formato: '.(int) ($j[EstadosDelDia::SIN_FORMATO] ?? 0).'; Sin prefijo: '.(int) ($j[BarridoMatutino::SIN_PREFIJO] ?? 0)
+                .'; Prefijo sin resultados: '.(int) ($j[EstadosDelDia::PREFIJO_VIEJO] ?? 0).'; Fallidos: '.(int) ($j[EstadosDelDia::FALLIDO] ?? 0)
+                .'; Sin consultar: '.(int) ($j[BarridoMatutino::SIN_CONSULTAR] ?? 0).'.';
+            if ((int) ($j[EstadosDelDia::SIN_FORMATO] ?? 0) > 0) {
+                $problemas = true;
+                $l[] = 'Hay juzgados sin formato: sus casos se revisan por radicado. Qué hacer: si sigue más de una semana, revise el estado de esos juzgados en el portal.';
+            }
+            if ((int) ($j[BarridoMatutino::SIN_PREFIJO] ?? 0) + (int) ($j[EstadosDelDia::PREFIJO_VIEJO] ?? 0) > 0) {
+                $problemas = true;
+                $l[] = 'Hay juzgados sin prefijo o con prefijo sin resultados: sus casos se revisan por radicado (más lento). Qué hacer: ejecute procesalia:aprender-despachos o registre el prefijo a mano.';
+            }
+            if ((int) ($j[EstadosDelDia::FALLIDO] ?? 0) + (int) ($j[BarridoMatutino::SIN_CONSULTAR] ?? 0) > 0) {
+                $problemas = true;
+                $l[] = 'Hay juzgados cuyo estado falló o no se consultó. Qué hacer: revise los incidentes del portal y que los crons procesalia-schedule y procesalia-estados estén corriendo.';
+            }
+        } elseif (! ($this->datos['habil'] ?? true)) {
+            $l[] = 'Día no hábil: no hay verificación de las 09:50; corrieron la corrida de estados de las 09:00 y la verificación 1 a 1 de todos los casos.';
+        } else {
+            $problemas = true;
+            $l[] = 'No hay verificación de las 09:50 de este día. Qué hacer: revise que RECOLECCION_ACTIVA esté encendido y que el cron procesalia-schedule esté corriendo.';
+        }
+
+        $deficit = (int) ($this->datos['deficit'] ?? 0);
+        if ($deficit > 0) {
+            $problemas = true;
+            $l[] = "Capacidad insuficiente: faltan hasta {$deficit} casos por hora para confirmar todos los casos en el plazo. Qué hacer: aumente la capacidad o use CONFIRMACION_CADA_DIAS=2 (runbook §8.3).";
+        } else {
+            $l[] = 'Capacidad de confirmación: suficiente.';
+        }
+
+        $fallidos = (int) ($this->datos['fallidos'] ?? 0);
+        $l[] = "Trabajos fallidos desde el resumen anterior: {$fallidos}.";
+        if ($fallidos > 0) {
+            $problemas = true;
+            $l[] = 'Qué hacer: revíselos con php artisan queue:failed (los casos de un lote fallido se reencolan solos; un fallo que se repite es un error a corregir).';
+        }
+
+        return [$l, $problemas];
+    }
+}

@@ -21,6 +21,12 @@ final readonly class ResultadoFijacion
 
     public const ORIGEN_POR_CONFIRMAR = 'por_confirmar';
 
+    /**
+     * Fecha del estado leído de su PDF (Plan 2c), para la actuación con vínculo alta a él. Es
+     * cierta y prevalece sobre las demás; la aplica RecalculadorFijacion, no esta regla pura.
+     */
+    public const ORIGEN_ESTADO_PDF = 'estado_pdf';
+
     /** Para las propias actuaciones "Fijacion Estado". */
     public const ORIGEN_PROPIA = 'propia';
 

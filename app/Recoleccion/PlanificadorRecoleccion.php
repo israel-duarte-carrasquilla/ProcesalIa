@@ -7,6 +7,7 @@ use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Portal\ClientePortal;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
+use App\Models\EstadoFila;
 use App\Models\IncidenteFuente;
 use App\Models\Revision;
 use App\Models\Seguimiento;
@@ -16,6 +17,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * Reparte la recolección en lotes para la cola y recolecta cada caso con un lock propio.
@@ -25,7 +27,7 @@ use Illuminate\Support\Facades\Log;
  * - Lock por caso ("recolectar-caso:{id}", 600 s): si otra corrida lo tiene, el caso se salta
  *   sin error; así dos corridas simultáneas no duplican filas ni eventos.
  * - Los lotes van a su propia cola (config fuentes.recoleccion.cola) para no frenar el correo.
- * - La corrida programada no encola si aún hay lotes de la anterior en la cola (atraso).
+ * - La recolección de todos los casos (manual) no encola si aún hay lotes en la cola (atraso).
  * - La recolección completa tras un incidente tiene antirrebote de ANTIRREBOTE_SEGUNDOS por fuente.
  * - Un lote no se consume por una fuente bloqueada: deja un lote de seguimiento (recolectarLote()).
  */
@@ -46,7 +48,13 @@ class PlanificadorRecoleccion
 
     public const PREFIJO_SEGUIMIENTO = 'recoleccion-seguimiento:';
 
-    public function __construct(private readonly ReconciliadorCaso $reconciliador) {}
+    /** Días hacia atrás (por fecha_estado) de las filas de estado que se resuelven tras consultar CPNU. */
+    public const DIAS_FILAS_PENDIENTES = 10;
+
+    public function __construct(
+        private readonly ReconciliadorCaso $reconciliador,
+        private readonly ResolverFilaEstado $resolver = new ResolverFilaEstado,
+    ) {}
 
     /** @return list<int> ids de casos con seguimiento activo, en orden */
     public function casosConSeguimientoActivo(): array
@@ -61,7 +69,8 @@ class PlanificadorRecoleccion
     }
 
     /**
-     * Corrida programada: no encola nada si quedan lotes pendientes (o en curso) de la anterior.
+     * Todos los casos (uso manual: `procesalia:recolectar` sin radicado; desde el Plan 2c ya no hay
+     * recolección completa programada). No encola nada si quedan lotes pendientes (o en curso).
      *
      * @param  list<string>  $fuentes
      */
@@ -69,7 +78,7 @@ class PlanificadorRecoleccion
     {
         $pendientes = $this->lotesPendientes();
         if ($pendientes > 0) {
-            Log::warning('Recolección programada omitida: quedan lotes pendientes de la corrida anterior.', ['pendientes' => $pendientes]);
+            Log::warning('Recolección de todos los casos omitida: quedan lotes pendientes de la corrida anterior.', ['pendientes' => $pendientes]);
 
             return 0;
         }
@@ -174,11 +183,22 @@ class PlanificadorRecoleccion
      * $seguimiento: el lote es de seguimiento; se saltan las fuentes que el caso ya consultó
      * bien desde $origen (por ejemplo, en la corrida de cada hora).
      *
+     * $prioritaria (Plan 2c, Task 4): sus seguimientos y los casos que otra corrida tiene tomados
+     * vuelven a la cola prioritaria (nunca se pierden).
+     *
+     * $lote: el trabajo que corre (null en llamadas directas). Entre caso y caso se le pregunta
+     * debeCeder(); si responde true, el lote se detiene y los casos que faltan van en una copia
+     * (así el canal de CPNU queda libre para la cola prioritaria). Cada caso terminado se le anota
+     * con hecho() (failed() no lo repite y suelta su clave de lote pendiente).
+     *
+     * Tras consultar bien CPNU para un caso, sus filas de estado pendientes se resuelven
+     * (resolverFilasPendientes()).
+     *
      * @param  list<int>  $casoIds
      * @param  list<string>  $fuentes
      * @return array{recolectados: int, saltados: int}
      */
-    public function recolectarLote(array $casoIds, array $fuentes, ?CarbonInterface $origen = null, bool $seguimiento = false): array
+    public function recolectarLote(array $casoIds, array $fuentes, ?CarbonInterface $origen = null, bool $seguimiento = false, bool $prioritaria = false, ?RecolectarLote $lote = null): array
     {
         $out = ['recolectados' => 0, 'saltados' => 0];
         $origen ??= now();
@@ -186,10 +206,19 @@ class PlanificadorRecoleccion
         $bloqueos = $this->bloqueos($pedidas);
         $sanas = array_values(array_diff($pedidas, array_keys($bloqueos)));
 
-        $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get();
+        $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get()->values();
         /** @var array<string, array<int, true>> $pendientes fuente => casos para el seguimiento */
         $pendientes = [];
-        foreach ($casos as $caso) {
+        /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
+        $tomados = [];
+        foreach ($casos as $i => $caso) {
+            if ($i > 0 && $lote?->debeCeder()) {
+                $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
+                dispatch($lote->copia($resto, RecolectarLote::ESPERA_CEDE));
+                Log::info('Lote de recolección detenido: cede el canal de CPNU a la cola prioritaria.', ['casos_restantes' => count($resto)]);
+
+                break;
+            }
             $id = (int) $caso->id;
             $necesita = $seguimiento ? $this->sinConsultarDesde($id, $pedidas, $origen) : $pedidas;
             foreach (array_keys($bloqueos) as $f) {
@@ -199,13 +228,20 @@ class PlanificadorRecoleccion
             }
             $deCaso = array_values(array_intersect($sanas, $necesita));
             if ($deCaso === []) {
+                $lote?->hecho($id);
+
                 continue;
             }
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
+            $lote?->enCurso($id);
             $r = $this->recolectarCaso($caso, $deCaso);
             if ($r === null) {
                 $out['saltados']++;
+                if ($prioritaria) {
+                    $tomados[] = $id;
+                }
+                $lote?->hecho($id);
 
                 continue;
             }
@@ -223,26 +259,53 @@ class PlanificadorRecoleccion
                     $sanas = array_values(array_diff($sanas, [$f]));
                 }
             }
+            if (in_array('cpnu', $deCaso, true) && ! $r->tieneErrores('cpnu')) {
+                $this->resolverFilasPendientes($id);
+            }
+            $lote?->hecho($id);
         }
 
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
-                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen);
+                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria);
             }
+        }
+        if ($tomados !== []) {
+            dispatch($lote?->copia($tomados, RecolectarLote::ESPERA_CEDE) ?? RecolectarLote::resto($tomados, $fuentes, $origen->getTimestamp(), $seguimiento, true));
         }
 
         return $out;
     }
 
     /**
+     * ResolverFilaEstado para las filas de estado del caso aún sin confirmar por CPNU, de los
+     * últimos DIAS_FILAS_PENDIENTES días (Plan 2c, Task 4): sube por_revisar a automatica o
+     * automatica_media según las reglas. Una falla se reporta y no detiene el lote.
+     */
+    public function resolverFilasPendientes(int $casoId): void
+    {
+        $desde = now((string) config('app.display_timezone'))->subDays(self::DIAS_FILAS_PENDIENTES)->toDateString();
+        $filas = EstadoFila::where('caso_id', $casoId)->whereNull('confirmada_cpnu_at')
+            ->where('fecha_estado', '>=', $desde)->orderBy('id')->get();
+        foreach ($filas as $fila) {
+            try {
+                $this->resolver->resolver($fila);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+    }
+
+    /**
      * Lote de seguimiento con una sola fuente, disponible desde $hasta. Sin duplicados: un caso
-     * que ya tiene un seguimiento pendiente de esa fuente no se vuelve a encolar. Si $hasta pasa
-     * de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report() (warning) y una
-     * revisión 'error'/'omitido' por caso.
+     * que ya tiene un seguimiento pendiente de esa fuente (y de esa cola) no se vuelve a encolar.
+     * Si $hasta pasa de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report()
+     * (warning) y una revisión 'error'/'omitido' por caso. El de un lote prioritario va a la cola
+     * prioritaria (y al correr resuelve las filas de estado del caso).
      *
      * @param  list<int>  $casoIds
      */
-    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen): void
+    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false): void
     {
         if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
             $this->abandonar($casoIds, $fuente);
@@ -254,18 +317,37 @@ class PlanificadorRecoleccion
         $ttl = $hasta->copy()->addHours(RecolectarLote::HORAS_DE_ESPERA)->addMinutes(10);
         $nuevos = array_values(array_filter(
             $casoIds,
-            fn (int $id) => Cache::add(self::claveSeguimiento($fuente, $id), $hasta->getTimestamp(), $ttl),
+            fn (int $id) => Cache::add(self::claveSeguimiento($fuente, $id, $prioritaria), $hasta->getTimestamp(), $ttl),
         ));
         if ($nuevos === []) {
             return;
         }
-        RecolectarLote::dispatch($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp())->delay($hasta);
-        Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String()]);
+        $lote = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
+        if ($prioritaria) {
+            $lote->prioritaria = true;
+            $lote->onQueue(RecolectarLote::COLA_PRIORITARIA);
+        }
+        dispatch($lote->delay($hasta));
+        Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String(), 'prioritaria' => $prioritaria]);
     }
 
-    public static function claveSeguimiento(string $fuente, int $casoId): string
+    public static function claveSeguimiento(string $fuente, int $casoId, bool $prioritaria = false): string
     {
-        return self::PREFIJO_SEGUIMIENTO."{$fuente}:{$casoId}";
+        return self::PREFIJO_SEGUIMIENTO.($prioritaria ? 'prioritaria:' : '')."{$fuente}:{$casoId}";
+    }
+
+    /**
+     * Lote que falló y pasó el tope de HORAS_SEGUIMIENTO: se abandona en cada fuente (warning y
+     * revisión 'omitido' por caso), como un seguimiento agotado.
+     *
+     * @param  list<int>  $casoIds
+     * @param  list<string>  $fuentes
+     */
+    public function abandonarLote(array $casoIds, array $fuentes): void
+    {
+        foreach (array_values(array_intersect(ReconciliadorCaso::FUENTES, $fuentes)) as $fuente) {
+            $this->abandonar($casoIds, $fuente);
+        }
     }
 
     /** @param  list<int>  $casoIds */

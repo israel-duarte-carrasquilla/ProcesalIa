@@ -9,8 +9,9 @@ use Illuminate\Support\Facades\Http;
 
 /**
  * Cliente del portal de Publicaciones Procesales (Rama Judicial).
- * Solo habla con la fuente; no toca la base de datos. Buscar siempre por radicado:
- * las búsquedas genéricas pueden tardar más de 60 s.
+ * Solo habla con la fuente; no toca la base de datos. Buscar siempre por radicado o por la frase
+ * exacta entre comillas de un estado (PrefijoEstado::consulta()): las búsquedas genéricas
+ * pueden tardar más de 60 s.
  */
 class ClientePortal
 {
@@ -84,6 +85,67 @@ class ClientePortal
         }
 
         return $this->parser()->pdfDeVista($this->pedir($r->urlVista));
+    }
+
+    /**
+     * Bytes del PDF de una publicación (p. ej. un estado). Solo URLs absolutas del host del
+     * portal (también tras redirecciones), y como mucho $maxBytes: se corta al leer, sin cargar
+     * el resto en memoria.
+     *
+     * @throws ErrorFuente formato (otro host, demasiado grande), http o red
+     */
+    public function descargarPdf(string $url, int $maxBytes = TextoPdf::MAX_BYTES): string
+    {
+        $this->exigirHostPortal($url);
+        $this->pausar();
+
+        try {
+            $resp = Http::connectTimeout((int) config('fuentes.portal.timeout_conexion'))
+                ->timeout((int) config('fuentes.portal.timeout'))
+                ->withUserAgent((string) config('fuentes.portal.user_agent'))
+                ->withOptions([
+                    'stream' => true,
+                    'allow_redirects' => [
+                        'max' => 3,
+                        'protocols' => ['https', 'http'],
+                        'on_redirect' => fn ($req, $res, $uri) => $this->exigirHostPortal((string) $uri),
+                    ],
+                ])
+                ->get($url);
+        } catch (ConnectionException $e) {
+            throw new ErrorFuente(ErrorFuente::RED, 'No se pudo descargar el PDF del portal: '.$e->getMessage(), self::FUENTE, $e);
+        }
+
+        if (! $resp->successful()) {
+            throw new ErrorFuente(ErrorFuente::HTTP, "El portal respondió HTTP {$resp->status()} al descargar el PDF", self::FUENTE, httpStatus: $resp->status());
+        }
+        $declarado = $resp->header('Content-Length');
+        if ($declarado !== '' && ctype_digit($declarado) && (int) $declarado > $maxBytes) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, "PDF de {$declarado} bytes: supera el máximo de {$maxBytes}.", self::FUENTE);
+        }
+
+        $cuerpo = $resp->toPsrResponse()->getBody();
+        $bytes = '';
+        while (! $cuerpo->eof()) {
+            $bytes .= $cuerpo->read(65536);
+            if (strlen($bytes) > $maxBytes) {
+                $cuerpo->close();
+                throw new ErrorFuente(ErrorFuente::FORMATO, "El PDF supera el máximo de {$maxBytes} bytes.", self::FUENTE);
+            }
+        }
+
+        return $bytes;
+    }
+
+    /** @throws ErrorFuente formato, si la URL no es http(s) absoluta del host del portal */
+    private function exigirHostPortal(string $url): void
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $esquema = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+        $propio = strtolower((string) parse_url((string) config('fuentes.portal.base'), PHP_URL_HOST));
+        if ($host === '' || $host !== $propio || ! in_array($esquema, ['https', 'http'], true)) {
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'El PDF no está en el host del portal.', self::FUENTE);
+        }
     }
 
     private function pedir(string $urlOruta, array $query = []): string

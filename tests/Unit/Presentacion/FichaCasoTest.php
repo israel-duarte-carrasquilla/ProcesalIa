@@ -15,6 +15,7 @@ class FichaCasoTest extends TestCase
             'cpnu' => ['cpnu_fijacion', 'Fijación en CPNU', false],
             'portal' => ['portal_estado', 'Estado del portal', false],
             'propia' => ['propia', 'Propia', false],
+            'estado leído' => ['estado_pdf', 'Estado leído (PDF)', false],
             'por confirmar' => ['por_confirmar', 'Por confirmar', true],
             'sin origen' => [null, 'Por confirmar', true],
         ];

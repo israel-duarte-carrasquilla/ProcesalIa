@@ -260,9 +260,35 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
 
 ### 6.4 Recolector
 
-**Calendario.** Días hábiles de Colombia, 07:00–18:00 hora de Bogotá, cada hora. Además, una
-pasada nocturna (≈ 20:00) porque los estados del día siguiente suelen subirse la tarde anterior.
-Las horas son configurables.
+**Calendario (Plan 2c, decisión del dueño 2026-11-26; hora de Bogotá).**
+- Días hábiles: corrida de **estados por juzgado** a las 07, 08, 09, 12, 14, 15, 16, 17 y 19. Cada
+  juzgado con casos seguidos baja su estado del día (PDF); los casos que aparecen se reconcilian en la
+  cola **prioritaria**. Los casos sin juzgado utilizable se revisan por radicado. Las corridas de las
+  08 y 09 garantizan que todo caso esté revisado entre las 08:00 y las 09:00 (verificación a las 09:50
+  sobre la ventana 08:00-09:50; resumen diario por correo a los superadministradores).
+- Cada evento corre una vez dentro de una franja de 10 min (un cron atrasado no pierde la corrida).
+- Fines de semana y festivos: una corrida de estados a las 09:00 y verificación 1 a 1 de todos los casos
+  (CPNU y portal) repartida en unas 20 horas.
+- Todos los días, **confirmación continua** cada hora (reemplaza la recolección completa de cada hora):
+  los casos confirmados hace más tiempo, en lotes de `casos/(24 × CONFIRMACION_CADA_DIAS)` por hora
+  (hábil), con tope de capacidad (descuenta el canal usado por los demás lotes y el atraso en cola) y
+  aviso del déficit.
+- Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero.
+  Detalle operativo: `docs/runbook.md` §8 y §8.3.
+
+**Flujo de estados por juzgado (Plan 2c).** El directorio `despachos_portal` aprende de los títulos
+de las publicaciones el prefijo con que el portal titula los estados de cada juzgado
+(`<prefijo>_DD-MM-AAAA (n).pdf`). En cada corrida, por juzgado con casos seguidos y prefijo, se busca
+la frase exacta entre comillas (día y 2 hábiles anteriores), se descarga el PDF de Justicia XXI y se
+lee (`LectorEstadoJusticiaXxi`). Solo se guardan las filas de radicados seguidos (`estado_filas`:
+fecha del estado, fecha del auto, anotación, instancia y asignación) y un `caso_publicacion` por caso;
+cada caso que aparece va a la cola prioritaria (CPNU y portal). `ResolverFilaEstado` confirma la fila
+contra CPNU (actuación del mismo día → vínculo `alta` y fijación `estado_pdf`); si CPNU no muestra el
+proceso, asignación automática de confianza media cuando el radicado y el juzgado coinciden con una
+sola instancia; si no, queda `por_revisar`. Los juzgados sin prefijo, sin formato, con prefijo vencido
+o con falla, y los radicados sin despacho, se revisan por radicado. Cada corrida guarda sus conteos
+(nunca radicados) y `/plataforma/recolector` los muestra junto con las colas, lo que queda por revisar,
+la capacidad y el directorio.
 
 **Por cada caso con al menos un seguimiento activo:**
 1. CPNU `Consulta/NumeroRadicacion` (todas las páginas). Por cada proceso devuelto:
@@ -285,9 +311,10 @@ configurable entre lotes, reintento con espera exponencial en errores 5xx/timeou
 (equivalente al monitor de salud del sistema anterior). User‑Agent honesto de ProcesalIA
 (decisión 2026-11-25; ver 4.1).
 
-**Ejecución en hosting compartido.** `* * * * * php artisan schedule:run` en cron; el scheduler
-encola lotes pequeños (p. ej. 25 casos) en la cola `database`, procesada por un segundo cron con
-`queue:work --stop-when-empty --max-time=50`. Locks (`withoutOverlapping`) evitan ejecuciones dobles.
+**Ejecución en hosting compartido.** El hosting ejecuta crons cada 5 min: un script corre
+`schedule:run` cada minuto dentro de esos 5 min; el scheduler encola lotes pequeños en la cola
+`database`, atendida por un worker por cola (`default`, `recoleccion`, `prioritaria`, `estados`) con
+`flock -n` y `--max-time=290`. Locks (`withoutOverlapping`) evitan ejecuciones dobles.
 
 **Carga estimada.** 1.000 casos × 12 pasadas × ~2–3 solicitudes ≈ 24–36 mil solicitudes/día,
 la mayoría baratas porque solo se piden actuaciones cuando cambió `fechaUltimaActuacion`.
@@ -302,6 +329,13 @@ Para cada actuación que no sea "Fijacion Estado", en este orden:
    el mismo lote que la providencia y con fecha en el nombre) → origen `portal_estado`.
 3. Si no: `fecha_fijacion = null`, origen `por_confirmar`. Nunca se usa la fecha de subida
    ni fechas encontradas en texto libre.
+
+**Origen `estado_pdf` (Plan 2c), con precedencia sobre los anteriores.** Si la actuación tiene un
+vínculo `alta` de origen `estado_fila` con una fila de un estado leído del PDF (`ResolverFilaEstado`:
+misma fecha del auto que la `fechaActuacion` y, si hay varias ese día, la que la anotación nombra),
+`fecha_fijacion` = fecha del estado al que pertenece la fila (`estado_filas.fecha_estado`), que es
+cierta porque sale del encabezado del PDF. Con varias filas de fechas distintas, la más temprana
+marcada `ambigua`. Ese vínculo confirmado no lo baja ni lo cambia el recálculo.
 
 Las publicaciones tipo `providencia` heredan la `fecha_fijacion` del estado subido en el mismo
 lote (misma instancia, misma `subida_at` exacta). Esta regla se basa en un solo caso real
@@ -584,7 +618,7 @@ visible para Finanzas. Emisión DIAN y cobro en línea quedan fuera de etapa 1.
 
 - Datos judiciales compartidos entre organizaciones; datos privados aislados.
 - Regla de fecha de fijación de 6.5 (pendiente de validar con más casos).
-- Horario del recolector de 6.4 (cada hora 07–18 + pasada nocturna).
+- Horario del recolector de 6.4 (cada hora 07–18 + pasada nocturna); reemplazado por el del Plan 2c (6.4).
 - Audiencias detectadas con confirmación por organización.
 - Roles sin dependencias externas (policies de Laravel); Sanctum para la API.
 - Etapa 1 incluye importación de casos desde Excel/CSV.

@@ -15,13 +15,19 @@
                     <p class="mt-2">Novedades pendientes: <strong>{{ $novedades['pendientes'] }}</strong></p>
                     <p class="{{ $novedades['agotadas'] > 0 ? 'text-red-700' : '' }}">Agotadas (sin más reintentos): <strong>{{ $novedades['agotadas'] }}</strong></p>
                 </div>
-                <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm">
-                    <h3 class="font-semibold text-gray-800">Cola</h3>
-                    <p class="mt-2">Lotes de recolección en cola: <strong>{{ $lotesPendientes }}</strong></p>
-                </div>
+                @include('plataforma.recolector.colas', ['colas' => $colas, 'lotesPendientes' => $lotesPendientes, 'zona' => $zona])
             </section>
 
-            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
+            @include('plataforma.recolector.corridas', ['corridas' => $corridas, 'zona' => $zona])
+
+            <section class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                @include('plataforma.recolector.por-revisar', ['porRevisar' => $porRevisar])
+                @include('plataforma.recolector.capacidad', ['capacidad' => $capacidad])
+            </section>
+
+            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'confirmacion' => $confirmacion, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
+
+            @include('plataforma.recolector.directorio', ['directorio' => $directorio, 'zona' => $zona])
 
             @include('plataforma.recolector.revisiones', ['revisiones' => $revisiones])
             @include('plataforma.recolector.incidentes', ['incidentes' => $incidentes, 'zona' => $zona])

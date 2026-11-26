@@ -108,4 +108,13 @@ class CalendarioTest extends TestCase
         $this->assertSame('2026-11-27', $salida->format('Y-m-d'));
         $this->assertNotSame($entrada, $salida);
     }
+
+    public function test_anterior_habil_salta_fines_de_semana_y_festivos(): void
+    {
+        $c = new CalendarioHabil();
+        // Martes 3-nov-2026 -> lunes 2-nov es festivo -> viernes 30-oct.
+        $this->assertSame('2026-10-30', $c->anteriorHabil($this->bogota('2026-11-03'))->format('Y-m-d'));
+        // Jueves 26-nov-2026 -> miércoles 25-nov.
+        $this->assertSame('2026-11-25', $c->anteriorHabil($this->bogota('2026-11-26'))->format('Y-m-d'));
+    }
 }
