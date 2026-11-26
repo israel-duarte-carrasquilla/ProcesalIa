@@ -5,11 +5,16 @@ namespace App\Presentacion;
 use App\Models\EstadoFuente;
 use App\Models\IncidenteFuente;
 use App\Models\Revision;
+use App\Recoleccion\BarridoMatutino;
 use App\Recoleccion\DespachadorNovedades;
 use App\Recoleccion\MonitorDisponibilidad;
 use App\Recoleccion\PlanificadorRecoleccion;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Datos de /plataforma/recolector. Solo datos operativos de las fuentes: ninguna consulta
@@ -38,6 +43,74 @@ final class LectorRecolector
             'revisiones' => $this->revisionesUltimas24h(),
             'novedades' => ['pendientes' => $this->novedades->pendientes(), 'agotadas' => $this->novedades->agotadas()],
             'lotesPendientes' => $this->planificador->lotesPendientes(),
+            'seguimientos' => $this->seguimientos(),
+            'fallidos' => $this->fallidos(),
+            'barrido' => $this->barrido(),
+        ];
+    }
+
+    /**
+     * Lotes de seguimiento en la cola, por fuente (cuántos y cuándo queda disponible el próximo).
+     *
+     * @return list<array{fuente: string, nombre: string, lotes: int, proximo: ?CarbonInterface}>
+     */
+    private function seguimientos(): array
+    {
+        return array_map(fn (string $fuente) => [
+            'fuente' => $fuente,
+            'nombre' => MonitorDisponibilidad::nombre($fuente),
+            'lotes' => $this->planificador->seguimientosPendientes($fuente),
+            'proximo' => $this->planificador->proximoSeguimiento($fuente),
+        ], MonitorDisponibilidad::FUENTES);
+    }
+
+    /**
+     * Trabajos fallidos de la cola de recolección: solo el conteo y la hora del último (nunca el
+     * payload ni la excepción, que llevan ids de casos o radicados).
+     *
+     * @return array{total: int, ultimo: ?CarbonInterface}
+     */
+    private function fallidos(): array
+    {
+        $fila = DB::connection(config('queue.failed.database'))
+            ->table((string) config('queue.failed.table', 'failed_jobs'))
+            ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'))
+            ->selectRaw('count(*) as total, max(failed_at) as ultimo')
+            ->first();
+
+        return [
+            'total' => (int) ($fila->total ?? 0),
+            'ultimo' => empty($fila->ultimo) ? null : Carbon::parse($fila->ultimo),
+        ];
+    }
+
+    /**
+     * Último barrido matutino (BarridoMatutino::verificar(), guardado en la caché): solo conteos.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function barrido(): ?array
+    {
+        $res = Cache::get(BarridoMatutino::CLAVE_RESULTADO);
+        $despacho = Cache::get(BarridoMatutino::CLAVE_DESPACHO);
+        if (! is_array($res)) {
+            return is_array($despacho) ? ['despacho' => $despacho, 'verificado' => false] : null;
+        }
+        $fuentes = array_map(fn (string $f) => [
+            'nombre' => MonitorDisponibilidad::nombre($f),
+            'consultados' => (int) ($res['consultados'][$f] ?? 0),
+            'casos' => (int) ($res['casos'] ?? 0),
+        ], MonitorDisponibilidad::FUENTES);
+
+        return [
+            'verificado' => true,
+            'fecha' => Carbon::createFromFormat('Y-m-d', (string) $res['fecha'])->format('d/m/Y'),
+            'a_tiempo' => (bool) $res['a_tiempo'],
+            'fuentes' => $fuentes,
+            'capacidad' => (int) ($res['capacidad'] ?? 0),
+            'minutos_estimados' => (int) ($res['minutos_estimados'] ?? 0),
+            'excede_capacidad' => (bool) ($res['excede_capacidad'] ?? false),
+            'despacho' => is_array($despacho) ? $despacho : null,
         ];
     }
 
