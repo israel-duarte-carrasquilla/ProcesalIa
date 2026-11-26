@@ -27,7 +27,7 @@ Route::middleware('auth')->group(function () {
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
 });
 
-Route::middleware(['auth', 'organizacion.activa'])->prefix('casos')->name('casos.')->group(function () {
+Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('casos')->name('casos.')->group(function () {
     Route::get('/', [CasosController::class, 'index'])->name('index');
     Route::get('/create', [CasosController::class, 'create'])->name('create');
     Route::post('/', [CasosController::class, 'store'])->name('store');
@@ -39,12 +39,12 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('casos')->name('casos
     Route::post('/{seguimiento}/asignaciones', [CasosController::class, 'asignar'])->name('asignaciones.store');
 });
 
-Route::middleware(['auth', 'organizacion.activa'])->prefix('importacion')->name('importacion.')->group(function () {
+Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('importacion')->name('importacion.')->group(function () {
     Route::get('/', [ImportacionController::class, 'create'])->name('create');
     Route::post('/', [ImportacionController::class, 'store'])->name('store');
 });
 
-Route::middleware(['auth', 'organizacion.activa'])->prefix('usuarios')->name('usuarios.')->group(function () {
+Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('usuarios')->name('usuarios.')->group(function () {
     Route::get('/', [UsuariosController::class, 'index'])->name('index');
     Route::get('/invitar', [UsuariosController::class, 'create'])->name('create');
     Route::post('/', [UsuariosController::class, 'store'])->name('store');
@@ -56,6 +56,7 @@ Route::middleware(['auth', 'organizacion.activa'])->prefix('usuarios')->name('us
 });
 
 Route::middleware('auth')->get('/cuenta/estado', [CuentaController::class, 'estado'])->name('cuenta.estado');
+Route::middleware('auth')->post('/cuenta/facturacion', [CuentaController::class, 'facturacion'])->name('cuenta.facturacion');
 
 Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
     Route::get('/recolector', [RecolectorController::class, 'index'])->name('recolector');

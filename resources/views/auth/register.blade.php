@@ -1,6 +1,6 @@
 <x-guest-layout>
     <h1 class="text-lg font-semibold text-gray-900 mb-1">Registra tu empresa</h1>
-    <p class="text-sm text-gray-600 mb-4">Crearás la cuenta de tu empresa y serás su administrador. Un integrante de ProcesalIA la aprobará antes de que puedas usarla.</p>
+    <p class="text-sm text-gray-600 mb-4">Crearás la cuenta de tu empresa y serás su administrador. Tendrás que confirmar tu correo.</p>
     <form method="POST" action="{{ route('register') }}">
         @csrf
 
@@ -47,6 +47,45 @@
 
             <x-input-error :messages="$errors->get('password_confirmation')" class="mt-2" />
         </div>
+
+        <!-- Facturación (opcional) -->
+        <fieldset class="mt-6 border-t border-gray-200 pt-4">
+            <legend class="text-sm font-semibold text-gray-800">Datos de facturación <span class="font-normal text-gray-500">(opcional)</span></legend>
+            <p class="mt-1 text-sm text-indigo-700">Si completas los datos de facturación, podrás usar ProcesalIA apenas confirmes tu correo.</p>
+            <p class="mt-1 text-xs text-gray-500">Si los dejas en blanco, un integrante de ProcesalIA revisará y aprobará tu cuenta.</p>
+
+            <div class="mt-3">
+                <x-input-label for="facturacion_nombre" value="Nombres y apellidos o razón social" />
+                <x-text-input id="facturacion_nombre" class="block mt-1 w-full" type="text" name="facturacion_nombre" :value="old('facturacion_nombre')" maxlength="255" />
+                <p class="mt-1 text-xs text-gray-500">Si lo dejas en blanco, se usa el nombre de la empresa.</p>
+                <x-input-error :messages="$errors->get('facturacion_nombre')" class="mt-2" />
+            </div>
+
+            <div class="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                    <x-input-label for="tipo_identificacion" value="Tipo de identificación" />
+                    <select id="tipo_identificacion" name="tipo_identificacion" class="block mt-1 w-full border-gray-300 rounded-md shadow-sm">
+                        <option value="">Seleccione…</option>
+                        @foreach (\App\Enums\TipoIdentificacion::cases() as $tipo)
+                            <option value="{{ $tipo->value }}" @selected(old('tipo_identificacion') === $tipo->value)>{{ $tipo->etiqueta() }}</option>
+                        @endforeach
+                    </select>
+                    <x-input-error :messages="$errors->get('tipo_identificacion')" class="mt-2" />
+                </div>
+                <div>
+                    <x-input-label for="numero_identificacion" value="Número de identificación" />
+                    <x-text-input id="numero_identificacion" class="block mt-1 w-full" type="text" name="numero_identificacion" :value="old('numero_identificacion')" maxlength="30" />
+                    <p class="mt-1 text-xs text-gray-500">NIT con dígito de verificación, p. ej. 900.123.456-8.</p>
+                    <x-input-error :messages="$errors->get('numero_identificacion')" class="mt-2" />
+                </div>
+            </div>
+
+            <div class="mt-4">
+                <x-input-label for="correo_facturacion" value="Correo de facturación (donde llega la factura electrónica)" />
+                <x-text-input id="correo_facturacion" class="block mt-1 w-full" type="email" name="correo_facturacion" :value="old('correo_facturacion')" maxlength="255" />
+                <x-input-error :messages="$errors->get('correo_facturacion')" class="mt-2" />
+            </div>
+        </fieldset>
 
         <!-- Términos -->
         <div class="mt-4">
