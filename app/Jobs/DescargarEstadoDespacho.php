@@ -57,7 +57,7 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
     public const DIAS_ANTERIORES = 2;
 
     /** Días hábiles sin estado leído tras los que el prefijo se considera viejo. */
-    public const DIAS_PREFIJO_VIEJO = 3;
+    public const DIAS_PREFIJO_VIEJO = DespachoPortal::DIAS_PREFIJO_VENCIDO;
 
     public int $timeout = 120;
 
@@ -235,17 +235,7 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
 
     private function prefijoViejo(DespachoPortal $juzgado): bool
     {
-        $ultimo = $juzgado->ultimo_estado_fecha?->format('Y-m-d');
-        if ($ultimo === null) {
-            return true;
-        }
-        $calendario = new CalendarioHabil;
-        $limite = Carbon::createFromFormat('Y-m-d', $this->dia, (string) config('app.display_timezone'))->startOfDay();
-        for ($i = 0; $i < self::DIAS_PREFIJO_VIEJO; $i++) {
-            $limite = $calendario->anteriorHabil($limite);
-        }
-
-        return $ultimo < $limite->format('Y-m-d');
+        return $juzgado->prefijoVencido(DespachoPortal::limiteVigencia($this->dia));
     }
 
     /**

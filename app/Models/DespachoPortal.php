@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Dominio\Calendario\CalendarioHabil;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 
 /**
  * Juzgado en el portal: prefijo de los títulos de sus estados, por nombre de despacho de CPNU.
@@ -46,6 +48,29 @@ class DespachoPortal extends Model
         $ultima = $this->sin_formato_confirmado_at ?? $this->sin_formato_desde;
 
         return (bool) $this->sin_formato && ($ultima === null || $ultima->gt(now()->subDays(self::SIN_FORMATO_DIAS)));
+    }
+
+    /** Días hábiles sin estado leído tras los que el prefijo se considera vencido (viejo). */
+    public const DIAS_PREFIJO_VENCIDO = 3;
+
+    /** Fecha (Y-m-d) DIAS_PREFIJO_VENCIDO días hábiles antes de $dia (Y-m-d de Bogotá). */
+    public static function limiteVigencia(string $dia): string
+    {
+        $calendario = new CalendarioHabil;
+        $limite = Carbon::createFromFormat('Y-m-d', $dia, (string) config('app.display_timezone'))->startOfDay();
+        for ($i = 0; $i < self::DIAS_PREFIJO_VENCIDO; $i++) {
+            $limite = $calendario->anteriorHabil($limite);
+        }
+
+        return $limite->format('Y-m-d');
+    }
+
+    /** Sin estado leído nunca, o el último es anterior a $limite (limiteVigencia()). */
+    public function prefijoVencido(string $limite): bool
+    {
+        $ultimo = $this->ultimo_estado_fecha?->format('Y-m-d');
+
+        return $ultimo === null || $ultimo < $limite;
     }
 
     protected function casts(): array
