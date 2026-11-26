@@ -31,16 +31,20 @@
             @if ($user instanceof \Illuminate\Contracts\Auth\MustVerifyEmail && ! $user->hasVerifiedEmail())
                 <div>
                     <p class="text-sm mt-2 text-gray-800">
-                        {{ __('Your email address is unverified.') }}
+                        Tu correo no está confirmado.
 
                         <button form="send-verification" class="underline text-sm text-gray-600 hover:text-gray-900 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500">
-                            {{ __('Click here to re-send the verification email.') }}
+                            Reenviar el enlace de confirmación
                         </button>
                     </p>
 
+                    @if (session('error'))
+                        <p class="mt-2 font-medium text-sm text-red-600">{{ session('error') }}</p>
+                    @endif
+
                     @if (session('status') === 'verification-link-sent')
                         <p class="mt-2 font-medium text-sm text-green-600">
-                            {{ __('A new verification link has been sent to your email address.') }}
+                            Te enviamos un nuevo enlace de verificación a tu correo.
                         </p>
                     @endif
                 </div>
