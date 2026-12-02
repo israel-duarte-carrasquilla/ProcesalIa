@@ -7,8 +7,10 @@
         <div class="max-w-xl mx-auto sm:px-6 lg:px-8 bg-white shadow-sm sm:rounded-lg p-6">
             <p class="text-sm text-gray-700">
                 Suba un archivo CSV con una columna <strong>radicado</strong> (obligatoria) y, opcionalmente,
-                <strong>juzgado</strong> y <strong>abogado_email</strong>. Si tiene el listado en Excel, use
-                "Guardar como" y elija CSV. Tamaño máximo: 2 MB.
+                <strong>juzgado</strong>, <strong>abogado_email</strong> y <strong>codigo_despacho</strong>
+                (código de 12 dígitos del juzgado donde está hoy el proceso; si no está en nuestro catálogo, el
+                caso se importa sin él). Si tiene el listado en Excel, use "Guardar como" y elija CSV.
+                Tamaño máximo: 2 MB.
             </p>
             <form method="POST" action="{{ route('importacion.store') }}" enctype="multipart/form-data" class="mt-4">
                 @csrf

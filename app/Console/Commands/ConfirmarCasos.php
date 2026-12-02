@@ -10,7 +10,7 @@ class ConfirmarCasos extends Command
 {
     protected $signature = 'procesalia:confirmar-casos';
 
-    protected $description = 'Encola la confirmación de esta hora (CPNU y portal) de los casos confirmados hace más tiempo';
+    protected $description = 'Encola la revisión ligera de CPNU de esta hora (y en días no hábiles el portal aparte) de los casos revisados hace más tiempo';
 
     public function handle(ConfirmacionContinua $confirmacion): int
     {
@@ -19,8 +19,11 @@ class ConfirmarCasos extends Command
         $this->line("Casos activos: {$r['casos']}");
         $this->line("Necesarios por hora: {$r['necesarios']}; capacidad por hora: {$r['capacidad']} ({$r['segundos_por_caso']} s por caso)");
         $this->line("Casos encolados: {$r['encolados']}");
+        if (! $r['habil']) {
+            $this->line("Casos encolados al portal (cola portal): {$r['portal_encolados']}");
+        }
         if ($r['deficit'] > 0) {
-            $this->warn("Faltan {$r['deficit']} casos por hora de capacidad: no todos se confirmarán hoy.");
+            $this->warn("Faltan {$r['deficit']} casos por hora de capacidad: no todos se revisarán hoy.");
         }
 
         return self::SUCCESS;

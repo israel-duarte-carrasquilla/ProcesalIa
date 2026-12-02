@@ -20,6 +20,7 @@ class Revision extends Model
         'resultado',
         'error_tipo',
         'error_mensaje',
+        'modo',
     ];
 
     protected function casts(): array

@@ -833,7 +833,12 @@ class ReconciliadorCasoTest extends TestCase
         $this->assertNull($this->pivote(211, $caso)->instancia_id);
     }
 
-    public function test_pdf_sin_radicado_identificable_queda_por_revisar(): void
+    /**
+     * Antes de la regla del radicado exacto (Task 10) quedaba por_revisar. Ahora la trajo la
+     * búsqueda por el radicado completo, el caso tiene una sola instancia seguida y el texto nombra
+     * su juzgado: va a ella. Con dos instancias sigue por revisar (test siguiente).
+     */
+    public function test_pdf_sin_radicado_identificable_va_a_la_unica_instancia_por_el_radicado_exacto(): void
     {
         $caso = $this->caso();
         $this->procesoSimple();
@@ -844,8 +849,8 @@ class ReconciliadorCasoTest extends TestCase
         $this->correr($caso);
 
         $piv = $this->pivote(203, $caso);
-        $this->assertNull($piv->instancia_id);
-        $this->assertSame('por_revisar', $piv->asignacion);
+        $this->assertSame((int) $caso->instancias()->sole()->id, (int) $piv->instancia_id);
+        $this->assertSame('automatica', $piv->asignacion);
     }
 
     public function test_pdf_que_menciona_dos_terminaciones_sin_despacho_queda_por_revisar(): void

@@ -150,9 +150,10 @@ class DirectorioDespachosTest extends TestCase
 
     public function test_coincidencia_ambigua_no_se_vincula(): void
     {
-        // Dos nombres de CPNU que el comparador no distingue: ante la duda, ninguno.
+        // Dos nombres de CPNU que el comparador no distingue, de despachos con códigos distintos:
+        // ante la duda, ninguno.
         $this->instanciaSeguida('08758408900420240000500', self::CIV4);
-        $this->instanciaSeguida('08758408900420240000600', 'JUZGADO 004 CIVIL MUNICIPAL DE ORALIDAD DE SOLEDAD');
+        $this->instanciaSeguida('08758408900520240000600', 'JUZGADO 004 CIVIL MUNICIPAL DE ORALIDAD DE SOLEDAD');
 
         $this->publicacion('juzgado municipal - civil 004 soledad_26-11-2026 (1).pdf');
 
@@ -432,5 +433,71 @@ class DirectorioDespachosTest extends TestCase
             ->doesntExpectOutputToContain('BARRANQUILLA')
             ->doesntExpectOutputToContain('barranquilla')
             ->assertSuccessful();
+    }
+    // ------------------------------------------------- "familia 009" (producción, 2026-11-26)
+
+    /**
+     * Causa: los candidatos del comparador son los nombres DISTINTOS de despacho de todas las
+     * instancias. CPNU escribe el mismo juzgado de dos maneras (aquí con "DE ORALIDAD", que el
+     * comparador ignora): dos candidatos para un prefijo → ambiguo → ninguno. "familia 001" tenía
+     * una sola forma y sí se vinculó. Mismo código de despacho = mismo juzgado: se vinculan todas.
+     */
+    public function test_familia_009_con_dos_formas_del_mismo_nombre_y_mismo_codigo_se_vincula(): void
+    {
+        $this->instanciaSeguida('08001311000920240000100', self::FAM9);
+        $this->instanciaSeguida('08001311000920240000200', 'JUZGADO 009 DE FAMILIA DE ORALIDAD DE BARRANQUILLA');
+        $this->instanciaSeguida('08001311000120240000400', self::FAM1);
+        $this->publicacion(self::PREF_FAM9.'_26-11-2026 (1).pdf');
+        $this->publicacion('juzgado de circuito - familia 001 barranquilla_26-11-2026 (1).pdf');
+
+        $this->assertSame(3, $this->directorio()->aprender());
+
+        $this->assertSame([
+            self::FAM1 => 'juzgado de circuito - familia 001 barranquilla',
+            self::FAM9 => self::PREF_FAM9,
+            'JUZGADO 009 DE FAMILIA DE ORALIDAD DE BARRANQUILLA' => self::PREF_FAM9,
+        ], $this->prefijos());
+        $this->assertSame('080013110009', DespachoPortal::where('despacho_nombre', self::FAM9)->value('codigo'));
+        $this->assertCount(0, $this->directorio()->sinPrefijo());
+    }
+
+    /**
+     * Segunda forma del mismo mecanismo: si otra instancia trae el nombre largo ("DEL CIRCUITO"),
+     * la pasada estricta lo encontraba a él solo y el reintento sin "circuito" no corría: las
+     * instancias con el nombre corto quedaban sin prefijo.
+     */
+    public function test_familia_009_con_nombre_largo_y_corto_del_mismo_codigo_vincula_los_dos(): void
+    {
+        $this->instanciaSeguida('08001311000920240000100', self::FAM9);
+        $this->instanciaSeguida('08001311000920240000200', 'JUZGADO 009 DE FAMILIA DEL CIRCUITO DE BARRANQUILLA');
+        $this->publicacion(self::PREF_FAM9.'_26-11-2026 (1).pdf');
+
+        $this->assertSame(2, $this->directorio()->aprender());
+
+        $this->assertSame([
+            self::FAM9 => self::PREF_FAM9,
+            'JUZGADO 009 DE FAMILIA DEL CIRCUITO DE BARRANQUILLA' => self::PREF_FAM9,
+        ], $this->prefijos());
+    }
+
+    public function test_formas_del_mismo_nombre_con_codigos_distintos_siguen_siendo_ambiguas(): void
+    {
+        $this->instanciaSeguida('08001311000920240000100', self::FAM9);
+        $this->instanciaSeguida('08001311001920240000200', 'JUZGADO 009 DE FAMILIA DE ORALIDAD DE BARRANQUILLA');
+        $this->publicacion(self::PREF_FAM9.'_26-11-2026 (1).pdf');
+
+        $this->assertSame(0, $this->directorio()->aprender());
+        $this->assertSame(0, DespachoPortal::count());
+    }
+
+    public function test_nombre_largo_de_otro_codigo_gana_la_pasada_estricta_y_el_corto_se_ignora(): void
+    {
+        // Como antes: la pasada estricta manda; una forma corta con otro código no la vuelve ambigua.
+        $this->instanciaSeguida('08001311000920240000100', 'JUZGADO 009 DE FAMILIA DEL CIRCUITO DE BARRANQUILLA');
+        $this->instanciaSeguida('08001311001920240000200', self::FAM9);
+        $this->publicacion(self::PREF_FAM9.'_26-11-2026 (1).pdf');
+
+        $this->assertSame(1, $this->directorio()->aprender());
+        $this->assertSame(['JUZGADO 009 DE FAMILIA DEL CIRCUITO DE BARRANQUILLA' => self::PREF_FAM9], $this->prefijos());
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Presentacion;
 
+use App\Fuentes\Cpnu\RitmoCpnu;
 use App\Jobs\RecolectarLote;
 use App\Models\DespachoPortal;
 use App\Models\Seguimiento;
@@ -27,10 +28,12 @@ final class LectorEstadosRecolector
 
     public const PAGINA_JUZGADOS = 'juzgados';
 
-    /** Estados del directorio (los tres últimos son los que hay que atender). */
+    /** Estados del directorio (todos menos AL_DIA son los que hay que atender). */
     public const AL_DIA = 'al_dia';
 
     public const SIN_PREFIJO = 'sin_prefijo';
+
+    public const SIN_PREFIJO_POSIBLE = 'sin_prefijo_posible';
 
     public const SIN_FORMATO = 'sin_formato';
 
@@ -39,6 +42,7 @@ final class LectorEstadosRecolector
     public const NOMBRES = [
         self::AL_DIA => 'Con prefijo al día',
         self::SIN_PREFIJO => 'Sin prefijo',
+        self::SIN_PREFIJO_POSIBLE => 'Sin prefijo posible (títulos sin nombre; por radicado en cada corrida)',
         self::SIN_FORMATO => 'Sin formato',
         self::VENCIDO => 'Prefijo vencido',
     ];
@@ -80,6 +84,7 @@ final class LectorEstadosRecolector
             (string) config('fuentes.recoleccion.cola', 'recoleccion'),
             (string) config('fuentes.estados.cola', 'estados'),
             RecolectarLote::COLA_PRIORITARIA,
+            RecolectarLote::colaPortal(),
         ]));
         $canal = CanalCpnu::ocupadoDesde();
         $conexion = (string) config('queue.default');
@@ -145,9 +150,12 @@ final class LectorEstadosRecolector
 
     /**
      * Capacidad diaria de la confirmación continua en un día hábil, con el mismo cálculo de
-     * ConfirmacionContinua::tamano() (t_caso medido y canal usado por los demás lotes la hora anterior).
+     * ConfirmacionContinua::tamano() (t_caso medido de las revisiones ligeras y canal usado por los
+     * demás lotes la hora anterior). Meta: todos los casos cada día. Más el ritmo adaptativo de CPNU
+     * (pausa actual, latencia media, capacidad estimada 86400 × 0,9 / (pausa + latencia)) y la
+     * cobertura de las últimas 24 h.
      *
-     * @return array{casos: int, cada_dias: int, necesarios_dia: int, capacidad_dia: int, deficit_dia: int, segundos_por_caso: float}
+     * @return array<string, mixed>
      */
     private function capacidad(): array
     {
@@ -155,17 +163,18 @@ final class LectorEstadosRecolector
         $segundos = ConfirmacionContinua::segundosPorCaso();
         $usado = CanalCpnu::usoEnHora(now()->subHour(), CanalCpnu::OTROS);
         ['capacidad' => $porHora] = ConfirmacionContinua::tamano($casos, true, $segundos, $usado);
-        $cadaDias = max(1, (int) config('fuentes.confirmacion.cada_dias', 1));
-        $capacidadDia = $porHora * max(1, (int) config('fuentes.confirmacion.horas_habil', 24));
-        $necesarios = (int) ceil($casos / $cadaDias);
+        $capacidadDia = $porHora * ConfirmacionContinua::horas(true);
 
         return [
             'casos' => $casos,
-            'cada_dias' => $cadaDias,
-            'necesarios_dia' => $necesarios,
+            'necesarios_dia' => $casos,
             'capacidad_dia' => $capacidadDia,
-            'deficit_dia' => max(0, $necesarios - $capacidadDia),
+            'deficit_dia' => max(0, $casos - $capacidadDia),
             'segundos_por_caso' => round($segundos, 1),
+            'pausa_ms' => RitmoCpnu::pausaMs(),
+            'latencia_ms' => RitmoCpnu::latenciaMs(),
+            'capacidad_ritmo_dia' => RitmoCpnu::capacidadDiaria(),
+            'cobertura' => ConfirmacionContinua::cobertura24h(),
         ];
     }
 
@@ -185,6 +194,7 @@ final class LectorEstadosRecolector
         foreach ($this->directorio->pendientes() as $d) {
             /** @var DespachoPendiente $d */
             $estado = match (true) {
+                $d->sinPrefijoPosible() => self::SIN_PREFIJO_POSIBLE,
                 ! $d->tienePrefijo() => self::SIN_PREFIJO,
                 $d->portal->sinFormatoVigente() => self::SIN_FORMATO,
                 $d->portal->prefijoVencido($limite) => self::VENCIDO,

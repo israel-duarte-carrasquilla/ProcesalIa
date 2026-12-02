@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Recoleccion;
 
+use App\Acciones\SeguirCaso;
+use App\Dominio\Radicado;
 use App\Jobs\DescargarEstadoDespacho;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
@@ -219,7 +221,9 @@ class CorridaEstadosTest extends TestCase
         $esperados = [$civ->caso_id, $sf->caso_id, $sinDespacho->caso_id];
         sort($esperados);
         $this->assertSame($esperados, $this->enviosA('recoleccion'));
-        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => ! $j->prioritaria && $j->fuentes === ['cpnu', 'portal']);
+        // Task 11: CPNU (ligera) en recoleccion; el portal aparte en la cola portal.
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => ! $j->prioritaria && $j->fuentes === ['cpnu'] && $j->ligera);
+        $this->assertSame($esperados, $this->enviosA('portal'));
         $this->assertSame(2, $r->juzgados);
         $this->assertSame(1, $r->sinPrefijo);
         $this->assertSame(1, $r->sinFormato);
@@ -352,6 +356,53 @@ class CorridaEstadosTest extends TestCase
         $this->assertSame($fam9->id, (int) $fila->instancia_id);
         $this->assertSame(EstadoFila::AUTOMATICA, $fila->asignacion);
         $this->assertSame($fam9->id, (int) DB::table('caso_publicacion')->value('instancia_id'));
+    }
+
+    public function test_caso_sin_instancia_con_juzgado_confirmado_se_busca_en_el_estado_de_ese_juzgado(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        // Radicado de otro juzgado de radicación (004); la persona confirmó que sigue en el 009.
+        $radicado = '08001311000420250033100';
+        $seg = app(SeguirCaso::class)->ejecutar($this->org, $this->admin, Radicado::desdeTexto($radicado), [], null, '080013110009');
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['codigo' => '080013110009']);
+        $this->publicar(8101, $this->estado([[$radicado, '25/11/2026', 'AUTO AVOCA CONOCIMIENTO']]));
+
+        $r = $this->correr();
+
+        $this->assertSame(1, $r->juzgados); // sin instancia todavía: el juzgado se busca por el confirmado
+        $fila = EstadoFila::sole();
+        $this->assertSame([$seg->caso_id, null, EstadoFila::POR_REVISAR], [(int) $fila->caso_id, $fila->instancia_id, $fila->asignacion]);
+        $this->assertSame('por_revisar', DB::table('caso_publicacion')->sole()->asignacion);
+        $this->assertContains($seg->caso_id, $this->enviosA('prioritaria'));
+    }
+
+    public function test_sin_juzgado_confirmado_el_caso_sin_instancia_no_busca_estados(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $radicado = '08001311000420250033100';
+        $this->seguir($this->org, $this->admin, $radicado);
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['codigo' => '080013110009']);
+        $this->publicar(8101, $this->estado([[$radicado, '25/11/2026', 'AUTO AVOCA CONOCIMIENTO']]));
+
+        $this->assertSame(0, $this->correr()->juzgados);
+        $this->assertSame(0, EstadoFila::count());
+    }
+
+    public function test_dos_instancias_sin_juzgado_comprobado_desempata_el_juzgado_confirmado(): void
+    {
+        Queue::fake([RecolectarLote::class]);
+        $seg = app(SeguirCaso::class)->ejecutar($this->org, $this->admin, Radicado::desdeTexto(self::RAD_A), [], null, '080013110009');
+        // Privadas (sin Detalle de CPNU): códigos provisionales y sin nombre de despacho.
+        $buena = $this->instanciaDe($seg->caso_id, self::RAD_A, null, ['cod_despacho_provisional' => true, 'es_privado' => true]);
+        $this->instanciaDe($seg->caso_id, self::RAD_A, null, ['cod_despacho_provisional' => true, 'es_privado' => true], 'P9911');
+        $this->despachoPortal(self::FAM9, self::PREF_FAM9, ['codigo' => '080013110009']);
+        $this->publicar(8101, $this->estado([[self::RAD_A, '25/11/2026', 'AUTO ADMITE DEMANDA']]));
+
+        $this->correr();
+
+        $fila = EstadoFila::sole();
+        $this->assertSame([$buena->id, EstadoFila::AUTOMATICA], [(int) $fila->instancia_id, $fila->asignacion]);
+        $this->assertSame([$buena->id, 'automatica'], [(int) DB::table('caso_publicacion')->value('instancia_id'), DB::table('caso_publicacion')->value('asignacion')]);
     }
 
     public function test_instancia_desconocida_de_un_caso_seguido_se_vincula_al_caso_y_va_a_prioritaria(): void

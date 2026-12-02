@@ -146,21 +146,26 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
             if ($this->yaLeido($res)) {
                 continue;
             }
-            try {
-                $url = $portal->urlPdf($res) ?? throw new ErrorFuente(ErrorFuente::FORMATO, 'La vista no trae el PDF.', 'portal');
-                $bytes = $portal->descargarPdf($url);
-            } catch (ErrorFuente $e) {
-                $this->fallo($directorio, $juzgado, 'descarga', $e);
-                $problema = true;
+            // Leído solo para la carga inicial de un caso (Task 10): sale del texto guardado.
+            [$url, $texto] = $this->textoGuardado($res);
+            if ($texto === null) {
+                try {
+                    $url = $portal->urlPdf($res) ?? throw new ErrorFuente(ErrorFuente::FORMATO, 'La vista no trae el PDF.', 'portal');
+                    $bytes = $portal->descargarPdf($url);
+                } catch (ErrorFuente $e) {
+                    $this->fallo($directorio, $juzgado, 'descarga', $e);
+                    $problema = true;
 
-                break;
+                    break;
+                }
+                try {
+                    $texto = $textoPdf->extraer($bytes);
+                } catch (ErrorFuente $e) {
+                    $texto = '';
+                }
+                unset($bytes);
             }
-            try {
-                $estados = $lector->leer($textoPdf->extraer($bytes));
-            } catch (ErrorFuente $e) {
-                $estados = [];
-            }
-            unset($bytes);
+            $estados = $lector->leer($texto);
             if ($estados === []) {
                 $registrador->marcarLecturaFallida($res, $url); // ese archivo no se vuelve a bajar
                 $this->marcarSinFormato($directorio, $juzgado);
@@ -169,7 +174,7 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
                 break;
             }
 
-            $r = $registrador->registrar($res, $url, $estados, $juzgado, $this->dia);
+            $r = $registrador->registrar($res, $url, $estados, $juzgado, $this->dia, $texto);
             $leidos++;
             $filas += $r['filas'];
             $incompletos += $r['incompletos'] > 0 ? 1 : 0;
@@ -278,10 +283,21 @@ class DescargarEstadoDespacho implements ShouldBeUnique, ShouldQueue
     {
         [$columna, $id] = $res->columnaIdentidad();
 
-        // Leído, o ilegible (lectura_fallida_at): ninguno se vuelve a descargar.
+        // Leído entero, o ilegible (lectura_fallida_at): ninguno se vuelve a descargar. Uno leído solo
+        // para la carga inicial de un caso (estado_lectura_parcial) se procesa de nuevo.
         return Publicacion::where($columna, $id)
-            ->where(fn ($q) => $q->whereNotNull('estado_leido_at')->orWhereNotNull('lectura_fallida_at'))
+            ->where(fn ($q) => $q->where(fn ($l) => $l->whereNotNull('estado_leido_at')->where('estado_lectura_parcial', false))
+                ->orWhereNotNull('lectura_fallida_at'))
             ->exists();
+    }
+
+    /** @return array{0: ?string, 1: ?string} url del PDF y texto guardado de la publicación (o null) */
+    private function textoGuardado(ResultadoPortal $res): array
+    {
+        [$columna, $id] = $res->columnaIdentidad();
+        $pub = Publicacion::where($columna, $id)->whereNotNull('estado_texto')->first();
+
+        return [$pub?->url_pdf, $pub?->textoEstado()];
     }
 
     private function marcarSinFormato(DirectorioDespachos $directorio, DespachoPortal $juzgado): void

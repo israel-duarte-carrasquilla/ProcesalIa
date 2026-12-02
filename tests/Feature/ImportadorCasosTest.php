@@ -9,6 +9,7 @@ use App\Enums\Rol;
 use App\Importacion\ImportadorCasos;
 use App\Importacion\LectorListado;
 use App\Models\Caso;
+use App\Models\CatalogoDespacho;
 use App\Models\Organizacion;
 use App\Models\Seguimiento;
 use App\Models\User;
@@ -175,6 +176,51 @@ class ImportadorCasosTest extends TestCase
         $this->assertSame(0, Seguimiento::sinAislamiento()->where('organizacion_id', $otra->id)->count());
     }
 
+    public function test_csv_con_codigo_de_juzgado_lo_guarda_confirmado(): void
+    {
+        [$org, $admin] = $this->escenario();
+        foreach (['050013103001', '050014003007'] as $c) {
+            CatalogoDespacho::create(['codigo' => $c, 'nombre' => "JUZGADO {$c}", 'fuente' => 'portal', 'activo' => true, ...CatalogoDespacho::columnasDeCodigo($c)]);
+        }
+        CatalogoDespacho::create(['codigo' => '050014003099', 'nombre' => 'JUZGADO INACTIVO', 'fuente' => 'portal', 'activo' => false, ...CatalogoDespacho::columnasDeCodigo('050014003099')]);
+        // Con código válido, con 11 dígitos (Excel quitó el cero), inactivo, inexistente, mal formado y vacío.
+        $csv = "radicado;codigo_despacho\n"
+            ."05001310300120240000100;050013103001\n"
+            ."05001310300120240000200;50014003007\n"
+            ."05001310300120240000300;050014003099\n"
+            ."05001310300120240000400;050014003555\n"
+            ."05001310300120240000500;0500-1\n"
+            ."05001310300120240000600;\n";
+        $archivo = UploadedFile::fake()->createWithContent('casos.csv', $csv);
+
+        $filas = (new LectorListado)->desdeCsv($archivo->getRealPath());
+        $this->assertSame('050013103001', $filas[0]['codigo_despacho']);
+        $this->assertNull($filas[5]['codigo_despacho']);
+
+        $r = app(ImportadorCasos::class)->importar($org, $admin, $filas);
+
+        $this->assertSame(['importada'], array_values(array_unique(array_column($r->filas(), 'estado'))));
+        $confirmados = Seguimiento::sinAislamiento()->join('seguimiento_radicados', 'seguimiento_radicados.seguimiento_id', '=', 'seguimientos.id')
+            ->orderBy('seguimiento_radicados.radicado')->pluck('seguimientos.cod_despacho_confirmado')->all();
+        $this->assertSame(['050013103001', '050014003007', null, null, null, null], $confirmados);
+        $avisos = array_column($r->filas(), 'aviso');
+        $this->assertNull($avisos[0]);
+        $this->assertNull($avisos[1]);
+        foreach ([2, 3, 4] as $i) {
+            $this->assertStringContainsString('se importó sin juzgado confirmado', (string) $avisos[$i]);
+        }
+        $this->assertNull($avisos[5]);
+    }
+
+    public function test_csv_sin_columna_de_codigo_importa_igual(): void
+    {
+        [$org, $admin] = $this->escenario();
+        $archivo = UploadedFile::fake()->createWithContent('casos.csv', "radicado;juzgado\n05001310300120240000100;J1\n");
+
+        $this->actingAs($admin)->post('/importacion', ['archivo' => $archivo])->assertOk()->assertSee('importada');
+        $this->assertNull(Seguimiento::sinAislamiento()->sole()->cod_despacho_confirmado);
+    }
+
     public function test_subida_rechaza_archivos_que_no_son_csv(): void
     {
         [$org, $admin] = $this->escenario();
@@ -187,7 +233,7 @@ class ImportadorCasosTest extends TestCase
     {
         [$org, $admin] = $this->escenario();
         $this->app->bind(SeguirCaso::class, fn () => new class extends SeguirCaso {
-            public function ejecutar(Organizacion $org, User $por, Radicado $radicado, array $asignarA = [], ?string $alias = null): Seguimiento
+            public function ejecutar(Organizacion $org, User $por, Radicado $radicado, array $asignarA = [], ?string $alias = null, ?string $codDespachoConfirmado = null): Seguimiento
             {
                 throw new \RuntimeException('SQLSTATE secret');
             }

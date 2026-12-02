@@ -19,14 +19,16 @@ use Illuminate\Support\Facades\Log;
  * verificar() cuenta, en la ventana 08:00-09:50 de Bogotá:
  * - por juzgado (pendientes() del directorio), su resultado en la ventana (EstadosDelDia::enVentana):
  *   estado leído, sin estado, prefijo sin resultados, sin formato, fallido; o sin consultar
- *   (ninguna corrida registró nada en la ventana) y sin prefijo;
+ *   (ninguna corrida registró nada en la ventana), sin prefijo y sin prefijo posible (títulos sin
+ *   nombre del juzgado); estos dos nunca cubren: sus casos cuentan solo por radicado;
  * - cubierto por estado: todas las instancias seguidas del caso están en juzgados cuyo estado se
  *   leyó en la ventana (el caso aparece en él o, si no, consta que no tuvo providencia ese día) o
  *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día y sin
  *   incidente del portal en la ventana: entonces una búsqueda vacía no prueba nada);
  *   y ningún radicado del caso queda sin despacho;
- * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) en la ventana en
- *   CPNU y en el portal, o solo en CPNU si el portal estuvo en incidente en la ventana;
+ * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) del portal en la
+ *   ventana y de CPNU del día (desde ColasEstados::desdeCpnuDelDia(08:00): CPNU va a lo sumo una vez
+ *   al día por caso), o solo la de CPNU si el portal estuvo en incidente en la ventana;
  * - sin revisar: los demás. Si hay alguno, `critical` en el log, solo con conteos.
  *
  * Solo cuenta los casos seguidos desde antes de las 08:00 (casosActivosDesde()). El resultado
@@ -47,9 +49,12 @@ final class BarridoMatutino
     /** Juzgado sin prefijo en el directorio: sus casos van por radicado. */
     public const SIN_PREFIJO = 'sin_prefijo';
 
+    /** Juzgado que titula sus estados sin su nombre (sin prefijo posible): sus casos van por radicado. */
+    public const SIN_PREFIJO_POSIBLE = 'sin_prefijo_posible';
+
     public const RESULTADOS = [
         EstadosDelDia::LEIDO, EstadosDelDia::SIN_ESTADO, EstadosDelDia::PREFIJO_VIEJO, EstadosDelDia::SIN_FORMATO,
-        EstadosDelDia::FALLIDO, self::SIN_CONSULTAR, self::SIN_PREFIJO,
+        EstadosDelDia::FALLIDO, self::SIN_CONSULTAR, self::SIN_PREFIJO, self::SIN_PREFIJO_POSIBLE,
     ];
 
     public function __construct(private readonly DirectorioDespachos $directorio) {}
@@ -94,7 +99,11 @@ final class BarridoMatutino
         $porJuzgado = [];
         $cubre = [];
         foreach ($this->directorio->pendientes() as $d) {
-            $r = $d->tienePrefijo() ? (EstadosDelDia::enVentana($fecha, (int) $d->portal->id, $desde, $hasta) ?? self::SIN_CONSULTAR) : self::SIN_PREFIJO;
+            $r = match (true) {
+                $d->tienePrefijo() => EstadosDelDia::enVentana($fecha, (int) $d->portal->id, $desde, $hasta) ?? self::SIN_CONSULTAR,
+                $d->sinPrefijoPosible() => self::SIN_PREFIJO_POSIBLE,
+                default => self::SIN_PREFIJO,
+            };
             $juzgados[$r]++;
             if ($d->portal !== null) {
                 $porJuzgado[(int) $d->portal->id] = $r;
@@ -169,9 +178,12 @@ final class BarridoMatutino
         $n = 0;
         foreach (array_chunk($ids, 500) as $parte) {
             $fuentes = [];
+            // El portal, en la ventana; CPNU, la del día (ColasEstados::desdeCpnuDelDia(): CPNU a lo
+            // sumo una vez al día por caso, la corrida de las 08:00 no la repite si ya se hizo).
             Revision::query()->toBase()->whereIn('caso_id', $parte)
-                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
-                ->whereIn('resultado', ['ok', 'sin_cambios'])->whereBetween('inicio', [$desde, $hasta])
+                ->where(fn ($q) => $q->where(fn ($p) => $p->where('fuente', 'portal')->whereBetween('inicio', [$desde, $hasta]))
+                    ->orWhere(fn ($c) => $c->where('fuente', 'cpnu')->whereBetween('inicio', [ColasEstados::desdeCpnuDelDia($desde), $hasta])))
+                ->whereIn('resultado', ['ok', 'sin_cambios'])
                 ->distinct()->get(['caso_id', 'fuente'])
                 ->each(function ($f) use (&$fuentes) {
                     $fuentes[(int) $f->caso_id][$f->fuente] = true;

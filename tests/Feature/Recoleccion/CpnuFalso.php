@@ -38,6 +38,9 @@ class CpnuFalso extends ClienteCpnu
     /** @var list<string> */
     public array $llamadas = [];
 
+    /** @var list<array{0: int, 1: ?int}> (idProceso, último id conocido) de cada actuacionesHasta */
+    public array $actuacionesDesde = [];
+
     /** @var ?callable(string): void se llama en cada búsqueda */
     public $antesDeBuscar = null;
 
@@ -75,6 +78,7 @@ class CpnuFalso extends ClienteCpnu
     public function actuacionesHasta(int $idProceso, ?int $ultimoIdConocido): ResultadoActuaciones
     {
         $this->llamadas[] = "actuaciones:{$idProceso}";
+        $this->actuacionesDesde[] = [$idProceso, $ultimoIdConocido];
         $todas = $this->actuaciones[$idProceso] ?? [];
         if ($this->noEncontrarConocido) {
             return new ResultadoActuaciones($todas, false);

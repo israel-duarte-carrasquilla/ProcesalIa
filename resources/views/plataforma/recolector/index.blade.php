@@ -25,7 +25,7 @@
                 @include('plataforma.recolector.capacidad', ['capacidad' => $capacidad])
             </section>
 
-            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'confirmacion' => $confirmacion, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
+            @include('plataforma.recolector.barrido', ['barrido' => $barrido, 'confirmacion' => $confirmacion, 'cargaInicialPendientes' => $cargaInicialPendientes, 'seguimientos' => $seguimientos, 'fallidos' => $fallidos, 'zona' => $zona])
 
             @include('plataforma.recolector.directorio', ['directorio' => $directorio, 'zona' => $zona])
 

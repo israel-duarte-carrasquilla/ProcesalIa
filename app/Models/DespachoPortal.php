@@ -8,7 +8,9 @@ use Illuminate\Support\Carbon;
 
 /**
  * Juzgado en el portal: prefijo de los títulos de sus estados, por nombre de despacho de CPNU.
- * Dato público compartido (sin organizacion_id). origen: aprendido|manual (manual no se pisa).
+ * Dato público compartido (sin organizacion_id). origen: aprendido|generado|manual (manual no se
+ * pisa; generado = candidato del catálogo confirmado con la búsqueda exacta). codigo: código de 12
+ * dígitos del juzgado, si se conoce (las instancias se vinculan por él y, si no, por nombre).
  */
 class DespachoPortal extends Model
 {
@@ -16,10 +18,13 @@ class DespachoPortal extends Model
 
     public const MANUAL = 'manual';
 
+    public const GENERADO = 'generado';
+
     protected $table = 'despachos_portal';
 
     protected $fillable = [
         'despacho_nombre',
+        'codigo',
         'prefijo_portal',
         'prefijos_alternos',
         'origen',
@@ -28,7 +33,15 @@ class DespachoPortal extends Model
         'sin_formato',
         'sin_formato_desde',
         'sin_formato_confirmado_at',
+        'sin_prefijo_posible',
+        'sin_prefijo_motivo',
+        'sin_prefijo_posible_at',
+        'prefijo_generado_intento_at',
+        'prefijo_generado_fallos',
     ];
+
+    /** sin_prefijo_motivo: el juzgado titula sus estados sin su nombre ("ESTADO 168 DE NOVIEMBRE ..."). */
+    public const TITULOS_SIN_NOMBRE = 'titulos_sin_nombre';
 
     /** Forma con que se guarda y se busca despacho_nombre: sin espacios al borde y colapsados. */
     public static function normalizarNombre(?string $nombre): string
@@ -82,6 +95,10 @@ class DespachoPortal extends Model
             'sin_formato' => 'boolean',
             'sin_formato_desde' => 'datetime',
             'sin_formato_confirmado_at' => 'datetime',
+            'sin_prefijo_posible' => 'boolean',
+            'sin_prefijo_posible_at' => 'datetime',
+            'prefijo_generado_intento_at' => 'datetime',
+            'prefijo_generado_fallos' => 'integer',
         ];
     }
 }

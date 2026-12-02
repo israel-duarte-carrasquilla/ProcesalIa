@@ -72,15 +72,17 @@ class ReconciliadorCaso
 
     /**
      * @param  list<string>  $fuentes  subconjunto de ['cpnu', 'portal'] (para saltar una fuente caída)
+     * @param  bool  $ligera  revisión ligera de CPNU (Task 11, ReconciliadorCpnu::radicado()); la revisión queda con modo 'ligera'
+     * @param  bool  $forzarActuaciones  prioritaria: pide las actuaciones nuevas aunque la fecha de CPNU no cambie
      */
-    public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES): ResultadoRecoleccion
+    public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false, bool $forzarActuaciones = false): ResultadoRecoleccion
     {
         $this->cpnu->reiniciar();
         $r = new ResultadoRecoleccion;
         $radicados = $this->radicadosSeguidos($caso);
 
         if (in_array('cpnu', $fuentes, true)) {
-            $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r) {
+            $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r, $ligera, $forzarActuaciones) {
                 foreach ($radicados as $radicado) {
                     // Tras un 403/429 de CPNU (en esta corrida o en otra), no se le pide nada más.
                     if (LimiteCpnu::activo()) {
@@ -88,13 +90,13 @@ class ReconciliadorCaso
 
                         continue;
                     }
-                    $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnu->radicado($caso, $radicado, $cpnu, $r));
+                    $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnu->radicado($caso, $radicado, $cpnu, $r, $ligera, $forzarActuaciones));
                 }
                 $this->protegido($r, 'cpnu', 'solo portal', fn () => $this->cpnu->actualizarSoloPortal($caso, $r));
                 if ($r->nuevasInstancias > 0) {
                     $this->protegido($r, 'cpnu', 'reasignación', fn () => $this->portal->reasignarPorRevisar($caso, $r));
                 }
-            });
+            }, $ligera ? 'ligera' : null);
         }
 
         if (in_array('portal', $fuentes, true)) {
@@ -104,6 +106,8 @@ class ReconciliadorCaso
                 foreach ($radicados as $radicado) {
                     $this->protegido($r, 'portal', $radicado, fn () => $this->portal->radicado($caso, $radicado, $portal, $r, $cargaInicial));
                 }
+                // Regla del radicado exacto (Task 10) también sobre lo que quedó por_revisar antes.
+                $this->protegido($r, 'portal', 'reasignación', fn () => $this->portal->reasignarPorRevisar($caso, $r));
             });
         }
 
@@ -150,7 +154,7 @@ class ReconciliadorCaso
         }
     }
 
-    private function conRevision(Caso $caso, string $fuente, ResultadoRecoleccion $r, callable $trabajo): void
+    private function conRevision(Caso $caso, string $fuente, ResultadoRecoleccion $r, callable $trabajo, ?string $modo = null): void
     {
         $inicio = now();
         $t0 = hrtime(true);
@@ -183,6 +187,7 @@ class ReconciliadorCaso
             'resultado' => $resultado,
             'error_tipo' => $tipo,
             'error_mensaje' => $mensajes === [] ? null : implode(' | ', $mensajes),
+            'modo' => $modo,
         ]);
 
         if ($resultado !== 'error') {

@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Enums\Rol;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
+use App\Models\Instancia;
 use App\Models\Revision;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ConfirmacionContinua;
@@ -60,16 +61,17 @@ class ConfirmacionContinuaTest extends TestCase
         }, array_slice(self::R, 0, $n));
     }
 
-    private function revision(Caso $caso, string $fuente, string $bogota, string $resultado = 'ok', int $ms = 1000): void
+    private function revision(Caso $caso, string $fuente, string $bogota, string $resultado = 'ok', int $ms = 1000, ?string $modo = null): void
     {
         Revision::create(['fuente' => $fuente, 'caso_id' => $caso->id, 'inicio' => $this->bogota($bogota), 'resultado' => $resultado,
-            'duracion_ms' => $ms, 'error_tipo' => $resultado === 'error' ? 'http' : null]);
+            'duracion_ms' => $ms, 'error_tipo' => $resultado === 'error' ? 'http' : null, 'modo' => $modo]);
     }
 
-    /** @return list<int> casos encolados, en orden */
-    private function encolados(): array
+    /** @return list<int> casos encolados en la cola dada (CPNU: recoleccion), en orden */
+    private function encolados(string $cola = 'recoleccion'): array
     {
-        return Queue::pushed(RecolectarLote::class)->flatMap(fn (RecolectarLote $j) => $j->casoIds)->values()->all();
+        return Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->queue === $cola)
+            ->flatMap(fn (RecolectarLote $j) => $j->casoIds)->values()->all();
     }
 
     // ------------------------------------------------------------------ día hábil
@@ -89,7 +91,9 @@ class ConfirmacionContinuaTest extends TestCase
         $res = app(ConfirmacionContinua::class)->despachar();
 
         $this->assertSame([$c->id, $b->id], $this->encolados());
-        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['cpnu', 'portal'] && ! $j->prioritaria);
+        // Task 11: solo CPNU (revisión ligera); el portal no va en la confirmación de un día hábil.
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['cpnu'] && $j->ligera && ! $j->prioritaria);
+        Queue::assertNotPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->queue === 'portal');
         $this->assertTrue($res['habil']);
         $this->assertSame(4, $res['casos']);
         $this->assertSame(2, $res['necesarios']);
@@ -125,12 +129,15 @@ class ConfirmacionContinuaTest extends TestCase
         $this->assertSame(['necesarios' => 292, 'capacidad' => 0], ConfirmacionContinua::tamano(7000, true, 20.0, 5000));
     }
 
-    public function test_confirmacion_cada_dias_reparte_la_confirmacion_en_varios_dias_habiles(): void
+    public function test_la_meta_es_todos_los_casos_cada_dia_sin_confirmacion_cada_dias(): void
     {
+        // Task 11: CONFIRMACION_CADA_DIAS ya no existe; aunque quede en la configuración, se ignora.
         config(['fuentes.confirmacion.cada_dias' => 2]);
 
-        $this->assertSame(146, ConfirmacionContinua::tamano(7000, true, 20.0)['necesarios']); // 7000 / 48
-        $this->assertSame(350, ConfirmacionContinua::tamano(7000, false, 20.0)['necesarios']); // fin de semana: todos (1 a 1)
+        $this->assertSame(292, ConfirmacionContinua::tamano(7000, true, 6.0)['necesarios']); // 7000 / 24
+        $this->assertSame(350, ConfirmacionContinua::tamano(7000, false, 6.0)['necesarios']); // fin de semana: / 20
+        // Con la revisión ligera (6 s por caso) caben 540 por hora: 10 000 casos (417 por hora) caben.
+        $this->assertSame(['necesarios' => 417, 'capacidad' => 540], ConfirmacionContinua::tamano(10000, true, 6.0));
     }
 
     public function test_descuenta_el_canal_usado_por_los_demas_lotes_la_hora_anterior(): void
@@ -189,7 +196,7 @@ class ConfirmacionContinuaTest extends TestCase
 
     // ------------------------------------------------------------------ fin de semana y festivo
 
-    public function test_en_sabado_verifica_todos_1_a_1_en_unas_20_horas_los_mas_viejos_en_cualquier_fuente(): void
+    public function test_en_sabado_verifica_todos_1_a_1_cpnu_ligera_y_el_portal_aparte(): void
     {
         config(['fuentes.confirmacion.horas_no_habil' => 2]);
         Carbon::setTestNow($this->bogota('2026-11-28 03:30')); // sábado de madrugada: cualquier hora
@@ -205,10 +212,13 @@ class ConfirmacionContinuaTest extends TestCase
 
         $res = app(ConfirmacionContinua::class)->despachar();
 
-        // B (las dos fuentes viejas), luego C (CPNU vieja); D tiene el portal viejo, pero empata con C y va después por id.
+        // CPNU (ligera): los de CPNU más vieja, B y C. Portal (cola portal, sin el canal de CPNU): B y D.
         $this->assertSame([$b->id, $c->id], $this->encolados());
+        $this->assertSame([$b->id, $d->id], $this->encolados('portal'));
         $this->assertFalse($res['habil']);
-        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['cpnu', 'portal']);
+        $this->assertSame(2, $res['portal_encolados']);
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['cpnu'] && $j->ligera);
+        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->fuentes === ['portal']);
     }
 
     public function test_por_defecto_el_fin_de_semana_divide_entre_20_y_el_festivo_tambien(): void
@@ -258,24 +268,69 @@ class ConfirmacionContinuaTest extends TestCase
         Log::shouldHaveReceived('warning')->once();
     }
 
-    public function test_los_segundos_por_caso_salen_de_la_duracion_reciente_de_las_revisiones(): void
+    public function test_con_deficit_van_primero_los_casos_con_el_refresco_semanal_vencido(): void
     {
+        Log::spy();
+        config(['fuentes.confirmacion.horas_habil' => 1, 'fuentes.confirmacion.segundos_por_caso' => 1620]); // caben 2
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        [$a, $b, $c, $d] = $this->casos(4);
+        $this->revision($a, 'cpnu', '2026-11-25 08:00');
+        $this->revision($b, 'cpnu', '2026-11-25 09:00');
+        $this->revision($c, 'cpnu', '2026-11-26 07:00');
+        $this->revision($d, 'cpnu', '2026-11-26 08:00');
+        $inst = fn (Caso $k, array $campos) => Instancia::create(['caso_id' => $k->id, 'radicado' => $k->radicado_base.'00', 'cod_despacho' => substr($k->radicado_base, 0, 12),
+            'cpnu_id_proceso' => (string) $k->id] + $campos);
+        $inst($a, ['refresco_completo_at' => now()->subDay()]);
+        $inst($b, ['refresco_completo_at' => now()->subDay()]);
+        $inst($c, ['refresco_completo_at' => now()->subDays(9)]);            // vencido
+        $inst($d, ['refresco_completo_at' => null, 'created_at' => now()->subDays(10)]); // nunca, y vieja
+
+        app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame([$c->id, $d->id], $this->encolados());
+    }
+
+    public function test_los_segundos_por_caso_salen_de_la_duracion_de_las_revisiones_ligeras(): void
+    {
+        config(['fuentes.confirmacion.segundos_por_caso' => 6]);
         Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
         [$a] = $this->casos(1);
-        // Pocas muestras: el valor de la configuración.
-        $this->revision($a, 'cpnu', '2026-11-26 09:00', 'ok', 30000);
-        $this->assertSame(20.0, ConfirmacionContinua::segundosPorCaso());
+        // Pocas muestras ligeras: el valor por defecto (6 s).
+        $this->revision($a, 'cpnu', '2026-11-26 09:00', 'ok', 30000, 'ligera');
+        for ($i = 0; $i < ConfirmacionContinua::MIN_MUESTRAS; $i++) {
+            $this->revision($a, 'cpnu', '2026-11-26 09:00', 'ok', 20000); // completas (prioritaria): no cuentan
+        }
+        $this->assertSame(6.0, ConfirmacionContinua::segundosPorCaso());
 
         for ($i = 0; $i < ConfirmacionContinua::MIN_MUESTRAS; $i++) {
-            $this->revision($a, 'cpnu', '2026-11-26 09:00', 'sin_cambios', 12000);
-            $this->revision($a, 'portal', '2026-11-26 09:00', 'ok', 2000);
+            $this->revision($a, 'cpnu', '2026-11-26 09:00', 'sin_cambios', 5000, 'ligera');
+            $this->revision($a, 'portal', '2026-11-26 09:00', 'ok', 2000); // el portal va aparte: no cuenta
         }
         // Errores y revisiones de hace más de 24 h no cuentan.
-        $this->revision($a, 'cpnu', '2026-11-26 09:00', 'error', 900000);
-        $this->revision($a, 'cpnu', '2026-11-24 09:00', 'ok', 900000);
+        $this->revision($a, 'cpnu', '2026-11-26 09:00', 'error', 900000, 'ligera');
+        $this->revision($a, 'cpnu', '2026-11-24 09:00', 'ok', 900000, 'ligera');
 
-        // CPNU: (30 000 + 20 × 12 000) / 21 ≈ 12 857 ms; portal 2 000 ms.
-        $this->assertEqualsWithDelta(14.857, ConfirmacionContinua::segundosPorCaso(), 0.01);
+        // (30 000 + 20 × 5 000) / 21 ≈ 6 190 ms.
+        $this->assertEqualsWithDelta(6.190, ConfirmacionContinua::segundosPorCaso(), 0.01);
+    }
+
+    public function test_el_valor_por_defecto_es_6_segundos(): void
+    {
+        $this->assertSame(6.0, (float) (require config_path('fuentes.php'))['confirmacion']['segundos_por_caso']);
+        $this->assertArrayNotHasKey('cada_dias', (require config_path('fuentes.php'))['confirmacion']);
+    }
+
+    public function test_cobertura_de_las_ultimas_24_horas(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        [$a, $b, $c, $d] = $this->casos(4);
+        $this->revision($a, 'cpnu', '2026-11-26 07:00', 'sin_cambios');
+        $this->revision($b, 'cpnu', '2026-11-25 11:00', 'ok');
+        $this->revision($c, 'cpnu', '2026-11-25 10:00', 'ok'); // hace más de 24 h
+        $this->revision($d, 'cpnu', '2026-11-26 09:00', 'error');
+        $this->revision($d, 'portal', '2026-11-26 09:00', 'ok'); // el portal no cuenta
+
+        $this->assertSame(['casos' => 4, 'revisados' => 2, 'porcentaje' => 50.0, 'deficit' => 2], ConfirmacionContinua::cobertura24h());
     }
 
     public function test_el_comando_imprime_conteos(): void

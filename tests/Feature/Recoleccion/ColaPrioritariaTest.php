@@ -222,6 +222,31 @@ class ColaPrioritariaTest extends TestCase
         $this->assertTrue(Cache::lock(CanalCpnu::LOCK, 10)->get(), 'cedió el canal');
     }
 
+    public function test_a_los_240_s_el_lote_se_detiene_y_manda_el_resto_a_otro_lote(): void
+    {
+        Queue::fake();
+        $a = $this->caso(self::R1);
+        $b = $this->caso(self::R2);
+        $c = $this->caso(self::R3);
+        // El primer caso tarda 250 s (p. ej. pausas largas tras un límite).
+        $this->cpnu->antesDeBuscar = function (string $radicado) {
+            if ($radicado === self::R1) {
+                Carbon::setTestNow(now()->addSeconds(250));
+            }
+        };
+
+        $job = $this->correr((new RecolectarLote([$a->id, $b->id, $c->id], ['cpnu']))->para(RecolectarLote::CONFIRMACION));
+
+        $job->assertNotReleased();
+        $this->assertSame(['buscar:'.self::R1], $this->cpnu->llamadas);
+        $resto = Queue::pushed(RecolectarLote::class)->values();
+        $this->assertCount(1, $resto);
+        $this->assertSame([$b->id, $c->id], $resto[0]->casoIds);
+        $this->assertSame(RecolectarLote::CONFIRMACION, $resto[0]->proposito);
+        $this->assertTrue($resto[0]->ligera);
+        $this->assertSame('recoleccion', $resto[0]->queue);
+    }
+
     public function test_un_prioritario_viejo_sin_worker_no_frena_la_recoleccion(): void
     {
         config(['queue.default' => 'database']);
@@ -501,13 +526,13 @@ class ColaPrioritariaTest extends TestCase
                 parent::__construct($d);
             }
 
-            public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES): ResultadoRecoleccion
+            public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false, bool $forzarActuaciones = false): ResultadoRecoleccion
             {
                 if ((int) $caso->id === $this->malo) {
                     throw new \RuntimeException('caso que rompe');
                 }
 
-                return parent::recolectar($caso, $cpnu, $portal, $fuentes);
+                return parent::recolectar($caso, $cpnu, $portal, $fuentes, $ligera, $forzarActuaciones);
             }
         });
 

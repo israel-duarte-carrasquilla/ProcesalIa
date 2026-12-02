@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Jobs\RecolectarLote;
 use App\Recoleccion\ColasEstados;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 use Tests\TestCase;
@@ -12,6 +13,9 @@ use Tests\TestCase;
 /** Envíos sin duplicados de la corrida de estados. */
 class ColasEstadosTest extends TestCase
 {
+    // porRadicado consulta las revisiones de CPNU del día (fix C1).
+    use RefreshDatabase;
+
     public function test_prioritaria_deduplica_por_estado_y_caso(): void
     {
         Queue::fake();
@@ -47,9 +51,10 @@ class ColasEstadosTest extends TestCase
         $this->assertSame([5, 6], ColasEstados::porRadicado([5, 6]));
         $this->assertSame([], ColasEstados::porRadicado([5, 6])); // la corrida siguiente: aún en cola
 
-        $lote = Queue::pushed(RecolectarLote::class)->sole();
-        $this->assertSame(RecolectarLote::POR_RADICADO, $lote->proposito);
-        $lote->hecho(5); // el lote revisó el caso 5
+        // Task 11: un lote de CPNU y otro del portal (cola portal); se sueltan los dos.
+        $lotes = Queue::pushed(RecolectarLote::class);
+        $this->assertSame([RecolectarLote::POR_RADICADO, RecolectarLote::PORTAL], $lotes->map(fn (RecolectarLote $l) => $l->proposito)->values()->all());
+        $lotes->each(fn (RecolectarLote $l) => $l->hecho(5)); // los lotes revisaron el caso 5
 
         $this->assertSame([5], ColasEstados::porRadicado([5, 6]));
     }

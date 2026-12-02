@@ -12,8 +12,6 @@ use Illuminate\Support\Facades\Http;
  */
 class ClienteCpnu
 {
-    private bool $hizoPeticion = false;
-
     /** @return list<ProcesoCpnu> */
     public function buscarPorRadicado(string $radicado23): array
     {
@@ -155,10 +153,13 @@ class ClienteCpnu
     {
         $reintentos = (int) config('fuentes.cpnu.reintentos', 2);
         $espera = (int) config('fuentes.cpnu.reintento_ms', 500);
-        $this->pausar();
 
         for ($intento = 0; ; $intento++) {
             $reintentable = true;
+            // Cada intento (también los reintentos) respeta la pausa compartida (RitmoCpnu).
+            RitmoCpnu::esperar();
+            $t0 = hrtime(true);
+            $latencia = null;
             try {
                 $http = Http::baseUrl(config('fuentes.cpnu.base'))
                     ->connectTimeout((int) config('fuentes.cpnu.timeout_conexion'))
@@ -167,10 +168,14 @@ class ClienteCpnu
                     ->acceptJson();
                 [$url, $q] = self::unirQuery($ruta, $query);
                 $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
+                $latencia = (int) round((hrtime(true) - $t0) / 1e6);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
                 $error = new ErrorFuente(ErrorFuente::RED, 'No se pudo conectar con CPNU: '.$e->getMessage(), 'cpnu', $e);
+            } finally {
+                // También una falla de conexión cuenta como petición (sin latencia).
+                RitmoCpnu::registrarPeticion($latencia);
             }
 
             if ($resp instanceof Response) {
@@ -221,14 +226,5 @@ class ClienteCpnu
         parse_str($propia, $previa);
 
         return [$base, array_merge($previa, $query)];
-    }
-
-    private function pausar(): void
-    {
-        $ms = (int) config('fuentes.cpnu.pausa_ms', 0);
-        if ($this->hizoPeticion && $ms > 0) {
-            usleep($ms * 1000);
-        }
-        $this->hizoPeticion = true;
     }
 }

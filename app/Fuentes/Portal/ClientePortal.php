@@ -3,6 +3,7 @@
 namespace App\Fuentes\Portal;
 
 use App\Fuentes\Cpnu\ErrorFuente;
+use App\Fuentes\PausaCompartida;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -16,8 +17,6 @@ use Illuminate\Support\Facades\Http;
 class ClientePortal
 {
     private const FUENTE = 'portal';
-
-    private bool $hizoPeticion = false;
 
     public function __construct(private readonly ?ParserPortal $parserInyectado = null) {}
 
@@ -75,6 +74,19 @@ class ClientePortal
     }
 
     /**
+     * Catálogo de despachos de la portada pública (unos 830 KB): selects de despacho,
+     * departamento, entidad y especialidad. Solo la página pública; nunca los endpoints internos.
+     *
+     * @return array{despachos: array<string, string>, departamentos: array<string, string>, entidades: array<string, string>, especialidades: array<string, string>, descartados: int}
+     *
+     * @throws ErrorFuente red, http o formato
+     */
+    public function catalogo(): array
+    {
+        return (new ParserCatalogoPortal)->parsear($this->pedir('/web/publicaciones-procesales/inicio'));
+    }
+
+    /**
      * URL absoluta del PDF de la vista (primer enlace `/documents/` que no es imagen), o null.
      * Un contenido web no tiene PDF: null sin ninguna petición.
      */
@@ -100,6 +112,7 @@ class ClientePortal
         $this->pausar();
 
         try {
+            $t0 = hrtime(true);
             $resp = Http::connectTimeout((int) config('fuentes.portal.timeout_conexion'))
                 ->timeout((int) config('fuentes.portal.timeout'))
                 ->withUserAgent((string) config('fuentes.portal.user_agent'))
@@ -112,7 +125,9 @@ class ClientePortal
                     ],
                 ])
                 ->get($url);
+            PausaCompartida::registrar(self::FUENTE, (int) round((hrtime(true) - $t0) / 1e6));
         } catch (ConnectionException $e) {
+            PausaCompartida::registrar(self::FUENTE, null);
             throw new ErrorFuente(ErrorFuente::RED, 'No se pudo descargar el PDF del portal: '.$e->getMessage(), self::FUENTE, $e);
         }
 
@@ -152,10 +167,13 @@ class ClientePortal
     {
         $reintentos = (int) config('fuentes.portal.reintentos', 2);
         $espera = (int) config('fuentes.portal.reintento_ms', 500);
-        $this->pausar();
 
         for ($intento = 0; ; $intento++) {
             $reintentable = true;
+            // Cada intento respeta la pausa compartida del portal (todos los workers).
+            $this->pausar();
+            $t0 = hrtime(true);
+            $latencia = null;
             try {
                 $http = Http::connectTimeout((int) config('fuentes.portal.timeout_conexion'))
                     ->timeout((int) config('fuentes.portal.timeout'))
@@ -164,10 +182,13 @@ class ClientePortal
                 // La vista find_file_entry?p_l_id=…&fileEntryId=… se pedía sin parámetros (404).
                 [$url, $q] = self::unirQuery($url, $query);
                 $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
+                $latencia = (int) round((hrtime(true) - $t0) / 1e6);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
                 $error = new ErrorFuente(ErrorFuente::RED, 'No se pudo conectar con el portal: '.$e->getMessage(), self::FUENTE, $e);
+            } finally {
+                PausaCompartida::registrar(self::FUENTE, $latencia);
             }
 
             if ($resp instanceof Response) {
@@ -202,12 +223,12 @@ class ClientePortal
         return [$base, array_merge($previa, $query)];
     }
 
+    /**
+     * Pausa PORTAL_PAUSA_MS desde la última petición al portal de cualquier instancia o worker
+     * (estados, portal, carga inicial...): PausaCompartida, en la caché.
+     */
     private function pausar(): void
     {
-        $ms = (int) config('fuentes.portal.pausa_ms', 0);
-        if ($this->hizoPeticion && $ms > 0) {
-            usleep($ms * 1000);
-        }
-        $this->hizoPeticion = true;
+        PausaCompartida::esperar(self::FUENTE, (int) config('fuentes.portal.pausa_ms', 0));
     }
 }

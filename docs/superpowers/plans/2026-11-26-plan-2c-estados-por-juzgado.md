@@ -100,3 +100,46 @@
 - Deploy with the switches off, plus a backup.
 - Run `procesalia:corrida-estados` by hand for today. Compare its matches with what CPNU reports for the 167 cases.
 - Report to the owner. Turn on `RECOLECCION_ACTIVA` only with the owner's OK.
+
+---
+
+## Extension (owner decisions, 2026-11-26)
+
+- **Notarías** are left out of the catalog.
+- **Every case must be checked every day.** CPNU confirmation every 2 days was rejected.
+- **Validation (Task 7)** is done after Tasks 8–11, so that it runs with real coverage.
+
+### Task 8: Despachos catalog and portal prefixes
+
+- **Catalog table `catalogo_despachos`:**
+  - Columns: `codigo` (12 digits, unique), `nombre`, `departamento`, `municipio`, `entidad` (code and name), `especialidad` (code and name), `distrito`, `circuito`, `fuente` (`portal` | `archivo` | `cpnu`), `visto_at`.
+  - Imported from the public portal home page, which lists 5,684 despachos in the "Despacho" dropdown with their code. The filter options supply the entity and specialty names.
+  - The owner's Excel files add department, municipality, district and circuit. They contain the names of judges, addresses and phones; that data is NOT stored.
+  - CPNU adds each new code/name it sees.
+  - The catalog is refreshed weekly.
+- **The prefix directory uses the catalog:**
+  - The candidate prefix is built from entity + specialty + number + city in the portal's format (e.g. `juzgado de circuito - familia 009 barranquilla`). It is confirmed with the exact search; `origen` = `generado`.
+  - The learned prefixes are kept.
+  - Fix the linking bug: "familia 009" did not link even though the comparator accepted it.
+  - Directory linking is done by **despacho code** (from the instancia or the radicado), not only by name.
+
+### Task 9: Case registration with dropdowns
+
+- When a case is created (form), the user types the 23-digit radicado. The despacho of the first 12 digits is preselected from the catalog.
+- The user confirms the CURRENT juzgado or changes it with cascading selects: departamento → municipio → entidad → especialidad → despacho. The structure follows the portal's own filters and codes.
+- The confirmed juzgado is stored on the seguimiento. It helps assign publicaciones and estados before CPNU answers.
+
+### Task 10: Full history when a new case is registered
+
+- **Portal:** run a complete per-radicado search (all pages). For each estado found in Justicia XXI format, read the PDF and store ONLY that case's rows (`estado_filas`), with the certain fijación date.
+- **CPNU:** load the full history through the `prioritaria` queue.
+- Mark the event `cargaInicial` (no alerts for history).
+
+### Task 11: Light daily check and adaptive pacing
+
+- **Daily check per radicado:** one CPNU request (NumeroRadicacion).
+  - Actuaciones are requested only if `fechaUltimaActuacion` changed.
+  - Detalle, sujetos and actuaciones get a full refresh once a week per instancia, spread out.
+- **The portal per radicado** is used only for cases with no estado coverage, on its own queue/channel, apart from CPNU.
+- **Adaptive CPNU pace:** start at `CPNU_PAUSA_MS`, lower it gradually (to a configurable floor) after hours without 403/429, and raise it at the first limit. The current pace and the estimated daily capacity show on the recolector page.
+- **The daily goal is 100 % of cases.** The daily summary reports the deficit if it is not met.

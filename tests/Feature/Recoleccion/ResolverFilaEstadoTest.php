@@ -6,6 +6,7 @@ use App\Models\Actuacion;
 use App\Models\EstadoFila;
 use App\Models\Instancia;
 use App\Models\Publicacion;
+use App\Models\Seguimiento;
 use App\Recoleccion\ResolverFilaEstado;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -149,6 +150,22 @@ class ResolverFilaEstadoTest extends TestCase
         $f = $this->resolver($this->fila(null));
 
         $this->assertSame(EstadoFila::POR_REVISAR, $f->asignacion);
+    }
+
+    public function test_varias_instancias_del_juzgado_desempata_el_juzgado_confirmado(): void
+    {
+        // CPNU nombra igual a dos despachos: las dos aceptan el juzgado del estado.
+        $this->instanciaDe($this->inst->caso_id, self::RAD, self::FAM9, [], 'Y');
+        $this->actuacion(1, '2026-11-25');
+        $sinConfirmar = $this->resolver($this->fila(null));
+        $this->assertSame(EstadoFila::POR_REVISAR, $sinConfirmar->asignacion);
+        $sinConfirmar->delete();
+
+        Seguimiento::sinAislamiento()->where('caso_id', $this->inst->caso_id)->update(['cod_despacho_confirmado' => $this->inst->cod_despacho, 'despacho_confirmado_at' => now()]);
+        $f = $this->resolver($this->fila(null));
+
+        $this->assertSame([EstadoFila::AUTOMATICA, $this->inst->id], [$f->asignacion, (int) $f->instancia_id]);
+        $this->assertSame($this->inst->id, (int) $this->casoPublicacion()->instancia_id);
     }
 
     public function test_una_fila_automatica_no_baja_de_nivel(): void

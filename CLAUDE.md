@@ -37,7 +37,9 @@ Trampa: al probar en un git worktree separado, NO enlace `vendor/` con un symlin
 - `app/Models/`: modelos Eloquent.
 - `app/Policies/`: autorización.
 - `app/Importacion/`: importación de casos desde archivos.
-- `app/Recoleccion/`: recolector. `PlanificadorRecoleccion` (lotes, seguimientos de fuentes bloqueadas), `CorridaEstados` (estados por juzgado, cola `estados`) y `ColasEstados` (cola `prioritaria` y por radicado), `CanalCpnu` (un solo canal a CPNU, la prioritaria primero), `ConfirmacionContinua` (lote de cada hora, capacidad), `BarridoMatutino` (verificación de las 09:50, ventana 08:00-09:50), `FranjaProgramada`, `ResumenDiario` y `ReconciliadorCaso` (fachada de un caso) sobre `ReconciliadorCpnu` (+ `ConsultaCpnu`, `IdentidadInstancia`), `ReconciliadorPortal` y `RecalculadorFijacion`.
+- `app/Recoleccion/`: recolector. `PlanificadorRecoleccion` (lotes, seguimientos de fuentes bloqueadas), `CorridaEstados` (estados por juzgado, cola `estados`) y `ColasEstados` (cola `prioritaria` y por radicado), `CanalCpnu` (un solo canal a CPNU, la prioritaria primero), `ConfirmacionContinua` (lote de cada hora, capacidad), `BarridoMatutino` (verificación de las 09:50, ventana 08:00-09:50), `FranjaProgramada`, `ResumenDiario` y `ReconciliadorCaso` (fachada de un caso) sobre `ReconciliadorCpnu` (+ `ConsultaCpnu`, `IdentidadInstancia`), `ReconciliadorPortal` y `RecalculadorFijacion`. `RefrescoSemanal` (refresco completo semanal por instancia; la revisión diaria es ligera: una consulta por radicado), `TurnoCargaInicial` y `CargaInicialEstados` (historial de un caso nuevo, cola `carga_inicial`, menor prioridad), `GeneradorPrefijos`, `ImportadorCatalogoPortal` y `EnriquecedorCatalogo` (catálogo de despachos y nombres de estados en el portal).
+- `app/Fuentes/`: clientes de CPNU y del portal. `Cpnu/RitmoCpnu` (pausa adaptativa compartida) y `PausaCompartida` (una sola pausa entre todos los workers, CPNU y portal).
+- Colas: `default` (correo), `recoleccion`, `prioritaria`, `estados`, `portal` y `carga_inicial`; cada una con su worker en cron (docs/runbook.md §8).
 
 ## Convenciones
 

@@ -3,6 +3,8 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\RitmoCpnu;
+use App\Models\Revision;
 use App\Models\User;
 use App\Notifications\ResumenDiarioRecolector;
 use App\Recoleccion\BarridoMatutino;
@@ -91,7 +93,7 @@ class ResumenDiarioTest extends TestCase
             return str_contains($todo, '160 de 167')
                 && str_contains($todo, 'Faltan 7 casos') && str_contains($todo, 'Estado leído: 20')
                 && str_contains($todo, 'Sin formato: 2') && str_contains($todo, 'Sin prefijo: 3')
-                && str_contains($todo, 'faltan hasta 139 casos por hora') && str_contains($todo, 'CONFIRMACION_CADA_DIAS')
+                && str_contains($todo, 'faltan hasta 139 casos por hora') && ! str_contains($todo, 'CONFIRMACION_CADA_DIAS')
                 && str_contains($todo, 'Trabajos fallidos desde el resumen anterior: 1')
                 && substr_count($todo, 'Qué hacer') >= 5
                 && str_contains($n->toMail($this->super)->subject, 'requiere atención');
@@ -113,6 +115,36 @@ class ResumenDiarioTest extends TestCase
             $todo = implode("\n", $this->lineas($n));
 
             return str_contains($todo, '167 de 167') && ! str_contains($todo, 'Qué hacer') && ! str_contains($n->toMail($this->super)->subject, 'atención');
+        });
+    }
+
+    public function test_informa_el_porcentaje_revisado_en_24_h_el_deficit_y_el_ritmo_de_cpnu(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-11-25 10:00'));
+        $org = $this->organizacionActiva();
+        $admin = $this->usuarioDe($org, Rol::AdminOrganizacion);
+        $this->verificacion(['cubiertos_por_radicado' => 17, 'sin_revisar' => 0, 'a_tiempo' => true,
+            'juzgados' => ['leido' => 20, 'sin_estado' => 5, 'prefijo_sin_resultados' => 0, 'sin_formato' => 0, 'fallido' => 0, 'sin_consultar' => 0, 'sin_prefijo' => 0]]);
+        $casos = [];
+        foreach (['05001310300120240000100', '05001310300120240000200', '05001310300120240000300', '05001310300120240000400'] as $r) {
+            $casos[] = $this->seguir($org, $admin, $r)->caso_id;
+        }
+        Carbon::setTestNow($this->bogota('2026-11-26 10:00'));
+        foreach (array_slice($casos, 0, 3) as $id) {
+            Revision::create(['fuente' => 'cpnu', 'caso_id' => $id, 'inicio' => now()->subHours(3), 'resultado' => 'sin_cambios', 'duracion_ms' => 6000, 'modo' => 'ligera']);
+        }
+        config(['fuentes.cpnu.pausa_ms' => 5000]);
+        RitmoCpnu::registrarPeticion(1000);
+
+        $this->enviar('2026-11-26 10:00');
+
+        Notification::assertSentTo($this->super, ResumenDiarioRecolector::class, function (ResumenDiarioRecolector $n) {
+            $todo = implode("\n", $this->lineas($n));
+
+            return str_contains($todo, 'Casos revisados en CPNU en las últimas 24 h: 3 de 4 (75 %)')
+                && str_contains($todo, 'Faltan 1 casos por revisar')
+                && str_contains($todo, 'pausa actual 5000 ms') && str_contains($todo, '12960 casos por día')
+                && str_contains($n->toMail($this->super)->subject, 'requiere atención');
         });
     }
 

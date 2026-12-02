@@ -6,6 +6,7 @@ use App\Dominio\Fijacion\VinculadorPublicaciones;
 use App\Models\Actuacion;
 use App\Models\EstadoFila;
 use App\Models\Instancia;
+use App\Models\Seguimiento;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -24,7 +25,8 @@ use Illuminate\Support\Facades\DB;
  * 3. Si no, por_revisar.
  *
  * Una fila sin instancia la busca de nuevo (CPNU pudo traer la instancia nueva), solo entre las
- * instancias seguidas del juzgado del estado (directorio o comparador). Nunca baja de
+ * instancias seguidas del juzgado del estado (directorio o comparador); entre varias, desempata
+ * el juzgado actual confirmado del caso (Task 9). Nunca baja de
  * nivel: una fila automatica que no se confirma sigue automatica. caso_publicacion solo conoce
  * automatica|por_revisar: automatica_media se guarda allí como automatica con su instancia.
  */
@@ -46,7 +48,7 @@ final class ResolverFilaEstado
         $delJuzgado = $candidatas->filter(fn (Instancia $i) => $this->coincidencia->juzgadoCoincide($i, (string) $publicacion->titulo));
         $instancia = $fila->instancia_id !== null
             ? Instancia::find($fila->instancia_id)
-            : ($delJuzgado->count() === 1 ? $delJuzgado->first() : null);
+            : ($delJuzgado->count() === 1 ? $delJuzgado->first() : $this->desempate($delJuzgado, (int) $fila->caso_id));
 
         $nueva = EstadoFila::POR_REVISAR;
         $confirmada = null;
@@ -91,14 +93,35 @@ final class ResolverFilaEstado
             }
 
             if ($nueva !== EstadoFila::POR_REVISAR && $instancia !== null) {
+                $regla = $fila->confirmada_cpnu_at !== null ? ReconciliadorPortal::REGLA_CPNU : ReconciliadorPortal::REGLA_ESTADO_PDF;
                 DB::table('caso_publicacion')
                     ->where('publicacion_id', $publicacion->id)->where('caso_id', $fila->caso_id)
                     ->where(fn ($q) => $q->where('asignacion', 'por_revisar')->orWhereNull('instancia_id'))
-                    ->update(['instancia_id' => $instancia->id, 'asignacion' => 'automatica', 'updated_at' => now()]);
+                    ->update(['instancia_id' => $instancia->id, 'asignacion' => 'automatica', 'asignacion_regla' => $regla, 'updated_at' => now()]);
+                // La misma instancia por una regla más débil: queda con la de este resolvedor.
+                DB::table('caso_publicacion')
+                    ->where('publicacion_id', $publicacion->id)->where('caso_id', $fila->caso_id)->where('instancia_id', $instancia->id)
+                    ->where(fn ($q) => $q->whereNull('asignacion_regla')->orWhereIn('asignacion_regla', [ReconciliadorPortal::REGLA_NOMBRE, ReconciliadorPortal::REGLA_RADICADO_EXACTO]))
+                    ->update(['asignacion_regla' => $regla, 'updated_at' => now()]);
             }
         });
 
         return $nueva;
+    }
+
+    /**
+     * Varias instancias del juzgado del estado: desempata el juzgado actual confirmado del caso
+     * (Task 9), solo entre ellas (ya aceptan el juzgado del estado).
+     *
+     * @param  Collection<int, Instancia>  $delJuzgado
+     */
+    private function desempate(Collection $delJuzgado, int $casoId): ?Instancia
+    {
+        if ($delJuzgado->count() < 2) {
+            return null;
+        }
+
+        return $this->coincidencia->desempatar($delJuzgado, $delJuzgado, null, Seguimiento::codigosConfirmados([$casoId])[$casoId] ?? null);
     }
 
     private function esFijacion(Actuacion $a): bool

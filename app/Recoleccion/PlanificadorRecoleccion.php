@@ -48,6 +48,9 @@ class PlanificadorRecoleccion
 
     public const PREFIJO_SEGUIMIENTO = 'recoleccion-seguimiento:';
 
+    /** Segundos de un lote tras los que no empieza otro caso (timeout del lote: 300 s). */
+    public const PRESUPUESTO_LOTE_S = 240;
+
     /** Días hacia atrás (por fecha_estado) de las filas de estado que se resuelven tras consultar CPNU. */
     public const DIAS_FILAS_PENDIENTES = 10;
 
@@ -211,7 +214,17 @@ class PlanificadorRecoleccion
         $pendientes = [];
         /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
         $tomados = [];
+        $inicio = now();
         foreach ($casos as $i => $caso) {
+            // Presupuesto de tiempo: el lote (timeout 300 s) no empieza otro caso pasados
+            // PRESUPUESTO_LOTE_S; los que faltan van en una copia (mismo propósito, cola y origen).
+            if ($i > 0 && $lote !== null && $inicio->diffInSeconds(now(), true) >= self::PRESUPUESTO_LOTE_S) {
+                $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
+                dispatch($lote->copia($resto, 0));
+                Log::info('Lote de recolección detenido por tiempo: el resto va en otro lote.', ['casos_restantes' => count($resto)]);
+
+                break;
+            }
             if ($i > 0 && $lote?->debeCeder()) {
                 $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
                 dispatch($lote->copia($resto, RecolectarLote::ESPERA_CEDE));
@@ -235,7 +248,7 @@ class PlanificadorRecoleccion
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
             $lote?->enCurso($id);
-            $r = $this->recolectarCaso($caso, $deCaso);
+            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false, $prioritaria);
             if ($r === null) {
                 $out['saltados']++;
                 if ($prioritaria) {
@@ -267,7 +280,7 @@ class PlanificadorRecoleccion
 
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
-                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria);
+                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote);
             }
         }
         if ($tomados !== []) {
@@ -301,11 +314,12 @@ class PlanificadorRecoleccion
      * que ya tiene un seguimiento pendiente de esa fuente (y de esa cola) no se vuelve a encolar.
      * Si $hasta pasa de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report()
      * (warning) y una revisión 'error'/'omitido' por caso. El de un lote prioritario va a la cola
-     * prioritaria (y al correr resuelve las filas de estado del caso).
+     * prioritaria (y al correr resuelve las filas de estado del caso); el de un lote de la cola
+     * portal ($lote), a la cola portal; el de un lote ligero, ligero.
      *
      * @param  list<int>  $casoIds
      */
-    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false): void
+    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false, ?RecolectarLote $lote = null): void
     {
         if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
             $this->abandonar($casoIds, $fuente);
@@ -322,12 +336,16 @@ class PlanificadorRecoleccion
         if ($nuevos === []) {
             return;
         }
-        $lote = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
+        $seg = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
+        // El de un lote ligero sigue ligero; el de un lote de la cola portal vuelve a esa cola.
+        $seg->ligera = ($lote?->ligera ?? false) && ! $prioritaria;
         if ($prioritaria) {
-            $lote->prioritaria = true;
-            $lote->onQueue(RecolectarLote::COLA_PRIORITARIA);
+            $seg->prioritaria = true;
+            $seg->onQueue(RecolectarLote::COLA_PRIORITARIA);
+        } elseif ($lote?->enColaPortal()) {
+            $seg->onQueue(RecolectarLote::colaPortal());
         }
-        dispatch($lote->delay($hasta));
+        dispatch($seg->delay($hasta));
         Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String(), 'prioritaria' => $prioritaria]);
     }
 
@@ -417,15 +435,17 @@ class PlanificadorRecoleccion
      * Recolecta un caso con las fuentes dadas (ya filtradas). null si otra corrida tiene el lock.
      *
      * @param  list<string>  $fuentes
+     * @param  bool  $ligera  revisión ligera de CPNU (Task 11)
+     * @param  bool  $prioritaria  caso que apareció en un estado: actuaciones nuevas siempre
      */
-    public function recolectarCaso(Caso $caso, array $fuentes): ?ResultadoRecoleccion
+    public function recolectarCaso(Caso $caso, array $fuentes, bool $ligera = false, bool $prioritaria = false): ?ResultadoRecoleccion
     {
         $lock = Cache::lock("recolectar-caso:{$caso->id}", self::LOCK_SEGUNDOS);
         if (! $lock->get()) {
             return null;
         }
         try {
-            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes);
+            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes, $ligera, $prioritaria);
         } finally {
             $lock->release();
         }

@@ -49,6 +49,33 @@ Schedule::command('procesalia:confirmar-casos')->everyMinute()
     ->when(fn () => FranjaProgramada::abrir('confirmar-casos', range(0, 23), 30))
     ->onFailure(fn () => FranjaProgramada::liberar('confirmar-casos'))
     ->withoutOverlapping(10)->onOneServer();
+// Catálogo de despachos (Plan 2c, Task 8): portada pública del portal, cada domingo a las 03:00.
+Schedule::command('procesalia:importar-catalogo-portal')->everyMinute()
+    ->when($activa)->when(fn () => now()->setTimezone(FranjaProgramada::ZONA)->isSunday())
+    ->when(fn () => FranjaProgramada::abrir('importar-catalogo-portal', [3]))
+    ->onFailure(fn () => FranjaProgramada::liberar('importar-catalogo-portal'))
+    ->withoutOverlapping(10)->onOneServer();
+// Directorio de juzgados, cada día antes de la corrida de las 07:00: aprende prefijos de los estados
+// guardados (06:00) y después prueba los generados desde el catálogo (06:20, hasta las 06:50).
+Schedule::command('procesalia:aprender-despachos')->everyMinute()
+    ->when($activa)
+    ->when(fn () => FranjaProgramada::abrir('aprender-despachos', [6]))
+    ->onFailure(fn () => FranjaProgramada::liberar('aprender-despachos'))
+    ->withoutOverlapping(10)->onOneServer();
+Schedule::command('procesalia:generar-prefijos', ['--hasta='.config('fuentes.catalogo.generar_prefijos_hasta', '06:50')])->everyMinute()
+    ->when($activa)
+    ->when(fn () => FranjaProgramada::abrir('generar-prefijos', [6], 20))
+    ->onFailure(fn () => FranjaProgramada::liberar('generar-prefijos'))
+    ->withoutOverlapping(30)->onOneServer();
+// Carga inicial (Plan 2c, Task 10): retoma el turno cada 5 min (el turno mira CARGA_INICIAL_ACTIVA,
+// RECOLECCION_ACTIVA salvo registros manuales, y la pausa de 07:00-10:00 de Bogotá).
+Schedule::command('procesalia:carga-inicial')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+// Texto guardado de los estados (Plan 2c, Task 10): cada día a las 04:00 de Bogotá se purga el de los estados
+// sin ningún caso con seguimiento activo. Mantenimiento: no depende de RECOLECCION_ACTIVA.
+Schedule::command('procesalia:purgar-textos-estado')->everyMinute()
+    ->when(fn () => FranjaProgramada::abrir('purgar-textos-estado', [4]))
+    ->onFailure(fn () => FranjaProgramada::liberar('purgar-textos-estado'))
+    ->withoutOverlapping(10)->onOneServer();
 // Resumen diario a los superadministradores (verificación, capacidad, fallidos): idempotente por día,
 // sale dentro del horario de comunicaciones; solo con FUENTES_AVISOS_ACTIVOS (lo comprueba el comando).
 Schedule::command('procesalia:resumen-diario')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();

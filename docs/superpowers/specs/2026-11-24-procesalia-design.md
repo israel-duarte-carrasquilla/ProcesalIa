@@ -268,12 +268,33 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
   sobre la ventana 08:00-09:50; resumen diario por correo a los superadministradores).
 - Cada evento corre una vez dentro de una franja de 10 min (un cron atrasado no pierde la corrida).
 - Fines de semana y festivos: una corrida de estados a las 09:00 y verificación 1 a 1 de todos los casos
-  (CPNU y portal) repartida en unas 20 horas.
+  (CPNU ligera y, aparte, el portal en la cola `portal`) repartida en unas 20 horas.
 - Todos los días, **confirmación continua** cada hora (reemplaza la recolección completa de cada hora):
-  los casos confirmados hace más tiempo, en lotes de `casos/(24 × CONFIRMACION_CADA_DIAS)` por hora
-  (hábil), con tope de capacidad (descuenta el canal usado por los demás lotes y el atraso en cola) y
-  aviso del déficit.
-- Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero.
+  **revisión ligera de CPNU de TODOS los casos cada día** (decisión del dueño 2026-11-26: revisar cada
+  2 días quedó descartado; ya no existe `CONFIRMACION_CADA_DIAS`), primero los revisados hace más tiempo,
+  `casos/24` por hora (hábil), con tope de capacidad (descuenta el canal usado por los demás lotes y el
+  atraso en cola) y aviso del déficit. El resumen diario informa el % de casos revisados en 24 h.
+- **Revisión ligera (Plan 2c, Task 11).** Una sola petición a CPNU por radicado (`NumeroRadicacion`): si
+  `fechaUltimaActuacion`, el conjunto de procesos (`idProceso`) y la marca de privado son los guardados,
+  el caso queda revisado (revisión `sin_cambios`, `modo = ligera`) sin más peticiones. Si algo cambió
+  (fecha nueva, proceso nuevo o quitado, privado), la reconciliación completa de siempre para ese
+  radicado. `Detalle`, `Sujetos` y **todas** las actuaciones se refrescan una vez por semana por
+  instancia (día = id módulo 7; `instancias.refresco_completo_at`), para ver autos registrados tarde con
+  fecha vieja; si nunca se refrescó y tiene más de 8 días, o va atrasada, se refresca en la siguiente
+  revisión y la confirmación la pone primero. Si la última actuación guardada es de los últimos 3 días,
+  la ligera pide además las actuaciones nuevas (un segundo auto con la misma fecha). La prioritaria
+  (siempre con actuaciones nuevas), la carga inicial y la recolección manual siguen completas.
+- **Portal por radicado aparte de CPNU.** Los casos sin cobertura de estados (sin prefijo, sin formato,
+  sin prefijo posible, sin despacho, estado fallido) van al portal en lotes de la cola `portal`, que no
+  toman el canal de CPNU, en cada corrida; su CPNU va ligera en la cola `recoleccion` y **a lo sumo una
+  vez al día por caso** (no si ya tuvo CPNU correcta hoy o en las últimas 20 h). La revisión ligera nunca consulta
+  el portal de los casos cubiertos por estados.
+- Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero. **Ritmo
+  adaptativo**: la pausa entre peticiones empieza en `CPNU_PAUSA_MS`, baja 10 % por cada
+  `CPNU_RITMO_HORAS` sin 403/429 hasta `CPNU_PAUSA_MIN_MS` (1.500 ms) y sube de inmediato a
+  `max(actual × 2, CPNU_PAUSA_MS)` ante un 403/429 (tope 20 s; más el enfriamiento); estado en la caché,
+  común a todos los workers (el portal comparte igual su pausa fija). Un lote no empieza otro caso
+  pasados 240 s (timeout 300 s). Capacidad estimada = `86400 × 0,9 / (pausa + latencia media)` casos por día.
   Detalle operativo: `docs/runbook.md` §8 y §8.3.
 
 **Flujo de estados por juzgado (Plan 2c).** El directorio `despachos_portal` aprende de los títulos
@@ -290,14 +311,16 @@ o con falla, y los radicados sin despacho, se revisan por radicado. Cada corrida
 (nunca radicados) y `/plataforma/recolector` los muestra junto con las colas, lo que queda por revisar,
 la capacidad y el directorio.
 
-**Por cada caso con al menos un seguimiento activo:**
+**Por cada caso con al menos un seguimiento activo** (camino completo; en la revisión ligera solo el
+paso 1 hasta la búsqueda, salvo cambio o refresco semanal):
 1. CPNU `Consulta/NumeroRadicacion` (todas las páginas). Por cada proceso devuelto:
    - Si no existe la instancia (por `cpnu_id_proceso`), crearla y traer `Detalle` y `Sujetos`;
      emitir evento `instancia.nueva` (p. ej. "el caso ahora tiene actuaciones en la Corte").
    - Si `fechaUltimaActuacion` cambió o la última revisión completa tiene > 24 h: pedir
      `Actuaciones` **página por página hasta encontrar un `idRegActuacion` ya conocido**
      (la lista es descendente). Insertar todas las nuevas, nunca "solo la primera".
-   - Refrescar `Sujetos` y `Detalle` una vez al día.
+   - Refrescar `Sujetos` y `Detalle` una vez al día en el camino completo; en la revisión ligera,
+     una vez por semana por instancia (con todas las actuaciones).
 2. Portal: búsqueda por radicado recorriendo **todas** las páginas. Para cada resultado nuevo
    (`fileEntryId` no visto): abrir la vista, extraer el enlace al PDF (filtrando imágenes),
    clasificar `tipo`, extraer `numero_estado` y `fecha_fijacion` del nombre si es un estado,
@@ -313,11 +336,12 @@ configurable entre lotes, reintento con espera exponencial en errores 5xx/timeou
 
 **Ejecución en hosting compartido.** El hosting ejecuta crons cada 5 min: un script corre
 `schedule:run` cada minuto dentro de esos 5 min; el scheduler encola lotes pequeños en la cola
-`database`, atendida por un worker por cola (`default`, `recoleccion`, `prioritaria`, `estados`) con
+`database`, atendida por un worker por cola (`default`, `recoleccion`, `prioritaria`, `estados`, `portal`, `carga_inicial`) con
 `flock -n` y `--max-time=290`. Locks (`withoutOverlapping`) evitan ejecuciones dobles.
 
-**Carga estimada.** 1.000 casos × 12 pasadas × ~2–3 solicitudes ≈ 24–36 mil solicitudes/día,
-la mayoría baratas porque solo se piden actuaciones cuando cambió `fechaUltimaActuacion`.
+**Carga estimada (Task 11).** Revisión ligera: ~1 solicitud a CPNU por radicado y día (más ~1/7 de
+refrescos semanales de 3+ solicitudes y los casos con cambios). Con pausa de 1,5–5 s y ~1 s de
+latencia caben unos 12.000–30.000 casos por día en el único canal; 7.000–10.000 casos activos caben.
 Si se supera la capacidad del hosting, el módulo se mueve a un VPS sin tocar el resto.
 
 ### 6.5 Regla de fecha de fijación

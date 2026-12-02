@@ -6,7 +6,7 @@
     <dl class="mt-2 space-y-0.5">
         <div><dt class="inline">{{ $L::NOMBRES[$L::AL_DIA] }}:</dt> <dd class="inline">{{ $directorio['conteos'][$L::AL_DIA] }}</dd></div>
         <div><dt class="inline">Con prefijos alternos:</dt> <dd class="inline">{{ $directorio['alternos'] }}</dd></div>
-        @foreach ([$L::SIN_PREFIJO, $L::SIN_FORMATO, $L::VENCIDO] as $k)
+        @foreach ([$L::SIN_PREFIJO, $L::SIN_PREFIJO_POSIBLE, $L::SIN_FORMATO, $L::VENCIDO] as $k)
             <div class="{{ $directorio['conteos'][$k] > 0 ? 'text-amber-800' : '' }}"><dt class="inline">{{ $L::NOMBRES[$k] }}:</dt> <dd class="inline">{{ $directorio['conteos'][$k] }}</dd></div>
         @endforeach
         <div><dt class="inline">Total:</dt> <dd class="inline">{{ $directorio['total'] }}</dd></div>

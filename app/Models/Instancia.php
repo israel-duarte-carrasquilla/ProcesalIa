@@ -35,6 +35,7 @@ class Instancia extends Model
             'ultima_actuacion_fecha' => 'date',
             'ultima_revision_at' => 'datetime',
             'detalle_revisado_at' => 'datetime',
+            'refresco_completo_at' => 'datetime',
         ];
     }
 

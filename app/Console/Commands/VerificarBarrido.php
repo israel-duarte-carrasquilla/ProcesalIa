@@ -21,6 +21,7 @@ class VerificarBarrido extends Command
         EstadosDelDia::FALLIDO => 'fallidos',
         BarridoMatutino::SIN_CONSULTAR => 'sin consultar',
         BarridoMatutino::SIN_PREFIJO => 'sin prefijo',
+        BarridoMatutino::SIN_PREFIJO_POSIBLE => 'sin prefijo posible',
     ];
 
     public function handle(BarridoMatutino $barrido): int
@@ -28,7 +29,7 @@ class VerificarBarrido extends Command
         $res = $barrido->verificar();
         $cubiertos = $res['cubiertos_por_estado'] + $res['cubiertos_por_radicado'];
         $this->line("Casos cubiertos entre las {$res['ventana_desde']} y las {$res['ventana_hasta']}: {$cubiertos} de {$res['casos']} (por estado: {$res['cubiertos_por_estado']}; por radicado: {$res['cubiertos_por_radicado']})");
-        $this->line('Juzgados: '.implode(', ', array_map(fn (string $k) => self::NOMBRES[$k].' '.$res['juzgados'][$k], array_keys(self::NOMBRES))));
+        $this->line('Juzgados: '.implode(', ', array_map(fn (string $k) => self::NOMBRES[$k].' '.($res['juzgados'][$k] ?? 0), array_keys(self::NOMBRES))));
         $res['a_tiempo'] ? $this->info('Todos los casos revisados.') : $this->warn("Casos sin revisar en la ventana: {$res['sin_revisar']}.");
 
         return self::SUCCESS;

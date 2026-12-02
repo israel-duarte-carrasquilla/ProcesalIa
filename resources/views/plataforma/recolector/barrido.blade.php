@@ -31,6 +31,8 @@
                 <p class="mt-1 text-amber-800">Capacidad insuficiente: faltan {{ $confirmacion['deficit'] }} casos por hora (capacidad: {{ $confirmacion['capacidad'] }}). No todos los casos se confirman cada día.</p>
             @endif
         @endif
+        <h3 class="mt-4 font-semibold text-gray-800">Carga inicial</h3>
+        <p class="mt-2">Casos con la carga inicial (historial) pendiente: <strong>{{ $cargaInicialPendientes ?? 0 }}</strong></p>
     </div>
     <div class="bg-white shadow-sm sm:rounded-lg p-6 text-sm">
         <h3 class="font-semibold text-gray-800">Lotes de seguimiento pendientes</h3>

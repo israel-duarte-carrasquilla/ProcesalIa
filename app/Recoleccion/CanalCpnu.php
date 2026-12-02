@@ -42,6 +42,12 @@ final class CanalCpnu
     public const OTROS = 'otros';
 
     /**
+     * Carga inicial (Task 10): aparte de OTROS, porque cede el canal a la confirmación; la
+     * capacidad de la confirmación no la descuenta.
+     */
+    public const CARGA_INICIAL = 'carga_inicial';
+
+    /**
      * Toma el canal por $segundos (más que el timeout del lote, por si el worker muere); con
      * $esperar > 0 espera hasta ese tiempo a que se libere. null si sigue ocupado.
      */
@@ -95,6 +101,32 @@ final class CanalCpnu
             ->where('queue', RecolectarLote::COLA_PRIORITARIA)
             ->where(fn ($q) => $q->where(fn ($d) => $d->whereNull('reserved_at')->whereBetween('available_at', [$viejo, $ahora]))
                 ->orWhere(fn ($r) => $r->whereNotNull('reserved_at')->where('reserved_at', '>=', $viejo)))
+            ->exists();
+    }
+
+    /**
+     * ¿Hay un lote prioritario o de la cola de recolección (confirmación, por radicado) esperando?
+     * La carga inicial (prioridad menor) no toma el canal mientras tanto. Uno de recolección cuenta
+     * si está disponible y sin reservar desde hace menos de VIEJO_MIN (uno más viejo indica que su
+     * worker no corre).
+     */
+    public static function otrosEsperando(): bool
+    {
+        if (self::prioritariaEsperando()) {
+            return true;
+        }
+        $conexion = (string) config('queue.default');
+        $cfg = (array) config("queue.connections.{$conexion}", []);
+        if (($cfg['driver'] ?? null) !== 'database') {
+            return false;
+        }
+        $ahora = now()->getTimestamp();
+
+        return DB::connection($cfg['connection'] ?? null)
+            ->table($cfg['table'] ?? 'jobs')
+            ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'))
+            ->whereNull('reserved_at')
+            ->whereBetween('available_at', [$ahora - self::VIEJO_MIN * 60, $ahora])
             ->exists();
     }
 

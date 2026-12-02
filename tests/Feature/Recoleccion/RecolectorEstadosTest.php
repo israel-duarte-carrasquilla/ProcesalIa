@@ -3,11 +3,14 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\RitmoCpnu;
+use App\Models\Caso;
 use App\Models\DespachoPortal;
 use App\Models\EstadoFila;
 use App\Models\Instancia;
 use App\Models\Organizacion;
 use App\Models\Publicacion;
+use App\Models\Revision;
 use App\Models\User;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ResumenCorrida;
@@ -171,6 +174,7 @@ class RecolectorEstadosTest extends TestCase
         $this->trabajo('recoleccion', $ahora - 4000, $ahora - 30); // en curso
         $this->trabajo('prioritaria', $ahora - 7200);           // espera 2 h
         $this->trabajo('estados', $ahora - 30);
+        $this->trabajo('portal', $ahora - 120);                 // Task 11: cola portal
         $this->fallido('estados', '2026-11-26 10:00:00');
         $this->fallido('estados', '2026-11-26 15:00:00');
         $this->fallido('prioritaria', '2026-11-25 15:59:00');   // hace más de 24 h
@@ -181,7 +185,8 @@ class RecolectorEstadosTest extends TestCase
                 'default', '0', '0', '—', '0',
                 'recoleccion', '4', '1', '25 min', '0',
                 'estados', '1', '0', 'menos de 1 min', '2',
-                'prioritaria', '1', '0', '2 h', '0'])
+                'prioritaria', '1', '0', '2 h', '0',
+                'portal', '1', '0', '2 min', '0'])
             ->assertSee('Canal de CPNU: libre');
     }
 
@@ -235,15 +240,29 @@ class RecolectorEstadosTest extends TestCase
         $this->seguida(1, 1);
         $this->seguida(1, 2);
         $this->seguida(2, 3);
-        // 3240 s por caso → 1 caso por hora; 2 horas de confirmación al día → 2 por día. Faltan 1.
-        config(['fuentes.confirmacion.segundos_por_caso' => 3240, 'fuentes.confirmacion.horas_habil' => 2, 'fuentes.confirmacion.cada_dias' => 1]);
+        // 3240 s por caso → 1 caso por hora; 2 horas de confirmación al día → 2 por día. Meta: los 3. Faltan 1.
+        config(['fuentes.confirmacion.segundos_por_caso' => 3240, 'fuentes.confirmacion.horas_habil' => 2]);
 
         $this->ver()->assertOk()
-            ->assertSeeInOrder(['Capacidad de confirmación', 'Casos activos', '3', 'CONFIRMACION_CADA_DIAS', '1',
-                'Necesarios por día', '3', 'Capacidad estimada por día', '2', '3240 s por caso', 'Déficit por día', '1']);
+            ->assertSeeInOrder(['Capacidad de confirmación', 'Casos activos', '3', 'Meta: todos los casos cada día',
+                'Necesarios por día', '3', 'Capacidad estimada por día', '2', '3240 s por caso', 'Déficit por día', '1'])
+            ->assertDontSee('CONFIRMACION_CADA_DIAS');
+    }
 
-        config(['fuentes.confirmacion.cada_dias' => 2]);
-        $this->ver()->assertOk()->assertSeeInOrder(['CONFIRMACION_CADA_DIAS', '2', 'Necesarios por día', '2', 'Capacidad estimada por día', '2', 'Déficit por día', '0']);
+    public function test_capacidad_muestra_la_pausa_actual_de_cpnu_la_capacidad_estimada_y_la_cobertura_de_24_h(): void
+    {
+        $this->seguida(1, 1);
+        $this->seguida(2, 2);
+        config(['fuentes.cpnu.pausa_ms' => 5000, 'fuentes.cpnu.pausa_min_ms' => 1500]);
+        RitmoCpnu::registrarPeticion(1000);
+        // 86400 × 0,9 / (5 + 1) = 12 960 casos por día.
+        $caso = Caso::query()->orderBy('id')->firstOrFail();
+        Revision::create(['fuente' => 'cpnu', 'caso_id' => $caso->id, 'inicio' => now()->subHour(), 'resultado' => 'sin_cambios', 'duracion_ms' => 6000, 'modo' => 'ligera']);
+
+        $this->ver()->assertOk()
+            ->assertSeeInOrder(['Pausa actual de CPNU', '5000 ms', 'latencia media', '1000 ms',
+                'Capacidad estimada de la revisión ligera', '12960',
+                'Casos revisados en las últimas 24 h', '1 de 2', '50', 'Déficit', '1']);
     }
 
     // ------------------------------------------------------------------ directorio
@@ -357,6 +376,7 @@ class RecolectorEstadosTest extends TestCase
         $muchas = $this->consultasCon(12, 3, $u);
 
         $this->assertSame($pocas, $muchas);
-        $this->assertLessThanOrEqual(35, $muchas);
+        // Task 11: +5 (ritmo de CPNU en la caché y cobertura de 24 h), constantes.
+        $this->assertLessThanOrEqual(42, $muchas);
     }
 }
