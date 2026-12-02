@@ -30,18 +30,11 @@ class PasswordResetLinkController extends Controller
             'email' => ['required', 'email'],
         ]);
 
-        // We will send the password reset link to this user. Once we have attempted
-        // to send the link, we will examine the response then see the message we
-        // need to show to the user. Finally, we'll send out a proper response.
-        $status = Password::sendResetLink(
+        // El resultado no se informa: misma respuesta exista o no el correo, y también cuando el
+        // broker limita el reenvío (ese límite solo ocurre con cuentas reales y lo delataría).
+        Password::sendResetLink(
             [...$request->only('email'), fn ($query) => $query->whereNull('desactivado_at')]
         );
-
-        // Misma respuesta exista o no el correo (no revela qué correos tienen cuenta). Solo el
-        // límite de envíos por correo se informa: no dice nada que no sepa quien lo pidió.
-        if ($status === Password::RESET_THROTTLED) {
-            return back()->withInput($request->only('email'))->withErrors(['email' => __($status)]);
-        }
 
         return back()->with('status', __('Si el correo está registrado, te enviamos un enlace para restablecer la contraseña.'));
     }

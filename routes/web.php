@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', [PublicoController::class, 'inicio'])->name('inicio');
 Route::get('/terminos', [PublicoController::class, 'terminos'])->name('terminos');
 Route::get('/privacidad', [PublicoController::class, 'privacidad'])->name('privacidad');
-Route::post('/contacto', [ContactoController::class, 'store'])->middleware('throttle:5,10')->name('contacto.store');
+Route::post('/contacto', [ContactoController::class, 'store'])->middleware('throttle:5,10,contacto')->name('contacto.store');
 
 Route::get('/dashboard', function () {
     return view('dashboard');
@@ -34,7 +34,7 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('casos')-
     Route::post('/', [CasosController::class, 'store'])->name('store');
     // Listas en cascada del registro (JSON desde catalogo_despachos activo; antes de /{seguimiento}).
     // 60 por minuto por usuario.
-    Route::prefix('juzgados')->name('juzgados.')->middleware('throttle:60,1')->controller(JuzgadosController::class)->group(function () {
+    Route::prefix('juzgados')->name('juzgados.')->middleware('throttle:60,1,juzgados')->controller(JuzgadosController::class)->group(function () {
         Route::get('/departamentos', 'departamentos')->name('departamentos');
         Route::get('/municipios', 'municipios')->name('municipios');
         Route::get('/entidades', 'entidades')->name('entidades');
@@ -53,7 +53,7 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('casos')-
 Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('importacion')->name('importacion.')->group(function () {
     Route::get('/', [ImportacionController::class, 'create'])->name('create');
     // Importación síncrona y pesada (hasta 1.000 filas): pocas por usuario.
-    Route::post('/', [ImportacionController::class, 'store'])->middleware('throttle:5,10')->name('store');
+    Route::post('/', [ImportacionController::class, 'store'])->middleware('throttle:5,10,importacion')->name('store');
 });
 
 Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('usuarios')->name('usuarios.')->group(function () {

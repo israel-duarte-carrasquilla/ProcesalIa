@@ -174,7 +174,7 @@ class ClientePortal
         $esquema = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $propio = strtolower((string) parse_url((string) config('fuentes.portal.base'), PHP_URL_HOST));
         if ($host === '' || $host !== $propio || ! in_array($esquema, ['https', 'http'], true)) {
-            throw new ErrorFuente(ErrorFuente::FORMATO, 'El PDF no está en el host del portal.', self::FUENTE);
+            throw new ErrorFuente(ErrorFuente::FORMATO, 'URL fuera del host del portal: '.($host !== '' ? $host : $url), self::FUENTE);
         }
     }
 

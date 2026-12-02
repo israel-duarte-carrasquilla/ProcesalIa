@@ -72,7 +72,9 @@ class EndurecimientoWebTest extends TestCase
         }
         $this->actingAs($user)->post('/confirm-password', ['password' => 'equivocada'])->assertStatus(429);
 
-        for ($i = 0; $i < 6; $i++) {
+        // Cada ruta tiene su propio cupo: agotar el de confirmar no bloquea cambiar la contraseña.
+        $this->actingAs($user)->put('/password', ['current_password' => 'equivocada'])->assertStatus(302);
+        for ($i = 1; $i < 6; $i++) {
             $this->actingAs($user)->put('/password', ['current_password' => 'equivocada']);
         }
         $this->actingAs($user)->put('/password', ['current_password' => 'equivocada'])->assertStatus(429);
@@ -89,6 +91,29 @@ class EndurecimientoWebTest extends TestCase
         $this->actingAs($admin)->post('/importacion', [])->assertStatus(429);
     }
 
+    public function test_las_listas_en_cascada_no_gastan_el_cupo_de_importacion(): void
+    {
+        $org = $this->organizacionActiva();
+        $admin = $this->usuarioDe($org, Rol::AdminOrganizacion);
+        for ($i = 0; $i < 10; $i++) {
+            $this->actingAs($admin)->getJson('/casos/juzgados/departamentos')->assertOk();
+        }
+
+        $this->actingAs($admin)->post('/importacion', [])->assertStatus(302);
+    }
+
+    public function test_el_formulario_de_contacto_no_gasta_el_cupo_de_recuperacion(): void
+    {
+        Notification::fake();
+        for ($i = 0; $i < 6; $i++) {
+            $this->post('/contacto', []);
+        }
+
+        for ($i = 0; $i < 6; $i++) {
+            $this->post('/forgot-password', ['email' => "nadie{$i}@example.com"])->assertStatus(302);
+        }
+    }
+
     // ------------------------------------------------------------------ recuperación sin enumerar
 
     public function test_recuperacion_responde_igual_si_el_correo_existe_o_no(): void
@@ -101,9 +126,23 @@ class EndurecimientoWebTest extends TestCase
 
         $existe->assertSessionHasNoErrors();
         $noExiste->assertSessionHasNoErrors();
-        $this->assertSame(session('status'), $existe->getSession()->get('status'));
         $this->assertSame($existe->getSession()->get('status'), $noExiste->getSession()->get('status'));
         Notification::assertSentTo($user, ResetPassword::class);
+        Notification::assertSentTimes(ResetPassword::class, 1);
+    }
+
+    public function test_pedir_dos_veces_el_enlace_no_revela_que_el_correo_existe(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create();
+
+        $this->post('/forgot-password', ['email' => $user->email]);
+        $this->post('/forgot-password', ['email' => $user->email])->assertSessionHasNoErrors(); // el broker la limita
+        $segunda = session('status');
+        $this->post('/forgot-password', ['email' => 'nadie@example.com']);
+
+        $this->assertNotNull($segunda);
+        $this->assertSame(session('status'), $segunda);
         Notification::assertSentTimes(ResetPassword::class, 1);
     }
 
@@ -141,6 +180,23 @@ class EndurecimientoWebTest extends TestCase
         $this->assertTrue(Hash::check(self::CLAVE_VALIDA, $user->fresh()->password));
     }
 
+    public function test_los_errores_de_la_contrasena_salen_en_espanol(): void
+    {
+        $r = $this->post('/register', ['password' => 'corta', 'password_confirmation' => 'corta']);
+        $errores = implode(' ', session('errors')->get('password'));
+
+        $this->assertStringContainsString('al menos 10 caracteres', $errores);
+        $this->assertStringContainsString('al menos un número', $errores);
+        $this->assertStringNotContainsString('must', $errores);
+    }
+
+    public function test_los_formularios_explican_la_regla_de_la_contrasena(): void
+    {
+        $this->get('/register')->assertSee('Mínimo 10 caracteres, con letras y números.');
+        $user = User::factory()->create();
+        $this->actingAs($user)->get('/profile')->assertSee('Mínimo 10 caracteres, con letras y números.');
+    }
+
     // ------------------------------------------------------------------ plataforma
 
     public function test_plataforma_exige_correo_verificado(): void
@@ -168,5 +224,19 @@ class EndurecimientoWebTest extends TestCase
             $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
         }
         Http::assertNothingSent();
+    }
+
+    public function test_el_portal_no_sigue_una_redireccion_a_otro_host(): void
+    {
+        Http::fake(['*' => Http::response('', 302, ['Location' => 'https://evil.example/robar'])]);
+
+        try {
+            app(ClientePortal::class)->buscarPrimeraPagina('"x"');
+            $this->fail('Debió lanzar ErrorFuente');
+        } catch (ErrorFuente $e) {
+            $this->assertSame(ErrorFuente::FORMATO, $e->tipo);
+            $this->assertStringContainsString('evil.example', $e->getMessage());
+        }
+        Http::assertSentCount(1);
     }
 }
