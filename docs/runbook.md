@@ -166,13 +166,15 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 6. Validación (Tarea 7 del plan): `php artisan procesalia:aprender-despachos`; luego `php artisan procesalia:corrida-estados --inline`. Con las colas vacías, comparar en `/plataforma/recolector` (corridas, por revisar, directorio) y en `estado_filas` contra la CPNU.
 7. Solo con el OK del dueño: interruptores en `true`, `config:cache`, y vigilar dos días hábiles.
 
-### 7.3 Despliegue de la Tarea 11 del Plan 2c (revisión ligera, cola portal, ritmo adaptativo)
+### 7.3 Despliegue de las Tareas 8 a 11 del Plan 2c (catálogo, registro con listas, historial inicial, revisión ligera)
 
-1. Respaldo: `bash ~/procesalia/scripts/respaldar-bd.sh`.
-2. En `.env`: borrar `CONFIRMACION_CADA_DIAS` y `ESTADO_TEXTO_DIAS` (ya no existen); `CONFIRMACION_SEGUNDOS_POR_CASO=6` (o borrarlo: 6 es el valor por defecto); opcionales `CPNU_PAUSA_MIN_MS=1500`, `CPNU_RITMO_HORAS=2`, `PORTAL_COLA=portal`. Mantener `CPNU_PAUSA_MS=5000` (la pausa de partida).
-3. `bash ~/procesalia/scripts/desplegar.sh <rama>`: corre 1 migración nueva (`2026_12_07_000001`: `revisiones.modo`, `instancias.refresco_completo_at`).
-4. Crear en Spaceship el cron `procesalia-portal` (sección 8) **antes** de encender la recolección: los lotes por radicado del portal van a esa cola.
-5. `config:cache`. Vigilar en `/plataforma/recolector` la pausa actual, la capacidad estimada y los casos revisados en 24 h.
+1. Respaldo: `bash ~/procesalia/scripts/respaldar-bd.sh`. Interruptores `RECOLECCION_ACTIVA` y `FUENTES_AVISOS_ACTIVOS` siguen en `false`.
+2. En `.env`: borrar `CONFIRMACION_CADA_DIAS` y `ESTADO_TEXTO_DIAS`; `CONFIRMACION_SEGUNDOS_POR_CASO=6`; agregar `CPNU_PAUSA_MIN_MS=1500`, `CPNU_RITMO_HORAS=2`, `PORTAL_COLA=portal`, `ESTADO_TEXTO_GUARDAR=true`, `CARGA_INICIAL_ACTIVA=true` (decisión del dueño: un caso nuevo baja su historial). Mantener `CPNU_PAUSA_MS=5000`.
+3. Crear en Spaceship `procesalia-portal` y `procesalia-carga-inicial` (sección 8) **antes** de desplegar: un caso registrado por formulario encola su carga inicial aunque los interruptores estén apagados.
+4. `bash ~/procesalia/scripts/desplegar.sh main`: corre 7 migraciones nuevas (`2026_12_04_000001` a `000004`, `2026_12_05_000001`, `2026_12_06_000001`, `2026_12_07_000001`).
+5. Una sola vez: `procesalia:importar-catalogo-portal`; `procesalia:importar-catalogo-archivo ~/catalogo.csv` (el Excel del dueño guardado como CSV UTF-8, fuera del repositorio; borrarlo después); `procesalia:aprender-despachos`; `procesalia:generar-prefijos`. Luego `config:cache`.
+6. Validación (Tarea 7): con las colas vacías, `procesalia:corrida-estados --inline`; comparar `/plataforma/recolector` y `estado_filas` contra la CPNU; registrar un caso de prueba por formulario para ver la carga inicial.
+7. Solo con el OK del dueño: interruptores en `true`, `config:cache`, y vigilar dos días hábiles la pausa, la capacidad y la cobertura de 24 h.
 
 ## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
@@ -188,12 +190,13 @@ procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/framework/cac
 procesalia-prioritaria   */5 * * * * flock -n ~/procesalia/storage/framework/cache/prioritaria.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=prioritaria --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-estados       */5 * * * * flock -n ~/procesalia/storage/framework/cache/estados.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=estados --max-time=290 --timeout=130 --memory=384 >> /dev/null 2>&1
 procesalia-portal        */5 * * * * flock -n ~/procesalia/storage/framework/cache/portal.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=portal --max-time=290 --timeout=300 >> /dev/null 2>&1
+procesalia-carga-inicial */5 * * * * flock -n ~/procesalia/storage/framework/cache/carga-inicial.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=carga_inicial --max-time=290 --timeout=300 --memory=384 >> /dev/null 2>&1
 procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
 
 (El nombre de la izquierda es el del cron en la herramienta; la línea a cargar es lo que sigue.)
 
-**Un worker por cola** (más `procesalia-carga-inicial`, sección 8.6).
+**Un worker por cola.**
 
 | Cron | Cola | Trabajos | Timeout del trabajo |
 |---|---|---|---|
