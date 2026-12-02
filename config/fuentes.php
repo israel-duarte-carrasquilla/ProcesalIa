@@ -7,12 +7,12 @@ return [
         'base' => env('CPNU_BASE', 'https://consultaprocesos.ramajudicial.gov.co:448/api/v2'),
         'timeout_conexion' => 10,
         'timeout' => 25,
-        // Pausa entre peticiones consecutivas, para no saturar la fuente (en producción, con 300 ms
-        // CPNU respondió ráfagas de 403 en la primera carga).
-        'pausa_ms' => (int) env('CPNU_PAUSA_MS', 1000),
+        // Pausa de partida entre peticiones (compartida por todos los workers), para no saturar la fuente
+        // (en producción, con 300 ms CPNU respondió ráfagas de 403 en la primera carga).
+        'pausa_ms' => (int) env('CPNU_PAUSA_MS', 5000),
         // Ritmo adaptativo (RitmoCpnu, Task 11): la pausa empieza en pausa_ms y baja 10 % por cada
         // ritmo_horas sin 403/429, hasta pausa_min_ms (nunca mayor que pausa_ms); con un 403/429 sube
-        // de inmediato a max(actual × 2, pausa_ms).
+        // de inmediato a max(actual × 2, pausa_ms), con tope de 20 s.
         'pausa_min_ms' => (int) env('CPNU_PAUSA_MIN_MS', 1500),
         'ritmo_horas' => (float) env('CPNU_RITMO_HORAS', 2),
         // Tras un 403/429 (límite de CPNU), minutos sin pedirle nada a CPNU en la recolección.

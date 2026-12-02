@@ -3,6 +3,7 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\RitmoCpnu;
 use App\Models\Caso;
 use App\Models\DespachoPortal;
 use App\Models\EstadoFila;
@@ -13,7 +14,6 @@ use App\Models\Revision;
 use App\Models\User;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ResumenCorrida;
-use App\Recoleccion\RitmoCpnu;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;

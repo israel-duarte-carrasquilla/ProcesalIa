@@ -2,6 +2,7 @@
 
 namespace App\Presentacion;
 
+use App\Fuentes\Cpnu\RitmoCpnu;
 use App\Jobs\RecolectarLote;
 use App\Models\DespachoPortal;
 use App\Models\Seguimiento;
@@ -10,7 +11,6 @@ use App\Recoleccion\ConfirmacionContinua;
 use App\Recoleccion\DespachoPendiente;
 use App\Recoleccion\DirectorioDespachos;
 use App\Recoleccion\ResumenCorrida;
-use App\Recoleccion\RitmoCpnu;
 use Carbon\CarbonInterface;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;

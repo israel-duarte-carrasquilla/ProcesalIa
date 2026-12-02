@@ -36,7 +36,7 @@ class ClienteCpnuTest extends TestCase
     public function test_config_por_defecto(): void
     {
         $this->assertSame(self::BASE, config('fuentes.cpnu.base'));
-        $this->assertSame(1000, (require config_path('fuentes.php'))['cpnu']['pausa_ms']);
+        $this->assertSame(5000, (require config_path('fuentes.php'))['cpnu']['pausa_ms']);
         $this->assertSame(15, (require config_path('fuentes.php'))['cpnu']['enfriamiento_min']);
         $this->assertSame(10, (int) config('fuentes.cpnu.timeout_conexion'));
         $this->assertSame(25, (int) config('fuentes.cpnu.timeout'));

@@ -4,6 +4,7 @@ namespace App\Recoleccion;
 
 use App\Dominio\Calendario\CalendarioHabil;
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\RitmoCpnu;
 use App\Jobs\RecolectarLote;
 use App\Models\User;
 use App\Notifications\ResumenDiarioRecolector;

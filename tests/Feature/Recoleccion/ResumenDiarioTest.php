@@ -3,13 +3,13 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\RitmoCpnu;
 use App\Models\Revision;
 use App\Models\User;
 use App\Notifications\ResumenDiarioRecolector;
 use App\Recoleccion\BarridoMatutino;
 use App\Recoleccion\ConfirmacionContinua;
 use App\Recoleccion\ResumenDiario;
-use App\Recoleccion\RitmoCpnu;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;

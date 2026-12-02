@@ -2,7 +2,6 @@
 
 namespace App\Fuentes\Cpnu;
 
-use App\Recoleccion\RitmoCpnu;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -154,10 +153,13 @@ class ClienteCpnu
     {
         $reintentos = (int) config('fuentes.cpnu.reintentos', 2);
         $espera = (int) config('fuentes.cpnu.reintento_ms', 500);
-        $this->pausar();
 
         for ($intento = 0; ; $intento++) {
             $reintentable = true;
+            // Cada intento (también los reintentos) respeta la pausa compartida (RitmoCpnu).
+            RitmoCpnu::esperar();
+            $t0 = hrtime(true);
+            $latencia = null;
             try {
                 $http = Http::baseUrl(config('fuentes.cpnu.base'))
                     ->connectTimeout((int) config('fuentes.cpnu.timeout_conexion'))
@@ -165,13 +167,15 @@ class ClienteCpnu
                     ->withUserAgent((string) config('fuentes.cpnu.user_agent'))
                     ->acceptJson();
                 [$url, $q] = self::unirQuery($ruta, $query);
-                $t0 = hrtime(true);
                 $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
-                RitmoCpnu::registrarPeticion((int) round((hrtime(true) - $t0) / 1e6));
+                $latencia = (int) round((hrtime(true) - $t0) / 1e6);
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
                 $error = new ErrorFuente(ErrorFuente::RED, 'No se pudo conectar con CPNU: '.$e->getMessage(), 'cpnu', $e);
+            } finally {
+                // También una falla de conexión cuenta como petición (sin latencia).
+                RitmoCpnu::registrarPeticion($latencia);
             }
 
             if ($resp instanceof Response) {
@@ -222,17 +226,5 @@ class ClienteCpnu
         parse_str($propia, $previa);
 
         return [$base, array_merge($previa, $query)];
-    }
-
-    /**
-     * Pausa entre peticiones (Task 11): la pausa actual del ritmo adaptativo (RitmoCpnu) desde la
-     * última petición a CPNU, de cualquier instancia del cliente o worker (estado en la caché).
-     */
-    private function pausar(): void
-    {
-        $ms = RitmoCpnu::esperaMs();
-        if ($ms > 0) {
-            usleep($ms * 1000);
-        }
     }
 }

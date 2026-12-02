@@ -2,6 +2,7 @@
 
 namespace App\Recoleccion;
 
+use App\Fuentes\Cpnu\RitmoCpnu;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 

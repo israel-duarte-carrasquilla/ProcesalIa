@@ -1,10 +1,10 @@
 <?php
 
-namespace Tests\Feature\Recoleccion;
+namespace Tests\Feature\Fuentes;
 
 use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Recoleccion\LimiteCpnu;
-use App\Recoleccion\RitmoCpnu;
+use App\Fuentes\Cpnu\RitmoCpnu;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -111,5 +111,67 @@ class RitmoCpnuTest extends TestCase
 
         $this->assertGreaterThanOrEqual(290, $ms);
         $this->assertNotNull(RitmoCpnu::latenciaMs());
+    }
+
+    // ------------------------------------------------------------------ revisión (Task 11, fix)
+
+    public function test_la_pausa_tiene_tope_de_20_s_por_el_timeout_del_lote(): void
+    {
+        config(['fuentes.cpnu.pausa_ms' => 15000]);
+        RitmoCpnu::limitado(); // 30 000 → tope
+        $this->assertSame(20000, RitmoCpnu::pausaMs());
+    }
+
+    public function test_por_defecto_la_base_es_5000_y_el_piso_1500(): void
+    {
+        $c = (require config_path('fuentes.php'))['cpnu'];
+        $this->assertSame(1500, $c['pausa_min_ms']);
+        $this->assertLessThan($c['pausa_ms'], $c['pausa_min_ms']);
+        $this->assertMatchesRegularExpression("/env\\('CPNU_PAUSA_MS', 5000\\)/", file_get_contents(config_path('fuentes.php')));
+        $env = file_get_contents(base_path('.env.example'));
+        $this->assertStringContainsString("CPNU_PAUSA_MS=5000\n", $env);
+        $this->assertStringContainsString("CPNU_PAUSA_MIN_MS=1500\n", $env);
+    }
+
+    public function test_una_falla_de_conexion_tambien_cuenta_como_peticion_y_los_reintentos_respetan_la_pausa(): void
+    {
+        config(['fuentes.cpnu.pausa_ms' => 300, 'fuentes.cpnu.pausa_min_ms' => 300, 'fuentes.cpnu.reintento_ms' => 0, 'fuentes.cpnu.reintentos' => 1]);
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('caída'));
+
+        $t0 = microtime(true);
+        try {
+            (new ClienteCpnu)->buscarPorRadicado('05001310300120240000100');
+            $this->fail('debía fallar');
+        } catch (\App\Fuentes\Cpnu\ErrorFuente) {
+        }
+        $this->assertGreaterThanOrEqual(290, (microtime(true) - $t0) * 1000, 'el reintento esperó la pausa');
+        $this->assertGreaterThan(0, RitmoCpnu::esperaMs(), 'la falla quedó como última petición');
+        $this->assertNull(RitmoCpnu::latenciaMs(), 'sin respuesta no hay latencia');
+    }
+
+    public function test_el_portal_pausa_entre_peticiones_de_instancias_distintas(): void
+    {
+        config(['fuentes.portal.pausa_ms' => 300, 'fuentes.portal.reintento_ms' => 0]);
+        Http::fake(['*' => Http::response('<html></html>', 200)]);
+
+        $t0 = microtime(true);
+        try {
+            (new \App\Fuentes\Portal\ClientePortal)->buscar('05001310300120240000100');
+        } catch (\Throwable) {
+        }
+        try {
+            (new \App\Fuentes\Portal\ClientePortal)->buscar('05001310300120240000200');
+        } catch (\Throwable) {
+        }
+
+        $this->assertGreaterThanOrEqual(290, (microtime(true) - $t0) * 1000);
+        $this->assertSame(2, count(Http::recorded()));
+    }
+
+    public function test_fuentes_no_depende_de_recoleccion(): void
+    {
+        foreach (glob(app_path('Fuentes/*/*.php')) ?: [] as $f) {
+            $this->assertStringNotContainsString('App\\Recoleccion\\', file_get_contents($f), basename($f));
+        }
     }
 }

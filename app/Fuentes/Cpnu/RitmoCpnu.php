@@ -1,7 +1,8 @@
 <?php
 
-namespace App\Recoleccion;
+namespace App\Fuentes\Cpnu;
 
+use App\Fuentes\PausaCompartida;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -24,11 +25,10 @@ final class RitmoCpnu
 {
     public const CLAVE = 'cpnu-ritmo';
 
-    public const CLAVE_PETICION = 'cpnu-ritmo:peticion';
-
     public const PASO = 0.9;
 
-    public const MAX_MS = 60000;
+    /** Tope: un lote (300 s, presupuesto 240 s) debe alcanzar a hacer varios casos. */
+    public const MAX_MS = 20000;
 
     /** Latencia supuesta mientras no hay medida. */
     public const LATENCIA_POR_DEFECTO_MS = 1000;
@@ -81,35 +81,28 @@ final class RitmoCpnu
         Cache::put(self::CLAVE, ['pausa' => $nueva, 'desde' => now()->getTimestamp(), 'base' => self::base()], now()->addDays(30));
     }
 
-    /**
-     * Milisegundos que faltan para poder pedir (pausa actual desde la última petición, en reloj real).
-     */
+    /** Milisegundos que faltan para poder pedir (pausa actual desde la última petición a CPNU). */
     public static function esperaMs(): int
     {
-        $p = Cache::get(self::CLAVE_PETICION);
-        if (! is_array($p) || ! isset($p['ultima'])) {
-            return 0;
-        }
-        $falta = (float) $p['ultima'] + self::pausaMs() / 1000 - microtime(true);
-
-        return $falta > 0 ? (int) ceil($falta * 1000) : 0;
+        return PausaCompartida::esperaMs('cpnu', self::pausaMs());
     }
 
-    /** Anota una petición (hora real de fin) y su latencia (media móvil 0,8 / 0,2). */
-    public static function registrarPeticion(int $latenciaMs): void
+    /** Espera lo que falte de la pausa actual. */
+    public static function esperar(): void
     {
-        $p = Cache::get(self::CLAVE_PETICION);
-        $previa = is_array($p) && isset($p['latencia']) ? (float) $p['latencia'] : null;
-        $lat = $previa === null ? (float) $latenciaMs : 0.8 * $previa + 0.2 * $latenciaMs;
-        Cache::put(self::CLAVE_PETICION, ['ultima' => microtime(true), 'latencia' => $lat], now()->addDays(7));
+        PausaCompartida::esperar('cpnu', self::pausaMs());
+    }
+
+    /** Anota una petición (también una falla de conexión, con $latenciaMs null). */
+    public static function registrarPeticion(?int $latenciaMs): void
+    {
+        PausaCompartida::registrar('cpnu', $latenciaMs);
     }
 
     /** Latencia media medida de CPNU (ms); null sin medida. */
     public static function latenciaMs(): ?int
     {
-        $p = Cache::get(self::CLAVE_PETICION);
-
-        return is_array($p) && isset($p['latencia']) ? (int) round((float) $p['latencia']) : null;
+        return PausaCompartida::latenciaMs('cpnu');
     }
 
     /** Casos por día de la revisión ligera: 86400 × 0,9 / (pausa + latencia media). */
