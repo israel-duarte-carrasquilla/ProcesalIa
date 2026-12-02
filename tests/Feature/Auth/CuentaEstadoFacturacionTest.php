@@ -29,7 +29,7 @@ class CuentaEstadoFacturacionTest extends TestCase
     {
         $this->post('/register', [
             'organizacion' => 'Bufete Sintético', 'name' => 'Ana Prueba', 'email' => 'ana@sintetico.test',
-            'password' => 'password', 'password_confirmation' => 'password', 'acepta_terminos' => '1',
+            'password' => 'una-clave-larga-123', 'password_confirmation' => 'una-clave-larga-123', 'acepta_terminos' => '1',
             ...$facturacion,
         ])->assertSessionHasNoErrors();
 

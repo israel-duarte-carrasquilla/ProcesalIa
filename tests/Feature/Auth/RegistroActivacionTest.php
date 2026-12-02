@@ -32,7 +32,7 @@ class RegistroActivacionTest extends TestCase
     {
         $this->post('/register', [
             'organizacion' => 'Bufete Sintético', 'name' => 'Ana Prueba', 'email' => 'ana@sintetico.test',
-            'password' => 'password', 'password_confirmation' => 'password', 'acepta_terminos' => '1',
+            'password' => 'una-clave-larga-123', 'password_confirmation' => 'una-clave-larga-123', 'acepta_terminos' => '1',
             ...$facturacion,
         ])->assertSessionHasNoErrors();
 
@@ -172,7 +172,7 @@ class RegistroActivacionTest extends TestCase
     {
         $r = $this->post('/register', [
             'organizacion' => 'Bufete', 'name' => 'Ana', 'email' => 'ana@sintetico.test',
-            'password' => 'password', 'password_confirmation' => 'password', 'acepta_terminos' => '1',
+            'password' => 'una-clave-larga-123', 'password_confirmation' => 'una-clave-larga-123', 'acepta_terminos' => '1',
             'tipo_identificacion' => 'NIT', 'numero_identificacion' => '900123456',
             'correo_facturacion' => 'no-es-correo',
         ]);
@@ -184,7 +184,7 @@ class RegistroActivacionTest extends TestCase
 
         $r = $this->post('/register', [
             'organizacion' => 'Bufete', 'name' => 'Ana', 'email' => 'ana2@sintetico.test',
-            'password' => 'password', 'password_confirmation' => 'password', 'acepta_terminos' => '1',
+            'password' => 'una-clave-larga-123', 'password_confirmation' => 'una-clave-larga-123', 'acepta_terminos' => '1',
             'numero_identificacion' => '1234567',
         ]);
         $r->assertSessionHasErrors(['tipo_identificacion' => 'Indica también el tipo de identificación.']);

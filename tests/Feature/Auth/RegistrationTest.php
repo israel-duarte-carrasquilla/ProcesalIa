@@ -22,8 +22,8 @@ class RegistrationTest extends TestCase
             'organizacion' => 'Organización de Prueba',
             'name' => 'Test User',
             'email' => 'test@example.com',
-            'password' => 'password',
-            'password_confirmation' => 'password',
+            'password' => 'una-clave-larga-123',
+            'password_confirmation' => 'una-clave-larga-123',
             'acepta_terminos' => '1',
         ]);
 

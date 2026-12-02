@@ -37,9 +37,12 @@ class PasswordResetLinkController extends Controller
             [...$request->only('email'), fn ($query) => $query->whereNull('desactivado_at')]
         );
 
-        return $status == Password::RESET_LINK_SENT
-                    ? back()->with('status', __($status))
-                    : back()->withInput($request->only('email'))
-                        ->withErrors(['email' => __($status)]);
+        // Misma respuesta exista o no el correo (no revela qué correos tienen cuenta). Solo el
+        // límite de envíos por correo se informa: no dice nada que no sepa quien lo pidió.
+        if ($status === Password::RESET_THROTTLED) {
+            return back()->withInput($request->only('email'))->withErrors(['email' => __($status)]);
+        }
+
+        return back()->with('status', __('Si el correo está registrado, te enviamos un enlace para restablecer la contraseña.'));
     }
 }

@@ -271,9 +271,8 @@ class DesactivacionTest extends TestCase
 
         Notification::assertNothingSent();
         // Misma respuesta que para un correo inexistente (no revela que está desactivado).
-        $this->assertSame(
-            $r2->getSession()->get('errors')->get('email'),
-            $r1->getSession()->get('errors')->get('email'),
-        );
+        $this->assertSame($r2->getSession()->get('status'), $r1->getSession()->get('status'));
+        $this->assertNotNull($r1->getSession()->get('status'));
+        $this->assertNull($r1->getSession()->get('errors'));
     }
 }

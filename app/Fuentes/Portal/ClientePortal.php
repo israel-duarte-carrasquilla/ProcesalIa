@@ -180,6 +180,10 @@ class ClientePortal
 
     private function pedir(string $urlOruta, array $query = []): string
     {
+        // Solo el host del portal (la URL de la vista viene de un resultado de búsqueda).
+        if (str_starts_with($urlOruta, 'http')) {
+            $this->exigirHostPortal($urlOruta);
+        }
         $reintentos = (int) config('fuentes.portal.reintentos', 2);
         $espera = (int) config('fuentes.portal.reintento_ms', 500);
 
@@ -192,7 +196,12 @@ class ClientePortal
             try {
                 $http = Http::connectTimeout((int) config('fuentes.portal.timeout_conexion'))
                     ->timeout((int) config('fuentes.portal.timeout'))
-                    ->withUserAgent((string) config('fuentes.portal.user_agent'));
+                    ->withUserAgent((string) config('fuentes.portal.user_agent'))
+                    ->withOptions(['allow_redirects' => [
+                        'max' => 3,
+                        'protocols' => ['https', 'http'],
+                        'on_redirect' => fn ($req, $res, $uri) => $this->exigirHostPortal((string) $uri),
+                    ]]);
                 $url = str_starts_with($urlOruta, 'http') ? $urlOruta : rtrim((string) config('fuentes.portal.base'), '/').$urlOruta;
                 // La vista find_file_entry?p_l_id=…&fileEntryId=… se pedía sin parámetros (404).
                 [$url, $q] = self::unirQuery($url, $query);

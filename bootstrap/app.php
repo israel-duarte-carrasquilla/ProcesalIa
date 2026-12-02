@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->appendToGroup('web', \App\Http\Middleware\UsuarioActivo::class);
+        $middleware->appendToGroup('web', \App\Http\Middleware\CabecerasSeguridad::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

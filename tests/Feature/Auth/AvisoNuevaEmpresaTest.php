@@ -25,7 +25,7 @@ class AvisoNuevaEmpresaTest extends TestCase
     {
         $this->post('/register', [
             'organizacion' => 'Bufete Nuevo', 'name' => 'Luis Gómez', 'email' => 'luis@nuevo.test',
-            'password' => 'password', 'password_confirmation' => 'password', 'acepta_terminos' => '1',
+            'password' => 'una-clave-larga-123', 'password_confirmation' => 'una-clave-larga-123', 'acepta_terminos' => '1',
         ]);
     }
 

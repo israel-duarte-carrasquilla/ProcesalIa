@@ -52,7 +52,8 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('casos')-
 
 Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('importacion')->name('importacion.')->group(function () {
     Route::get('/', [ImportacionController::class, 'create'])->name('create');
-    Route::post('/', [ImportacionController::class, 'store'])->name('store');
+    // Importación síncrona y pesada (hasta 1.000 filas): pocas por usuario.
+    Route::post('/', [ImportacionController::class, 'store'])->middleware('throttle:5,10')->name('store');
 });
 
 Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('usuarios')->name('usuarios.')->group(function () {
@@ -69,7 +70,7 @@ Route::middleware(['auth', 'verified', 'organizacion.activa'])->prefix('usuarios
 Route::middleware('auth')->get('/cuenta/estado', [CuentaController::class, 'estado'])->name('cuenta.estado');
 Route::middleware('auth')->post('/cuenta/facturacion', [CuentaController::class, 'facturacion'])->name('cuenta.facturacion');
 
-Route::middleware(['auth', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
+Route::middleware(['auth', 'verified', 'superadmin'])->prefix('plataforma')->name('plataforma.')->group(function () {
     Route::get('/recolector', [RecolectorController::class, 'index'])->name('recolector');
     Route::get('/organizaciones', [OrganizacionesController::class, 'index'])->name('organizaciones.index');
     Route::get('/organizaciones/crear', [OrganizacionesController::class, 'create'])->name('organizaciones.create');
