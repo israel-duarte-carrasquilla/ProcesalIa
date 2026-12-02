@@ -48,6 +48,9 @@ class PlanificadorRecoleccion
 
     public const PREFIJO_SEGUIMIENTO = 'recoleccion-seguimiento:';
 
+    /** Segundos de un lote tras los que no empieza otro caso (timeout del lote: 300 s). */
+    public const PRESUPUESTO_LOTE_S = 240;
+
     /** Días hacia atrás (por fecha_estado) de las filas de estado que se resuelven tras consultar CPNU. */
     public const DIAS_FILAS_PENDIENTES = 10;
 
@@ -211,7 +214,17 @@ class PlanificadorRecoleccion
         $pendientes = [];
         /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
         $tomados = [];
+        $inicio = now();
         foreach ($casos as $i => $caso) {
+            // Presupuesto de tiempo: el lote (timeout 300 s) no empieza otro caso pasados
+            // PRESUPUESTO_LOTE_S; los que faltan van en una copia (mismo propósito, cola y origen).
+            if ($i > 0 && $lote !== null && $inicio->diffInSeconds(now(), true) >= self::PRESUPUESTO_LOTE_S) {
+                $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
+                dispatch($lote->copia($resto, 0));
+                Log::info('Lote de recolección detenido por tiempo: el resto va en otro lote.', ['casos_restantes' => count($resto)]);
+
+                break;
+            }
             if ($i > 0 && $lote?->debeCeder()) {
                 $resto = $casos->slice($i)->map(fn (Caso $c) => (int) $c->id)->values()->all();
                 dispatch($lote->copia($resto, RecolectarLote::ESPERA_CEDE));
