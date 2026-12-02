@@ -142,18 +142,34 @@ class GenerarPrefijosTest extends TestCase
         $this->assertSame([self::PREF, 'generado'], [DespachoPortal::sole()->prefijo_portal, DespachoPortal::sole()->origen]);
     }
 
-    public function test_sin_fecha_con_otro_prefijo_no_confirma_y_respalda_con_tres_dias(): void
+    public function test_sin_fecha_con_otro_prefijo_no_confirma_y_solo_respalda_el_candidato_sin_resultados(): void
     {
         $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
         $this->catalogo(self::COD);
+        // El principal trae archivos del juzgado (sin su formato): no se busca con fecha. La variante
+        // no trae nada: respaldo de 3 días con fecha.
         $this->enPortalSinFecha(self::PREF, [self::PREF.' anexo_15-04-2026 (1).pdf']);
 
         $r = $this->generar();
 
         $this->assertSame(0, $r['generados']);
-        $this->assertSame(2 + 2 * 3, $r['busquedas']); // una sin fecha por candidato y 3 días de respaldo por candidato
+        $this->assertSame(2 + 3, $r['busquedas']);
         $this->assertCount(2, $this->portal->llamadasDe('pagina'));
-        $this->assertCount(6, $this->portal->llamadasDe('buscar'));
+        $this->assertSame([], array_filter($this->portal->llamadasDe('buscar'), fn ($l) => str_contains($l, self::PREF.'_')));
+    }
+
+    public function test_si_la_busqueda_sin_fecha_trae_archivos_de_todos_los_candidatos_no_busca_con_fecha(): void
+    {
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->catalogo(self::COD);
+        // El juzgado sube un PDF por auto: la frase está en el índice, pero ningún título da el prefijo.
+        $this->enPortalSinFecha(self::PREF, ['AutoDecretaMedidas2026-017.pdf']);
+        $this->enPortalSinFecha('juzgado de circuito familia 009 barranquilla', ['AutoRechazaDemanda_2025-273.pdf']);
+
+        $r = $this->generar();
+
+        $this->assertSame([0, 2], [$r['generados'], $r['busquedas']]);
+        $this->assertSame([], $this->portal->llamadasDe('buscar'));
     }
 
     public function test_sin_fecha_subido_por_otro_despacho_no_confirma(): void

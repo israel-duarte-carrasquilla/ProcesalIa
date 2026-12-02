@@ -34,8 +34,8 @@ use Illuminate\Support\Facades\Log;
  * principal o alterno. Nunca se adivina.
  *
  * Confirmación: primero la frase exacta sin fecha "<candidato>" (solo la primera página, una
- * búsqueda por candidato: encuentra estados de cualquier fecha); de respaldo, "<candidato>_DD-MM-AAAA"
- * de los últimos DIAS_RESPALDO días hábiles. El primer resultado cuyo título da ese mismo prefijo y
+ * búsqueda por candidato: encuentra estados de cualquier fecha); de respaldo, solo si esa no trajo
+ * nada, "<candidato>_DD-MM-AAAA" de los últimos DIAS_RESPALDO días hábiles. El primer resultado cuyo título da ese mismo prefijo y
  * cuyo "subido por" no contradice al juzgado (nombra un despacho con otro número u otra
  * especialidad) lo confirma: origen=generado.
  *
@@ -121,20 +121,15 @@ final class GeneradorPrefijos
             if ($candidatos === []) {
                 $r['sin_candidatos']++;
             }
-            // Primero una búsqueda sin fecha por candidato; luego las de respaldo con fecha.
-            $consultas = [];
-            foreach ($candidatos as $candidato) {
-                $consultas[] = [$candidato, '"'.$candidato.'"', true];
-            }
-            foreach ($candidatos as $candidato) {
-                foreach ($dias as $dia) {
-                    $consultas[] = [$candidato, PrefijoEstado::consulta($candidato, $dia), false];
-                }
-            }
+            // Primero una búsqueda sin fecha por candidato. El respaldo con fecha, solo para el
+            // candidato cuya búsqueda sin fecha no trajo nada: si trajo archivos y ninguno da el
+            // prefijo, el juzgado no titula así (p. ej. sube un PDF por auto).
+            $consultas = array_map(fn (string $c) => [$c, '"'.$c.'"', true], $candidatos);
             $confirmado = null;
             $fallo = false;
             try {
-                foreach ($consultas as [$candidato, $consulta, $sinFecha]) {
+                for ($i = 0; $i < count($consultas); $i++) {
+                    [$candidato, $consulta, $sinFecha] = $consultas[$i];
                     if ($r['busquedas'] >= $maxBusquedas || ($hasta !== null && now()->gte($hasta))) {
                         $r['presupuesto'] = true;
                         $r['juzgados']--; // a medio probar: queda como no intentado
@@ -149,6 +144,11 @@ final class GeneradorPrefijos
                             $confirmado = $candidato;
 
                             break 2;
+                        }
+                    }
+                    if ($sinFecha && $resultados === []) {
+                        foreach ($dias as $dia) {
+                            $consultas[] = [$candidato, PrefijoEstado::consulta($candidato, $dia), false];
                         }
                     }
                 }
