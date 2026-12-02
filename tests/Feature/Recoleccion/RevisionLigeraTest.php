@@ -70,6 +70,12 @@ class RevisionLigeraTest extends TestCase
         $this->cpnu->detalles[1] = CpnuFalso::nuevoDetalle(1, self::R00);
         $this->cpnu->actuaciones[1] = [CpnuFalso::nuevaActuacion(11, 'Auto admite', '2026-05-16', '2026-05-16')];
         app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $this->portal, ['cpnu']);
+        // El día del refresco semanal depende del id de la instancia (id % 7) y en MySQL los id no se
+        // reinician entre pruebas: si justo hoy le toca, la prueba se corre un día después.
+        $id = (int) Instancia::sole()->id;
+        if ($id % 7 === now()->setTimezone('America/Bogota')->dayOfWeek) {
+            Carbon::setTestNow(now()->addDay());
+        }
         Instancia::query()->update(['ultima_revision_at' => now()->subDays(2), 'detalle_revisado_at' => now()->subDays(2), 'refresco_completo_at' => now()->subDays(2)]);
         $this->cpnu->llamadas = [];
         $this->cpnu->actuacionesDesde = [];
