@@ -92,7 +92,7 @@ rm ~/listado.md
 - `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` (y `MAIL_SCHEME` si aplica)
 - `QUEUE_CONNECTION` = `database`, `DB_QUEUE_RETRY_AFTER` = `360` (mayor que 300; ver sección 8.1)
 - Interruptores del recolector (sección 7.1): `RECOLECCION_ACTIVA`, `FUENTES_AVISOS_ACTIVOS` (`false` hasta terminar la validación)
-- Opcionales del recolector: `FUENTES_RADICADO_CONTROL`, `FUENTES_SONDA_TIMEOUT`, `FUENTES_USER_AGENT`, `RECOLECCION_LOTE`, `RECOLECCION_MAX_WORKERS`, `RECOLECCION_MAX_DOCUMENTOS`, `RECOLECCION_MAX_VISTAS`, `CPNU_PAUSA_MS`, `CPNU_ENFRIAMIENTO_MIN`, `CONFIRMACION_SEGUNDOS_POR_CASO`, `CONFIRMACION_CADA_DIAS` (sección 8.3), `ESTADOS_COLA`, `AVISOS_POR_MINUTO`. `RECOLECCION_CRON` y `BARRIDO_SEGUNDOS_POR_CASO` ya no se usan (Plan 2c): bórrelas del `.env`.
+- Opcionales del recolector: `FUENTES_RADICADO_CONTROL`, `FUENTES_SONDA_TIMEOUT`, `FUENTES_USER_AGENT`, `RECOLECCION_LOTE`, `RECOLECCION_MAX_WORKERS`, `RECOLECCION_MAX_DOCUMENTOS`, `RECOLECCION_MAX_VISTAS`, `CPNU_PAUSA_MS`, `CPNU_PAUSA_MIN_MS`, `CPNU_RITMO_HORAS`, `CPNU_ENFRIAMIENTO_MIN`, `CONFIRMACION_SEGUNDOS_POR_CASO` (sección 8.3), `ESTADOS_COLA`, `PORTAL_COLA`, `AVISOS_POR_MINUTO`. `RECOLECCION_CRON`, `BARRIDO_SEGUNDOS_POR_CASO`, `CONFIRMACION_CADA_DIAS` y `ESTADO_TEXTO_DIAS` ya no se usan (Plan 2c): bórrelas del `.env`.
 - `SESSION_DRIVER` = `database`, `SESSION_SECURE_COOKIE` = `true`
 - `LOG_LEVEL` = `warning`
 
@@ -160,11 +160,19 @@ Si el hosting mata `npm ci`/`npm run build` por memoria (el script usa `NODE_OPT
 
 1. Respaldo: `bash ~/procesalia/scripts/respaldar-bd.sh`.
 2. `/usr/local/bin/php -m` debe listar `pcntl`, `iconv` y `zlib` (smalot/pdfparser necesita las dos últimas).
-3. En `.env`: mantener `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false`, `DB_QUEUE_RETRY_AFTER=360`, `CPNU_PAUSA_MS=5000`; borrar `RECOLECCION_CRON` y `BARRIDO_SEGUNDOS_POR_CASO`; agregar `CONFIRMACION_CADA_DIAS=1` y `CONFIRMACION_SEGUNDOS_POR_CASO=20`.
+3. En `.env`: mantener `RECOLECCION_ACTIVA=false`, `FUENTES_AVISOS_ACTIVOS=false`, `DB_QUEUE_RETRY_AFTER=360`, `CPNU_PAUSA_MS=5000`; borrar `RECOLECCION_CRON` y `BARRIDO_SEGUNDOS_POR_CASO`; agregar `CONFIRMACION_CADA_DIAS=1` y `CONFIRMACION_SEGUNDOS_POR_CASO=20` (la Tarea 11 los cambia: sección 7.3).
 4. `bash ~/procesalia/scripts/desplegar.sh main`: corre 5 migraciones nuevas (`2026_12_02_000001`, `2026_12_03_000001` a `000004`).
 5. Crear en Spaceship `procesalia-prioritaria` y `procesalia-estados` (líneas de la sección 8) **antes** de validar: la validación encola lotes.
 6. Validación (Tarea 7 del plan): `php artisan procesalia:aprender-despachos`; luego `php artisan procesalia:corrida-estados --inline`. Con las colas vacías, comparar en `/plataforma/recolector` (corridas, por revisar, directorio) y en `estado_filas` contra la CPNU.
 7. Solo con el OK del dueño: interruptores en `true`, `config:cache`, y vigilar dos días hábiles.
+
+### 7.3 Despliegue de la Tarea 11 del Plan 2c (revisión ligera, cola portal, ritmo adaptativo)
+
+1. Respaldo: `bash ~/procesalia/scripts/respaldar-bd.sh`.
+2. En `.env`: borrar `CONFIRMACION_CADA_DIAS` y `ESTADO_TEXTO_DIAS` (ya no existen); `CONFIRMACION_SEGUNDOS_POR_CASO=6` (o borrarlo: 6 es el valor por defecto); opcionales `CPNU_PAUSA_MIN_MS=1500`, `CPNU_RITMO_HORAS=2`, `PORTAL_COLA=portal`. Mantener `CPNU_PAUSA_MS=5000` (la pausa de partida).
+3. `bash ~/procesalia/scripts/desplegar.sh <rama>`: corre 1 migración nueva (`2026_12_07_000001`: `revisiones.modo`, `instancias.refresco_completo_at`).
+4. Crear en Spaceship el cron `procesalia-portal` (sección 8) **antes** de encender la recolección: los lotes por radicado del portal van a esa cola.
+5. `config:cache`. Vigilar en `/plataforma/recolector` la pausa actual, la capacidad estimada y los casos revisados en 24 h.
 
 ## 8. Crons (herramienta de cron de Spaceship, no cPanel)
 
@@ -179,12 +187,13 @@ procesalia-queue         */5 * * * * flock -n ~/procesalia/storage/framework/cac
 procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/framework/cache/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-prioritaria   */5 * * * * flock -n ~/procesalia/storage/framework/cache/prioritaria.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=prioritaria --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-estados       */5 * * * * flock -n ~/procesalia/storage/framework/cache/estados.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=estados --max-time=290 --timeout=130 --memory=384 >> /dev/null 2>&1
+procesalia-portal        */5 * * * * flock -n ~/procesalia/storage/framework/cache/portal.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=portal --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```
 
 (El nombre de la izquierda es el del cron en la herramienta; la línea a cargar es lo que sigue.)
 
-**Cuatro workers, una cola cada uno.**
+**Un worker por cola** (más `procesalia-carga-inicial`, sección 8.6).
 
 | Cron | Cola | Trabajos | Timeout del trabajo |
 |---|---|---|---|
@@ -192,12 +201,13 @@ procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >>
 | `procesalia-recoleccion` | `recoleccion` | lotes de confirmación continua, por radicado y de seguimiento (`RecolectarLote`) | 300 s |
 | `procesalia-prioritaria` | `prioritaria` | casos que aparecieron en un estado (`RecolectarLote:prioritaria`) y sus seguimientos | 300 s |
 | `procesalia-estados` | `estados` | un estado por juzgado (`DescargarEstadoDespacho`: búsqueda, PDF, lectura) | 120 s |
+| `procesalia-portal` | `portal` | portal por radicado de los casos sin cobertura de estados, y el portal 1 a 1 de fines de semana y festivos (`RecolectarLote:portal`) y sus seguimientos; **sin** el canal de CPNU ni los puestos de recolección; pausa `PORTAL_PAUSA_MS` | 300 s |
 
 `--timeout` del worker es un tope de respaldo (cada trabajo trae el suyo). `--memory=384` en `estados`: el lector de PDF sube `memory_limit` a 384 MB; con el tope por defecto (128 MB) el worker saldría tras cada PDF grande y la cola esperaría al siguiente cron. `DB_QUEUE_RETRY_AFTER` (360) debe seguir siendo mayor que el mayor timeout (300).
 
 **Sin apilarse.** `flock -n` evita dos workers del mismo tipo: cada cron arranca uno cada 5 min y el anterior, si sigue vivo (un trabajo que empezó cerca de los 290 s puede durar hasta 300 s más), conserva el candado. En el código, cada lote de `recoleccion` toma además un puesto `recoleccion-worker-slot-{n}` (hasta `RECOLECCION_MAX_WORKERS`, 1 por defecto); si no hay puesto libre, vuelve a la cola en 60 s sin correr (puede esperar hasta 2 h; la primera excepción o el timeout lo marcan fallido). La cola `prioritaria` no usa esos puestos.
 
-**Un solo canal a CPNU (lock `cpnu-canal`).** Hay dos workers que consultan CPNU (`recoleccion` y `prioritaria`), pero todo lote que le pide algo a CPNU toma el lock compartido `cpnu-canal` mientras corre: nunca hay dos lotes hablando con CPNU, así que `CPNU_PAUSA_MS` y el enfriamiento de 15 min tras un 403/429 (`cpnu-limitado-hasta`, también compartido) valen para las dos colas. Un lote solo de portal no toma el canal. Prioridad:
+**Un solo canal a CPNU (lock `cpnu-canal`).** Hay dos workers que consultan CPNU (`recoleccion` y `prioritaria`), pero todo lote que le pide algo a CPNU toma el lock compartido `cpnu-canal` mientras corre: nunca hay dos lotes hablando con CPNU, así que `CPNU_PAUSA_MS` y el enfriamiento de 15 min tras un 403/429 (`cpnu-limitado-hasta`, también compartido) valen para las dos colas. Un lote solo de portal no toma el canal (los de la cola `portal` tampoco toman los puestos `recoleccion-worker-slot-{n}`). Prioridad:
 
 - Un lote prioritario que encuentra el canal ocupado **espera** a que se libere (hasta 90 s, sigue reservado) y, si no llega, vuelve en 5 s.
 - Un lote de `recoleccion` **no empieza**, y entre caso y caso **se detiene y cede el canal**, si hay un lote prioritario esperando: en `jobs`, cola `prioritaria`, disponible (ya pasó su `available_at`) desde hace menos de 10 min, o reservado (en curso o esperando el canal) desde hace menos de 10 min. Uno que todavía no está disponible no cuenta (el canal no queda ocioso). Los casos que le faltaban van en un lote nuevo, disponible en 30 s (con el mismo origen: el tope de 6 h no se reinicia). Así el prioritario espera a lo sumo lo que tarda el caso en curso.
@@ -207,7 +217,7 @@ procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >>
 
 **Lotes que fallan.** Si un `RecolectarLote` falla (excepción, timeout o reintentos agotados), `failed()` vuelve a encolar en **5 min**, en la misma cola, los casos que no alcanzó (cada caso terminado queda anotado). El caso que corría cuando falló va en un **lote propio**: si es él quien rompe, no frena a los demás, y al tope solo se abandona él. Pasadas **6 h** desde el despacho original, se abandonan como un seguimiento agotado (`warning` y revisión `error`/`omitido` por caso y fuente). Los lotes prioritarios son de **3 casos** (3 × CPNU + portal caben con holgura en 300 s). `DescargarEstadoDespacho` es único por juzgado y día (2 h): una corrida no lo encola de nuevo mientras el anterior siga en cola o en curso.
 
-**Contrapresión por radicado.** `ColasEstados::porRadicado` no vuelve a encolar un caso cuyo lote por radicado sigue pendiente o en curso: la clave del caso (`lote-pendiente:por-radicado:{caso}` en la caché) dura hasta que el lote lo hace (o falla y lo reencola; tope de seguridad 7 h). Se eligió la clave por caso y no una consulta a `jobs` porque el payload no permite buscar por caso de forma barata.
+**Contrapresión por radicado.** `ColasEstados::porRadicado` encola dos lotes por caso: CPNU (revisión ligera) en `recoleccion` y el portal en `portal`. No vuelve a encolar un caso cuyo lote sigue pendiente o en curso: la clave del caso (`lote-pendiente:por-radicado:{caso}` para CPNU, `lote-pendiente:portal:{caso}` para el portal, en la caché) dura hasta que el lote lo hace (o falla y lo reencola; tope de seguridad 7 h). Se eligió la clave por caso y no una consulta a `jobs` porque el payload no permite buscar por caso de forma barata.
 
 **Cola prioritaria.** Un caso que aparece en un estado leído se reconcilia (CPNU y portal) y luego se resuelven sus filas de estado sin confirmar de los últimos 10 días (`ResolverFilaEstado`: por_revisar → automática o automática media). Esa resolución corre tras cualquier consulta correcta de CPNU del caso, también en la confirmación continua: una fila cuyo prioritario se abandonó se resuelve en la siguiente confirmación. Si CPNU está caída, da 502 o está en enfriamiento, el lote prioritario deja un **seguimiento en la cola prioritaria** (con su propia clave, `recoleccion-seguimiento:prioritaria:{fuente}:{caso}`, independiente de los seguimientos normales); un caso que otra corrida tiene tomado vuelve a la cola prioritaria en 30 s.
 
@@ -216,7 +226,7 @@ La zona horaria del cron es irrelevante: Laravel guarda en UTC y muestra según 
 ### 8.1 Cola y recolector
 
 - Cada worker vive ~290 s (`--max-time=290`) y un lote de recolección (`RecolectarLote`) puede tardar hasta 300 s. `DB_QUEUE_RETRY_AFTER` debe ser **mayor que 300** (por defecto 360 en `config/queue.php`); si es menor, el siguiente worker toma otra vez el mismo trabajo mientras corre. El lote falla a la primera excepción o timeout (`maxExceptions=1`) y `failed()` reencola en 5 min los casos que no alcanzó (sección 8). Solo las esperas por puesto ocupado se reintentan con `release` (hasta 2 h).
-- Los lotes van a la cola `recoleccion` (`RECOLECCION_COLA`) o `prioritaria`, cada una con su worker.
+- Los lotes van a la cola `recoleccion` (`RECOLECCION_COLA`), `prioritaria` o `portal` (`PORTAL_COLA`), cada una con su worker.
 - `schedule:run` lanza cada minuto `procesalia:verificar-fuentes` (sondas a CPNU y al portal, 20 s por fuente sin reintentos) y `procesalia:despachar-novedades` (bandeja de salida). La programación del recolector (corridas de estados, confirmación continua, verificación de las 09:50, resumen diario) está en la sección 8.3 y corre **solo con `RECOLECCION_ACTIVA=true`**. No se borra nada automáticamente: revisiones, novedades e historial de cada caso se conservan completos (decisión del dueño 2026-11-25).
 - Interruptores: con `FUENTES_AVISOS_ACTIVOS=false` el monitor sigue abriendo y cerrando incidentes pero no envía ni marca avisos; con `RECOLECCION_ACTIVA=false` tampoco se encola la recolección completa al cerrar un incidente. Tras cambiarlos, `config:cache`.
 - Primera carga de un caso con mucho historial: por radicado y corrida se piden a lo sumo `RECOLECCION_MAX_DOCUMENTOS` (20) documentos de CPNU y `RECOLECCION_MAX_VISTAS` (20) vistas del portal; el resto se completa en las corridas siguientes.
@@ -246,9 +256,9 @@ Todo en hora de Bogotá y **solo con `RECOLECCION_ACTIVA=true`** (el resumen dia
 
 | Comando | Cuándo | Qué hace |
 |---|---|---|
-| `procesalia:corrida-estados` | hábiles: franjas de las 07, 08, 09, 12, 14, 15, 16, 17 y 19:00; sábados, domingos y festivos: 09:00 | encola un `DescargarEstadoDespacho` por juzgado (cola `estados`); los casos que aparecen van a `prioritaria`; los juzgados sin prefijo, sin formato, fallidos o con prefijo viejo, y los radicados sin despacho, van por radicado (`recoleccion`) |
+| `procesalia:corrida-estados` | hábiles: franjas de las 07, 08, 09, 12, 14, 15, 16, 17 y 19:00; sábados, domingos y festivos: 09:00 | encola un `DescargarEstadoDespacho` por juzgado (cola `estados`); los casos que aparecen van a `prioritaria`; los juzgados sin prefijo, sin formato, fallidos o con prefijo viejo, y los radicados sin despacho, van por radicado: CPNU ligera en `recoleccion` y el portal en `portal` |
 | `procesalia:verificar-barrido` | hábiles, 09:50 | verificación de la garantía (ventana 08:00-09:50, abajo) |
-| `procesalia:confirmar-casos` | todos los días, cada hora a los :30 (después del respaldo por radicado de la corrida de la hora en punto) | confirmación continua (abajo); en fines de semana y festivos es la verificación 1 a 1 de todos los casos |
+| `procesalia:confirmar-casos` | todos los días, cada hora a los :30 (después del respaldo por radicado de la corrida de la hora en punto) | confirmación continua (abajo): revisión ligera de CPNU; en fines de semana y festivos, además, el portal 1 a 1 de todos los casos en la cola `portal` |
 | `procesalia:resumen-diario` | cada 5 min (envía una vez por día) | resumen por correo a los superadministradores (abajo) |
 
 Ya no existen la recolección completa de cada hora (`RECOLECCION_CRON`) ni el barrido de todos los casos a las 08:00 (`procesalia:barrido-matutino`).
@@ -262,30 +272,36 @@ Ya no existen la recolección completa de cada hora (`RECOLECCION_CRON`) ni el b
 
 El resultado queda en la caché (`barrido-matutino:resultado`), se ve en `/plataforma/recolector` ("Verificación 08:00–09:50") y va en el resumen diario. Manual: `php artisan procesalia:verificar-barrido` (cuenta desde las 08:00 hasta la hora en que se corre). Solo cuenta los casos seguidos desde antes de las 08:00.
 
-**Confirmación continua (`procesalia:confirmar-casos`, cada hora).** Encola en `recoleccion` (CPNU y portal) los casos confirmados hace más tiempo:
+**Confirmación continua (`procesalia:confirmar-casos`, cada hora): revisión ligera de TODOS los casos cada día.** Decisión del dueño (2026-11-26): cada caso se revisa todos los días; revisar cada 2 días quedó descartado y `CONFIRMACION_CADA_DIAS` ya no existe. Encola en `recoleccion` lotes **solo de CPNU** con revisión ligera:
 
-- **Día hábil**: `ceil(casos_activos / (24 × CONFIRMACION_CADA_DIAS))` por hora, primero los que llevan más tiempo sin una consulta correcta de CPNU. Con `CONFIRMACION_CADA_DIAS=1` (por defecto) cada caso se confirma al menos una vez al día.
-- **Sábado, domingo o festivo**: verificación 1 a 1 de **todos** los casos, `ceil(casos_activos / 20)` por hora (repartida en unas 20 horas, a cualquier hora), primero el más viejo en cualquiera de las dos fuentes. La corrida de estados de las 09:00 corre además.
-- Un caso encolado no se vuelve a encolar mientras su lote siga pendiente o en curso (clave `lote-pendiente:confirmacion:{caso}`, que el lote suelta al hacerlo).
+- **Revisión ligera**: una sola petición a CPNU por radicado (`NumeroRadicacion`). Si `fechaUltimaActuacion`, los procesos (`idProceso`, ni nuevos ni quitados) y la marca de privado son los guardados, el caso queda revisado (revisión `sin_cambios`, `modo = ligera`) sin más peticiones. Si algo cambió, la reconciliación completa de siempre para ese radicado.
+- **Refresco semanal**: detalle, sujetos y **todas** las actuaciones (no solo hasta la última conocida: así aparecen los autos registrados tarde con fecha vieja), una vez por semana por instancia, repartido por id (día de Bogotá = id módulo 7; ~1/7 de las instancias cada día). Una instancia atrasada más de 8 días se refresca en su siguiente revisión.
+- Lo mismo vale para los lotes por radicado de las corridas de estados. La **prioritaria**, la carga inicial y `procesalia:recolectar` siguen con el camino completo.
+- **Día hábil**: `ceil(casos_activos / 24)` por hora, primero los que llevan más tiempo sin una consulta correcta de CPNU. El portal no va en la confirmación: lo cubren las corridas de estados y, para los casos sin cobertura de estados, los lotes por radicado de la cola `portal`.
+- **Sábado, domingo o festivo**: verificación 1 a 1 de **todos** los casos, `ceil(casos_activos / 20)` por hora: CPNU ligera en `recoleccion` y el portal aparte en `portal` (sin el canal de CPNU), cada uno primero el más viejo en su fuente. La corrida de estados de las 09:00 corre además.
+- Un caso encolado no se vuelve a encolar mientras su lote siga pendiente o en curso (clave `lote-pendiente:confirmacion:{caso}` o `lote-pendiente:portal:{caso}`, que el lote suelta al hacerlo).
 - El respaldo por radicado de las corridas de estados siempre va antes: se encola a la hora en punto y la confirmación a la media hora, y la confirmación descuenta su uso del canal.
 
-**`CONFIRMACION_CADA_DIAS` (decisión pendiente del dueño: 1 o 2).** Es el plazo objetivo, en días hábiles, entre dos confirmaciones de CPNU de cada caso. Con 2 se necesita la mitad de capacidad. Los autos nuevos **se siguen detectando el mismo día** por los estados de cada juzgado (y su caso va a la cola prioritaria), así que 2 solo afecta a lo que los estados no cubren (p. ej. actuaciones de CPNU que no se notifican por estado). Los casos sin juzgado utilizable siguen yendo por radicado en cada corrida de estados. Los sábados, domingos y festivos no se aplica: la verificación 1 a 1 es de todos los casos.
+**Ritmo adaptativo de CPNU (`RitmoCpnu`).** La pausa entre peticiones a CPNU (de cualquier worker: el estado está en la caché, claves `cpnu-ritmo` y `cpnu-ritmo:peticion`) empieza en `CPNU_PAUSA_MS`; por cada `CPNU_RITMO_HORAS` (2) seguidas sin 403/429 baja un 10 %, hasta `CPNU_PAUSA_MIN_MS` (1500; nunca mayor que `CPNU_PAUSA_MS`). Con un 403/429 sube de inmediato a `max(actual × 2, CPNU_PAUSA_MS)` (tope 60 s) y además aplica el enfriamiento de 15 min; el descenso vuelve a contar desde ahí. Con 5000 ms de partida, el piso de 1500 ms se alcanza en ~24 h sin límites. Cambiar `CPNU_PAUSA_MS` (y `config:cache`) reinicia el ritmo en el nuevo valor. La pausa se aplica entre peticiones de casos distintos (antes, la primera petición de cada caso no esperaba).
 
 **Capacidad (un solo canal a CPNU).**
 
 ```
-t_caso    = promedio de duracion_ms (CPNU) + promedio (portal) de las revisiones correctas de las últimas 24 h
-            (con menos de 20 revisiones de CPNU: CONFIRMACION_SEGUNDOS_POR_CASO, 20 s por defecto)
+t_caso    = promedio de duracion_ms de las revisiones LIGERAS correctas de CPNU de las últimas 24 h
+            (incluye las que pasaron al camino completo y los refrescos semanales;
+             con menos de 20: CONFIRMACION_SEGUNDOS_POR_CASO, 6 s por defecto)
 usado     = segundos que la prioritaria, lo por radicado y los seguimientos tuvieron el canal la hora anterior
 capacidad = floor(max(0, 3600 × 0,9 − usado) / t_caso)    casos por hora (10 % de margen por reinicios de workers)
-necesarios = ceil(casos_activos / (24 × CONFIRMACION_CADA_DIAS))    (20 en fines de semana y festivos)
+necesarios = ceil(casos_activos / 24)    (20 en fines de semana y festivos)
 atraso    = casos de lotes de confirmación aún en cola (lotes × RECOLECCION_LOTE)
 encolados = max(0, min(necesarios, max(1, capacidad) − atraso))
+
+capacidad estimada del ritmo = 86400 × 0,9 / ((pausa actual + latencia media de CPNU) / 1000)   casos por día
 ```
 
-Con `CPNU_PAUSA_MS=5000` un caso toma unos 20 s (3 peticiones a CPNU × ~5,5 s + portal ~1,5 s; más en la primera carga): capacidad ≈ **162 casos por hora** sin uso de los demás lotes (menos en las horas de las corridas de estados) **≈ 3 500-3 900 por día**. Hoy (≈170 casos) se necesitan 8 por hora. Con 7 000 casos se necesitan 292 por hora: no alcanza con `CONFIRMACION_CADA_DIAS=1`; con 2, 146 por hora, al límite.
+Una revisión ligera es una petición: con 5000 ms de pausa y ~1 s de latencia, ~6 s por caso ≈ **540 casos por hora ≈ 12 960 por día**; con la pausa en el piso (1500 ms), ~2,5 s ≈ **31 000 por día**. 7 000-10 000 casos activos (292-417 por hora) caben aun con la pausa de partida, si los lotes por radicado y la prioritaria no se comen el canal.
 
-**Cómo leer los avisos.** Si `necesarios > capacidad`, cada hora queda en el log un **`warning`** "Confirmación continua: los casos no caben en la capacidad por hora…" con `casos`, `necesarios_por_hora`, `capacidad_por_hora`, `deficit_por_hora`, `segundos_por_caso` y `usado_otros_s`; el mayor déficit del día va en el resumen diario. Si quedan lotes de confirmación de horas anteriores en la cola, otro `warning` "…con atraso…" con `casos_en_cola`: los workers no dan abasto (revise que `procesalia-recoleccion` corra y los trabajos fallidos). Se encola igual la capacidad (nunca se omite en silencio), pero no todos los casos se confirman ese día; los más viejos van primero, así que ninguno queda atrás indefinidamente. `/plataforma/recolector` muestra el último lote ("X de Y casos por hora") y "Capacidad insuficiente: faltan N casos por hora". Antes de crecer por encima de ~3 500 casos activos, el dueño debe decidir cómo aumentar la capacidad (p. ej. medir y bajar `t_caso`, acordar con la Rama un ritmo mayor, o un segundo canal): un segundo worker de CPNU no la aumenta, porque el canal es uno.
+**Cómo leer los avisos.** Si `necesarios > capacidad`, cada hora queda en el log un **`warning`** "Confirmación continua: los casos no caben en la capacidad por hora…" con `casos`, `necesarios_por_hora`, `capacidad_por_hora`, `deficit_por_hora`, `segundos_por_caso` y `usado_otros_s`; el mayor déficit del día va en el resumen diario. Si quedan lotes de confirmación de horas anteriores en la cola, otro `warning` "…con atraso…" con `casos_en_cola`: los workers no dan abasto (revise que `procesalia-recoleccion` corra y los trabajos fallidos). Se encola igual la capacidad (nunca se omite en silencio); los más viejos van primero, así que ninguno queda atrás indefinidamente. `/plataforma/recolector` muestra el último lote, la pausa actual, la capacidad estimada y los **casos revisados en las últimas 24 h** (meta: 100 %) con el déficit; el resumen diario, lo mismo. Si el déficit persiste: revise los 403/429 en el log (la pausa sube y tarda en bajar), el tiempo del canal usado por los lotes por radicado y la prioritaria, y si hace falta baje `CPNU_PAUSA_MIN_MS` con cuidado.
 
 **Lotes de seguimiento (desde 2026-11-26).** El 2026-11-25 un lote con CPNU caída o en enfriamiento se consumía sin consultarla (151 de 167 casos quedaron sin datos de CPNU). Ahora:
 
@@ -296,16 +312,16 @@ Con `CPNU_PAUSA_MS=5000` un caso toma unos 20 s (3 peticiones a CPNU × ~5,5 s +
 - Los seguimientos se distinguen en `jobs` por el `displayName` `RecolectarLote:seguimiento:{fuente}`; **no** cuentan como "lotes pendientes" (`procesalia:recolectar` manual, recolección completa tras un incidente). Los seguimientos de un lote prioritario van a la cola `prioritaria` (sección 8).
 - Siguen valiendo el lock por caso y los puestos `recoleccion-worker-slot-{n}`.
 
-**Resumen diario por correo (nunca en silencio).** `procesalia:resumen-diario` envía a los **superadministradores** un correo por día, solo con conteos: casos cubiertos o no en la ventana 08:00-09:50 (por estado y por radicado), juzgados con estado leído / sin estado / sin formato / sin prefijo / fallidos / sin consultar, el mayor déficit de capacidad del día y los trabajos fallidos desde el resumen anterior (colas `recoleccion`, `prioritaria` y `estados`). Cada problema trae una línea "Qué hacer"; el asunto dice "(requiere atención)" si hay alguno. El resumen de un día está listo a las 10:00 y sale en la primera ventana del horario de comunicaciones (días hábiles 07:00-19:00): el de un día hábil, ese día; el de un sábado, domingo o festivo, el siguiente día hábil a las 07:00. Una vez por día: el día se marca después de encolar el correo (si falla, se reintenta a los 5 min). Solo con `FUENTES_AVISOS_ACTIVOS=true` (apagado no se marca: sale al encenderlo).
+**Resumen diario por correo (nunca en silencio).** `procesalia:resumen-diario` envía a los **superadministradores** un correo por día, solo con conteos: casos cubiertos o no en la ventana 08:00-09:50 (por estado y por radicado), juzgados con estado leído / sin estado / sin formato / sin prefijo / fallidos / sin consultar, el mayor déficit de capacidad del día, los **casos revisados en CPNU en las últimas 24 h** (de los activos; si faltan, es un problema con "Qué hacer"), la pausa actual de CPNU y la capacidad estimada del ritmo, y los trabajos fallidos desde el resumen anterior (colas `recoleccion`, `prioritaria`, `estados`, `carga_inicial` y `portal`). Cada problema trae una línea "Qué hacer"; el asunto dice "(requiere atención)" si hay alguno. El resumen de un día está listo a las 10:00 y sale en la primera ventana del horario de comunicaciones (días hábiles 07:00-19:00): el de un día hábil, ese día; el de un sábado, domingo o festivo, el siguiente día hábil a las 07:00. Una vez por día: el día se marca después de encolar el correo (si falla, se reintenta a los 5 min). Solo con `FUENTES_AVISOS_ACTIVOS=true` (apagado no se marca: sale al encenderlo).
 
 **Cómo leer `/plataforma/recolector` (superadmin; nunca radicados, partes, organizaciones ni payloads).** De arriba abajo:
 
 - **Fuentes**: disponible o caída desde cuándo, fallos y éxitos seguidos.
 - **Novedades** pendientes y agotadas (agotadas > 0: revise el log `critical`).
-- **Colas** (`default`, `recoleccion`, `estados`, `prioritaria`): pendientes (incluye en curso y aún no disponibles), en curso, la **espera del más antiguo** disponible sin tomar y los **fallidos de las últimas 24 h**. Una espera de minutos que crece en una cola indica que su worker no corre (revise su cron con `flock`, sección 8); fallidos en `estados` o `prioritaria`, el log. **Canal de CPNU**: libre u "ocupado desde HH:MM (duración)"; ocupado más de ~6 min seguidos indica un lote atascado (el lock vence solo a los 330 s del timeout). Arriba sigue "Lotes de recolección en cola" (sin los seguimientos aún no disponibles).
+- **Colas** (`default`, `recoleccion`, `estados`, `prioritaria`, `portal`): pendientes (incluye en curso y aún no disponibles), en curso, la **espera del más antiguo** disponible sin tomar y los **fallidos de las últimas 24 h**. Una espera de minutos que crece en una cola indica que su worker no corre (revise su cron con `flock`, sección 8); fallidos en `estados` o `prioritaria`, el log. **Canal de CPNU**: libre u "ocupado desde HH:MM (duración)"; ocupado más de ~6 min seguidos indica un lote atascado (el lock vence solo a los 330 s del timeout). Arriba sigue "Lotes de recolección en cola" (sin los seguimientos aún no disponibles).
 - **Última corrida de estados** y tabla **Corridas de hoy** (una fila por corrida, hora de Bogotá): juzgados consultados; estados encontrados / leídos / incompletos; filas de radicados seguidos; casos a la cola prioritaria; juzgados sin formato, sin prefijo y con prefijo vencido; casos por radicado; juzgados con falla. Con la corrida en cola, los conteos de cada juzgado se suman a medida que terminan sus trabajos (recargue). Se guardan en la caché (`corridas-estados:ultima`, `corridas-estados:dia:{fecha}`, 48 h; sin tabla nueva). Leídos < encontrados o incompletos > 0: hay filas que pueden quedar por revisar; fallas > 0: el portal o la descarga fallaron y esos casos fueron por radicado.
 - **Por revisar**: cuántas filas de `caso_publicacion` y de `estado_filas` siguen `por_revisar` y la edad de la más antigua. Es el indicador de "nada pendiente": debe tender a 0. Si alguna tiene más de 24 h la tarjeta se pone **ámbar** ("Hay N filas sin resolver hace más de 24 h; revisa…"): revise esas publicaciones en la ficha de cada caso y, si se repite en un juzgado, su estado en el directorio.
-- **Capacidad de confirmación** (día hábil, el mismo cálculo de la sección de capacidad, en vivo): casos activos, `CONFIRMACION_CADA_DIAS`, necesarios por día (`casos / CONFIRMACION_CADA_DIAS`), capacidad estimada por día (capacidad por hora × 24) con los segundos por caso, y el **déficit por día** (rojo si > 0: decisión del dueño, abajo).
+- **Capacidad de confirmación** (día hábil, el mismo cálculo de la sección de capacidad, en vivo): casos activos, meta (todos los casos cada día), necesarios por día (= casos activos), capacidad estimada por día (capacidad por hora × 24) con los segundos por caso de la revisión ligera, el **déficit por día** (rojo si > 0), la **pausa actual de CPNU** y la latencia media, la **capacidad estimada del ritmo** (86400 × 0,9 / (pausa + latencia)) y los **casos revisados en las últimas 24 h** con su % y déficit (ámbar si falta alguno).
 - **Verificación 08:00–09:50**, **confirmación continua** (último lote), **lotes de seguimiento** por fuente y **trabajos de recolección fallidos** (cola `recoleccion`, total y último), como antes.
 - **Directorio de juzgados (con casos seguidos)**: cuántos con prefijo al día, con prefijos alternos, sin prefijo, sin formato (vigente) y con prefijo vencido (sin estado leído en 3 días hábiles, o nunca), y la tabla paginada **Juzgados por atender** con nombre (dato público), estado, fecha del último estado y último intento. Nunca muestra radicados ni cuántos casos tiene cada juzgado. Sin prefijo: hasta que el directorio lo aprenda de una publicación (o se cargue a mano con `origen = manual`), sus casos van por radicado en cada corrida. Sin formato: su PDF no es de Justicia XXI; se reintenta y vence a los 7 días. Prefijo vencido: revise en el portal si el juzgado cambió el título de sus estados.
 - **Revisiones** de las últimas 24 h e **historial de caídas**.
