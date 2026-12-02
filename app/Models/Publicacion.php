@@ -86,15 +86,20 @@ class Publicacion extends Model
     }
 
     /**
-     * Purga diaria: borra el texto de los estados leídos hace más de ESTADO_TEXTO_DIAS días (si un
-     * caso nuevo lo necesita después, se descarga otra vez). Devuelve cuántos se purgaron.
+     * Purga diaria (decisión del dueño, Task 11): el texto se conserva mientras el caso siga abierto,
+     * es decir, mientras algún caso_publicacion lo ligue a un caso con un seguimiento activo
+     * (activo_hasta null o desde hoy, fecha de Bogotá). Se borra el de las publicaciones sin ningún
+     * vínculo así (si un caso lo necesita después, se descarga otra vez). Devuelve cuántos se purgaron.
      */
     public static function purgarTextosViejos(): int
     {
-        $dias = max(1, (int) config('fuentes.estados.texto_dias', 120));
+        $hoy = now((string) config('app.display_timezone', 'America/Bogota'))->toDateString();
 
         return self::query()->whereNotNull('estado_texto')
-            ->where(fn ($q) => $q->where('estado_leido_at', '<', now()->subDays($dias))->orWhereNull('estado_leido_at'))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('caso_publicacion')
+                ->join('seguimientos', 'seguimientos.caso_id', '=', 'caso_publicacion.caso_id')
+                ->whereColumn('caso_publicacion.publicacion_id', 'publicaciones.id')
+                ->where(fn ($a) => $a->whereNull('seguimientos.activo_hasta')->orWhereDate('seguimientos.activo_hasta', '>=', $hoy)))
             ->toBase()->update(['estado_texto' => null]);
     }
 

@@ -456,16 +456,48 @@ class CargaInicialCasoTest extends TestCase
 
     // ------------------------------------------------------------------ retención del texto
 
-    public function test_la_purga_borra_el_texto_de_estados_viejos(): void
+    /** Estado leído hace 200 días con texto guardado, ligado a los casos de $radicados (activo => seguimiento activo). */
+    private function estadoConTexto(int $id, array $radicados): Publicacion
     {
-        config(['fuentes.estados.texto_dias' => 120]);
-        $viejo = Publicacion::create(['portal_file_entry_id' => 9301, 'titulo' => 'a', 'tipo' => 'estado', 'estado_leido_at' => now()->subDays(121), 'estado_texto' => Publicacion::comprimirTexto('texto viejo')]);
-        $nuevo = Publicacion::create(['portal_file_entry_id' => 9302, 'titulo' => 'b', 'tipo' => 'estado', 'estado_leido_at' => now()->subDays(119), 'estado_texto' => Publicacion::comprimirTexto('texto nuevo')]);
+        $pub = Publicacion::create(['portal_file_entry_id' => $id, 'titulo' => "e{$id}", 'tipo' => 'estado', 'estado_leido_at' => now()->subDays(200), 'estado_texto' => Publicacion::comprimirTexto("texto {$id}")]);
+        foreach ($radicados as $rad => $activo) {
+            $seg = $this->seguir($this->org, $this->admin, $rad);
+            if (! $activo) {
+                DB::table('seguimientos')->where('id', $seg->id)->update(['activo_hasta' => now('America/Bogota')->subDay()->toDateString()]);
+            }
+            DB::table('caso_publicacion')->insert(['publicacion_id' => $pub->id, 'caso_id' => $seg->caso_id, 'asignacion' => 'automatica', 'created_at' => now(), 'updated_at' => now()]);
+        }
+
+        return $pub;
+    }
+
+    public function test_la_purga_conserva_el_texto_de_un_caso_activo_aunque_tenga_mas_de_120_dias(): void
+    {
+        $pub = $this->estadoConTexto(9301, ['05001310300120240000100' => true]);
 
         $this->artisan('procesalia:purgar-textos-estado')->assertSuccessful();
 
-        $this->assertNull($viejo->refresh()->textoEstado());
-        $this->assertSame('texto nuevo', $nuevo->refresh()->textoEstado());
+        $this->assertSame('texto 9301', $pub->refresh()->textoEstado());
+    }
+
+    public function test_la_purga_borra_el_texto_cuyo_unico_caso_ya_no_se_sigue(): void
+    {
+        $pub = $this->estadoConTexto(9302, ['05001310300120240000200' => false]);
+        $suelto = Publicacion::create(['portal_file_entry_id' => 9303, 'titulo' => 's', 'tipo' => 'estado', 'estado_leido_at' => now(), 'estado_texto' => Publicacion::comprimirTexto('sin casos')]);
+
+        $this->artisan('procesalia:purgar-textos-estado')->assertSuccessful();
+
+        $this->assertNull($pub->refresh()->textoEstado());
+        $this->assertNull($suelto->refresh()->textoEstado()); // sin ningún caso ligado
+    }
+
+    public function test_la_purga_conserva_el_texto_compartido_por_un_caso_activo_y_uno_inactivo(): void
+    {
+        $pub = $this->estadoConTexto(9304, ['05001310300120240000300' => false, '05001310300120240000400' => true]);
+
+        $this->artisan('procesalia:purgar-textos-estado')->assertSuccessful();
+
+        $this->assertSame('texto 9304', $pub->refresh()->textoEstado());
     }
 
     public function test_sin_guardar_texto_cada_caso_nuevo_vuelve_a_descargar(): void

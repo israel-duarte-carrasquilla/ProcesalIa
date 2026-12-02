@@ -70,8 +70,8 @@ Schedule::command('procesalia:generar-prefijos', ['--hasta='.config('fuentes.cat
 // Carga inicial (Plan 2c, Task 10): retoma el turno cada 5 min (el turno mira CARGA_INICIAL_ACTIVA,
 // RECOLECCION_ACTIVA salvo registros manuales, y la pausa de 07:00-10:00 de Bogotá).
 Schedule::command('procesalia:carga-inicial')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
-// Texto guardado de los estados (Plan 2c, Task 10): se purga a los ESTADO_TEXTO_DIAS días, cada día a las
-// 04:00 de Bogotá. Mantenimiento: no depende de RECOLECCION_ACTIVA.
+// Texto guardado de los estados (Plan 2c, Task 10): cada día a las 04:00 de Bogotá se purga el de los estados
+// sin ningún caso con seguimiento activo. Mantenimiento: no depende de RECOLECCION_ACTIVA.
 Schedule::command('procesalia:purgar-textos-estado')->everyMinute()
     ->when(fn () => FranjaProgramada::abrir('purgar-textos-estado', [4]))
     ->onFailure(fn () => FranjaProgramada::liberar('purgar-textos-estado'))

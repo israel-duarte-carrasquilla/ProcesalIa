@@ -78,12 +78,12 @@ return [
     // Corrida de estados por juzgado (Plan 2c): cola propia de DescargarEstadoDespacho, para no
     // esperar detrás de los lotes de recolección (worker procesalia-estados, docs/runbook.md §8).
     // Texto de los estados leídos (publicaciones.estado_texto, comprimido): para sacar las filas de un
-    // caso nuevo sin volver a descargar el PDF. Se purga a los texto_dias días (procesalia:purgar-textos-estado);
-    // ESTADO_TEXTO_GUARDAR=false no lo guarda (la carga inicial descarga otra vez). Pendiente de aprobación del dueño.
+    // caso nuevo sin volver a descargar el PDF. Se conserva mientras esté ligado a un caso con seguimiento
+    // activo (decisión del dueño); procesalia:purgar-textos-estado (04:00) borra el resto.
+    // ESTADO_TEXTO_GUARDAR=false no lo guarda (la carga inicial descarga otra vez).
     'estados' => [
         'cola' => env('ESTADOS_COLA', 'estados'),
         'texto_guardar' => (bool) env('ESTADO_TEXTO_GUARDAR', true),
-        'texto_dias' => (int) env('ESTADO_TEXTO_DIAS', 120),
     ],
 
     // Carga inicial de un caso nuevo (Plan 2c, Task 10; docs/runbook.md §8.6): historial completo de CPNU
