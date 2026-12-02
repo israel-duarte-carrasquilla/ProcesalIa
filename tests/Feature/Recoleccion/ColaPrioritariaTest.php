@@ -501,13 +501,13 @@ class ColaPrioritariaTest extends TestCase
                 parent::__construct($d);
             }
 
-            public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false): ResultadoRecoleccion
+            public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false, bool $forzarActuaciones = false): ResultadoRecoleccion
             {
                 if ((int) $caso->id === $this->malo) {
                     throw new \RuntimeException('caso que rompe');
                 }
 
-                return parent::recolectar($caso, $cpnu, $portal, $fuentes, $ligera);
+                return parent::recolectar($caso, $cpnu, $portal, $fuentes, $ligera, $forzarActuaciones);
             }
         });
 

@@ -235,7 +235,7 @@ class PlanificadorRecoleccion
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
             $lote?->enCurso($id);
-            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false);
+            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false, $prioritaria);
             if ($r === null) {
                 $out['saltados']++;
                 if ($prioritaria) {
@@ -423,15 +423,16 @@ class PlanificadorRecoleccion
      *
      * @param  list<string>  $fuentes
      * @param  bool  $ligera  revisión ligera de CPNU (Task 11)
+     * @param  bool  $prioritaria  caso que apareció en un estado: actuaciones nuevas siempre
      */
-    public function recolectarCaso(Caso $caso, array $fuentes, bool $ligera = false): ?ResultadoRecoleccion
+    public function recolectarCaso(Caso $caso, array $fuentes, bool $ligera = false, bool $prioritaria = false): ?ResultadoRecoleccion
     {
         $lock = Cache::lock("recolectar-caso:{$caso->id}", self::LOCK_SEGUNDOS);
         if (! $lock->get()) {
             return null;
         }
         try {
-            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes, $ligera);
+            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes, $ligera, $prioritaria);
         } finally {
             $lock->release();
         }

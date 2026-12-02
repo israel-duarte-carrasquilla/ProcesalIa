@@ -58,11 +58,15 @@ final class ReconciliadorCpnu
      * Un radicado: búsqueda, plan por proceso (ConsultaCpnu) y escritura en una transacción.
      *
      * $ligera (revisión diaria, Task 11): tras la búsqueda (la única petición), si los procesos, su
-     * fechaUltimaActuacion y la marca de privado son los guardados (sinCambios()) y a ninguna
-     * instancia le toca el refresco semanal, no se pide nada más. Si algo cambió, sigue el camino
-     * completo de siempre; a las instancias con refresco semanal pendiente, el plan completo.
+     * fechaUltimaActuacion y la marca de privado son los guardados (sinCambios()), no se pide nada
+     * más (y ultima_revision_at queda al día), salvo a las instancias con refresco semanal pendiente
+     * (plan completo) o con actuación de los últimos 3 días (solo actuaciones incrementales). Si algo
+     * cambió, sigue el camino completo de siempre (refresco semanal incluido).
+     *
+     * $forzarActuaciones (prioritaria): pide las actuaciones nuevas aunque la fecha no cambie y la
+     * revisión ligera haya dejado ultima_revision_at al día (el caso apareció en un estado).
      */
-    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $ligera = false): void
+    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $ligera = false, bool $forzarActuaciones = false): void
     {
         try {
             $procesos = $cpnu->buscarPorRadicado($radicado);
@@ -91,16 +95,30 @@ final class ReconciliadorCpnu
 
         /** @var array<string, true> $refrescar idProceso con refresco semanal pendiente */
         $refrescar = [];
+        /** @var array<string, true> $soloActuaciones idProceso con actuación reciente: actuaciones incrementales */
+        $soloActuaciones = [];
         if ($ligera) {
-            Instancia::whereIn('cpnu_id_proceso', array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos))
-                ->where('es_privado', false)->get()
-                ->each(function (Instancia $i) use (&$refrescar) {
-                    if (RefrescoSemanal::toca($i)) {
-                        $refrescar[(string) $i->cpnu_id_proceso] = true;
-                    }
-                });
-            if ($refrescar === [] && $this->sinCambios($caso, $radicado, $procesos)) {
-                return;
+            $guardadas = Instancia::whereIn('cpnu_id_proceso', array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos))
+                ->where('es_privado', false)->get();
+            foreach ($guardadas as $i) {
+                if (RefrescoSemanal::toca($i)) {
+                    $refrescar[(string) $i->cpnu_id_proceso] = true;
+                } elseif (ConsultaCpnu::actuacionReciente($i)) {
+                    $soloActuaciones[(string) $i->cpnu_id_proceso] = true;
+                }
+            }
+            if ($this->sinCambios($caso, $radicado, $procesos)) {
+                // Fecha confirmada sin cambios: cuenta como revisión de las actuaciones (un cambio
+                // posterior no vuelve a pedir todo por la regla de 24 h).
+                Instancia::whereKey($guardadas->modelKeys())->update(['ultima_revision_at' => now()]);
+                // Solo los procesos con refresco semanal o con actuación de los últimos días (un segundo
+                // auto con la misma fecha no cambia fechaUltimaActuacion).
+                $procesos = array_values(array_filter($procesos, fn (ProcesoCpnu $p) => isset($refrescar[(string) $p->idProceso]) || isset($soloActuaciones[(string) $p->idProceso])));
+                if ($procesos === []) {
+                    return;
+                }
+            } else {
+                $soloActuaciones = [];
             }
         }
 
@@ -108,7 +126,7 @@ final class ReconciliadorCpnu
         $planes = [];
         foreach ($procesos as $p) {
             try {
-                $planes[] = $this->consulta->planProceso($p, $cpnu, $r, isset($refrescar[(string) $p->idProceso]));
+                $planes[] = $this->consulta->planProceso($p, $cpnu, $r, isset($refrescar[(string) $p->idProceso]), isset($soloActuaciones[(string) $p->idProceso]), $forzarActuaciones);
             } catch (ErrorFuente $e) {
                 if ($e->tipo === ErrorFuente::LIMITADO) {
                     // Se guarda lo ya consultado y no se le pide nada más a CPNU.

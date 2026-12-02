@@ -18,6 +18,9 @@ use App\Models\Instancia;
  */
 final class ConsultaCpnu
 {
+    /** Días hacia atrás de una última actuación "reciente" (actuacionReciente()). */
+    public const DIAS_RECIENTES = 3;
+
     /** Consultas de documentos de CPNU que aún se pueden hacer para el radicado en curso. */
     private int $cupoDocumentos = 0;
 
@@ -45,7 +48,7 @@ final class ConsultaCpnu
      *
      * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, privado: bool, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, diferidos: array<int, true>, reintentos: array<int, ?array>, urls: array<int, string>}
      */
-    public function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $completo = false): array
+    public function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $completo = false, bool $soloActuaciones = false, bool $forzarActuaciones = false): array
     {
         $instancia = Instancia::where('cpnu_id_proceso', (string) $p->idProceso)->first();
         $plan = [
@@ -57,6 +60,13 @@ final class ConsultaCpnu
 
         // Privado: CPNU niega Detalle, Sujetos, Actuaciones y Documentos (404). No se piden.
         if ($p->esPrivado) {
+            return $plan;
+        }
+
+        if ($soloActuaciones && $instancia !== null && ! $completo) {
+            // Revisión ligera con actuación reciente: solo las actuaciones nuevas, sin detalle ni sujetos.
+            $this->pedirActuaciones($plan, $instancia, $cpnu, $r);
+
             return $plan;
         }
 
@@ -90,7 +100,9 @@ final class ConsultaCpnu
         }
 
         $pedirActuaciones = $completo
+            || $forzarActuaciones
             || $instancia === null
+            || self::actuacionReciente($instancia)
             || $instancia->ultima_actuacion_fecha?->format('Y-m-d') !== $p->fechaUltimaActuacion
             || $instancia->ultima_revision_at === null
             || $instancia->ultima_revision_at->lt(now()->subHours(24));
@@ -104,6 +116,18 @@ final class ConsultaCpnu
         }
 
         return $plan;
+    }
+
+    /**
+     * ¿La última actuación guardada es de los últimos DIAS_RECIENTES días (Bogotá)? Entonces se piden
+     * las actuaciones nuevas aunque fechaUltimaActuacion no cambie: un segundo auto registrado después
+     * con la misma fecha no la cambia.
+     */
+    public static function actuacionReciente(Instancia $instancia): bool
+    {
+        $f = $instancia->ultima_actuacion_fecha?->format('Y-m-d');
+
+        return $f !== null && $f >= now((string) config('app.display_timezone', 'America/Bogota'))->subDays(self::DIAS_RECIENTES)->toDateString();
     }
 
     private function pedirActuaciones(array &$plan, ?Instancia $instancia, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void

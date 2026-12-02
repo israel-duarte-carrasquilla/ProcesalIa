@@ -19,8 +19,10 @@ use App\Recoleccion\ReconciliadorCaso;
 use App\Recoleccion\RefrescoSemanal;
 use App\Recoleccion\ResultadoRecoleccion;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Tests\Concerns\CreaEscenarios;
 use Tests\TestCase;
 
@@ -214,7 +216,7 @@ class RevisionLigeraTest extends TestCase
         $prioritario = RecolectarLote::prioritaria([$caso->id]);
         $this->assertFalse($prioritario->ligera);
         $prioritario->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
-        // Completa: detalle y actuaciones de más de 24 h se piden como siempre.
+        // Completa: detalle de más de 24 h y, aunque la ligera dejó ultima_revision_at al día, las actuaciones nuevas.
         $this->assertContains('detalle:1', $this->cpnu->llamadas);
         $this->assertContains('actuaciones:1', $this->cpnu->llamadas);
         $this->assertNull($this->ultimaCpnu($caso)->modo);
@@ -225,5 +227,99 @@ class RevisionLigeraTest extends TestCase
         $lote = (new RecolectarLote([1, 2], ['cpnu']))->para(RecolectarLote::POR_RADICADO);
         $this->assertTrue($lote->ligera);
         $this->assertTrue($lote->copia([2], 30)->ligera);
+    }
+
+    // ------------------------------------------------------------------ revisión (fix I1, M2, M6)
+
+    public function test_con_fecha_reciente_tambien_pide_las_actuaciones_nuevas_aunque_la_fecha_no_cambie(): void
+    {
+        $caso = $this->casoCargado();
+        // Última actuación de anteayer (dentro de 3 días): un segundo auto con la misma fecha no cambia fechaUltimaActuacion.
+        Instancia::query()->update(['ultima_actuacion_fecha' => '2026-11-30']);
+        $this->cpnu->procesos[self::R00] = [CpnuFalso::nuevoProceso(1, self::R00, '2026-11-30')];
+        $this->cpnu->actuaciones[1][] = CpnuFalso::nuevaActuacion(13, 'Auto requiere', '2026-11-30', '2026-12-01');
+
+        $this->ligera($caso);
+
+        $this->assertSame(['buscar:'.self::R00, 'actuaciones:1'], $this->cpnu->llamadas); // sin detalle ni sujetos
+        $this->assertSame([[1, 11]], $this->cpnu->actuacionesDesde); // incremental
+        $this->assertTrue(Actuacion::where('cpnu_id_reg_actuacion', 13)->exists());
+        $this->assertSame('ok', $this->ultimaCpnu($caso)->resultado);
+    }
+
+    public function test_con_fecha_de_hace_mas_de_3_dias_basta_la_busqueda(): void
+    {
+        $caso = $this->casoCargado();
+        Instancia::query()->update(['ultima_actuacion_fecha' => '2026-11-28']);
+        $this->cpnu->procesos[self::R00] = [CpnuFalso::nuevoProceso(1, self::R00, '2026-11-28')];
+
+        $this->ligera($caso);
+
+        $this->assertSame(['buscar:'.self::R00], $this->cpnu->llamadas);
+    }
+
+    public function test_la_revision_ligera_sin_cambios_actualiza_ultima_revision_at(): void
+    {
+        $caso = $this->casoCargado();
+
+        $this->ligera($caso);
+
+        $this->assertTrue(Instancia::sole()->ultima_revision_at->equalTo(now()));
+    }
+
+    public function test_privado_por_detalle_negado_hace_poco_cuenta_como_sin_cambios_y_el_viejo_reintenta(): void
+    {
+        $caso = $this->casoCargado();
+        Instancia::query()->update(['es_privado' => true, 'detalle_revisado_at' => now()->subHour()]);
+
+        $this->ligera($caso);
+        $this->assertSame(['buscar:'.self::R00], $this->cpnu->llamadas);
+
+        $this->cpnu->llamadas = [];
+        Instancia::query()->update(['detalle_revisado_at' => now()->subHours(25)]);
+        $this->ligera($caso);
+        $this->assertContains('detalle:1', $this->cpnu->llamadas);
+    }
+
+    public function test_sin_fecha_de_ultima_actuacion_en_cpnu_ni_guardada_basta_la_busqueda(): void
+    {
+        $caso = $this->casoCargado();
+        Instancia::query()->update(['ultima_actuacion_fecha' => null]);
+        $this->cpnu->procesos[self::R00] = [CpnuFalso::nuevoProceso(1, self::R00, null)];
+
+        $this->ligera($caso);
+        $this->assertSame(['buscar:'.self::R00], $this->cpnu->llamadas);
+
+        // CPNU ahora trae fecha: cambió.
+        $this->cpnu->llamadas = [];
+        $this->cpnu->procesos[self::R00] = [CpnuFalso::nuevoProceso(1, self::R00, '2026-05-16')];
+        $this->ligera($caso);
+        $this->assertContains('actuaciones:1', $this->cpnu->llamadas);
+    }
+
+    public function test_con_la_busqueda_paginada_solo_pide_las_paginas_de_la_busqueda(): void
+    {
+        $caso = $this->casoCargado();
+        $this->cpnu->procesos[self::R00][] = CpnuFalso::nuevoProceso(2, self::R00, '2026-05-16');
+        $this->cpnu->detalles[2] = CpnuFalso::nuevoDetalle(2, self::R00, '050012203000', 'TRIBUNAL SUPERIOR DE MEDELLIN SALA CIVIL');
+        app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $this->portal, ['cpnu']);
+        Instancia::query()->update(['refresco_completo_at' => now()->subDays(2)]);
+        $this->assertFalse(Instancia::all()->contains(fn (Instancia $i) => RefrescoSemanal::toca($i)));
+
+        config(['fuentes.cpnu.pausa_ms' => 0, 'fuentes.cpnu.reintento_ms' => 0]);
+        $proceso = fn (int $id) => ['idProceso' => $id, 'idConexion' => $id + 1000, 'llaveProceso' => self::R00, 'fechaProceso' => '2024-01-10T00:00:00',
+            'fechaUltimaActuacion' => '2026-05-16T00:00:00', 'despacho' => 'JUZGADO 001 CIVIL DEL CIRCUITO DE MEDELLIN', 'departamento' => 'ANTIOQUIA',
+            'sujetosProcesales' => 'Demandante: A | Demandado: B', 'esPrivado' => false];
+        Http::fake(function (Request $r) use ($proceso) {
+            $pagina = str_contains($r->url(), 'pagina=2') ? 2 : 1;
+
+            return Http::response(['procesos' => [$proceso($pagina)], 'paginacion' => ['cantidadPaginas' => 2]], 200);
+        });
+
+        app(ReconciliadorCaso::class)->recolectar($caso, new ClienteCpnu, $this->portal, ['cpnu'], ligera: true);
+
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'NumeroRadicacion') && str_contains($r->url(), 'pagina=2'));
+        $this->assertSame('sin_cambios', $this->ultimaCpnu($caso)->resultado);
     }
 }
