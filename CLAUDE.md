@@ -29,6 +29,8 @@ php artisan test --filter=NombreDeLaPrueba
 
 Las pruebas usan SQLite en memoria (`phpunit.xml`). El CI corre la suite contra MySQL 8.0 para detectar diferencias entre motores.
 
+Trampa (búsqueda del portal de Publicaciones Procesales): busque siempre con frase exacta entre comillas. `"<prefijo>_<DD-MM-AAAA>"` trae el estado de ese día (~2 s) y `"<prefijo>"` sin fecha trae la primera página del juzgado (~2-15 s). Nunca busque sin comillas (cientos de miles de resultados) ni termine la frase en `_` (más de 30 s). Muchos juzgados no titulan sus estados `<juzgado>_<fecha>.pdf` (suben un PDF por auto, o "Estado NNN.pdf"): no tienen prefijo y sus casos van por radicado. Solo páginas públicas; nunca endpoints internos.
+
 Trampa: al probar en un git worktree separado, NO enlace `vendor/` con un symlink (el classmap de composer cargaría el `app/` del checkout principal); ejecute `composer install` dentro del worktree.
 
 ## Estructura
