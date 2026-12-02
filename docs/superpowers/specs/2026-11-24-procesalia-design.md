@@ -280,16 +280,21 @@ organización (etapa 1); todo cambio de rol, asignación o dato personal queda e
   (fecha nueva, proceso nuevo o quitado, privado), la reconciliación completa de siempre para ese
   radicado. `Detalle`, `Sujetos` y **todas** las actuaciones se refrescan una vez por semana por
   instancia (día = id módulo 7; `instancias.refresco_completo_at`), para ver autos registrados tarde con
-  fecha vieja. La prioritaria, la carga inicial y la recolección manual siguen completas.
+  fecha vieja; si nunca se refrescó y tiene más de 8 días, o va atrasada, se refresca en la siguiente
+  revisión y la confirmación la pone primero. Si la última actuación guardada es de los últimos 3 días,
+  la ligera pide además las actuaciones nuevas (un segundo auto con la misma fecha). La prioritaria
+  (siempre con actuaciones nuevas), la carga inicial y la recolección manual siguen completas.
 - **Portal por radicado aparte de CPNU.** Los casos sin cobertura de estados (sin prefijo, sin formato,
   sin prefijo posible, sin despacho, estado fallido) van al portal en lotes de la cola `portal`, que no
-  toman el canal de CPNU; su CPNU va ligera en la cola `recoleccion`. La revisión ligera nunca consulta
+  toman el canal de CPNU, en cada corrida; su CPNU va ligera en la cola `recoleccion` y **a lo sumo una
+  vez al día por caso** (no si ya tuvo CPNU correcta hoy o en las últimas 20 h). La revisión ligera nunca consulta
   el portal de los casos cubiertos por estados.
 - Un solo canal a CPNU (lock compartido entre colas); la prioritaria lo toma primero. **Ritmo
   adaptativo**: la pausa entre peticiones empieza en `CPNU_PAUSA_MS`, baja 10 % por cada
   `CPNU_RITMO_HORAS` sin 403/429 hasta `CPNU_PAUSA_MIN_MS` (1.500 ms) y sube de inmediato a
-  `max(actual × 2, CPNU_PAUSA_MS)` ante un 403/429 (más el enfriamiento); estado en la caché, común a
-  todos los workers. Capacidad estimada = `86400 × 0,9 / (pausa + latencia media)` casos por día.
+  `max(actual × 2, CPNU_PAUSA_MS)` ante un 403/429 (tope 20 s; más el enfriamiento); estado en la caché,
+  común a todos los workers (el portal comparte igual su pausa fija). Un lote no empieza otro caso
+  pasados 240 s (timeout 300 s). Capacidad estimada = `86400 × 0,9 / (pausa + latencia media)` casos por día.
   Detalle operativo: `docs/runbook.md` §8 y §8.3.
 
 **Flujo de estados por juzgado (Plan 2c).** El directorio `despachos_portal` aprende de los títulos
