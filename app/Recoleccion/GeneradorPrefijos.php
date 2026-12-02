@@ -24,18 +24,20 @@ use Illuminate\Support\Facades\Log;
  *
  * Qué juzgados: los de DirectorioDespachos::sinPrefijo() con código (real, o el provisional si el
  * nombre del catálogo coincide con el de CPNU), salvo los sin_prefijo_posible; primero los nunca
- * intentados y luego el intento más viejo, hasta $limite. Uno con FALLOS_MAX fallos seguidos se
- * reintenta solo si su último intento tiene una semana; los reintentos buscan solo los últimos
- * DIAS_REINTENTO días hábiles (el primero, DIAS_PRIMERO).
+ * intentados y luego el intento más viejo (los que tienen despacho en el catálogo antes que los
+ * que no), hasta $limite. Uno con FALLOS_MAX fallos seguidos se reintenta solo si su último intento
+ * tiene una semana.
  *
  * Qué candidatos (PrefijoEstado::generar sobre el catálogo ACTIVO): se descarta el que otro
  * código del catálogo también produce (municipios repetidos entre departamentos: La Unión,
  * Rionegro...) y el que ya tiene otra fila del directorio de otro código (o sin código), como
  * principal o alterno. Nunca se adivina.
  *
- * Confirmación: búsqueda exacta "<candidato>_DD-MM-AAAA" del día más reciente al más viejo; el
- * primer resultado cuyo título da ese mismo prefijo y cuyo "subido por" no contradice al juzgado
- * (nombra un despacho con otro número u otra especialidad) lo confirma: origen=generado.
+ * Confirmación: primero la frase exacta sin fecha "<candidato>" (solo la primera página, una
+ * búsqueda por candidato: encuentra estados de cualquier fecha); de respaldo, "<candidato>_DD-MM-AAAA"
+ * de los últimos DIAS_RESPALDO días hábiles. El primer resultado cuyo título da ese mismo prefijo y
+ * cuyo "subido por" no contradice al juzgado (nombra un despacho con otro número u otra
+ * especialidad) lo confirma: origen=generado.
  *
  * Carga: con un incidente del portal abierto no busca (se revisa antes de cada juzgado); se
  * detiene a la hora $hasta o tras $maxBusquedas búsquedas (el juzgado a medio probar queda como
@@ -47,9 +49,8 @@ use Illuminate\Support\Facades\Log;
  */
 final class GeneradorPrefijos
 {
-    public const DIAS_PRIMERO = 10;
-
-    public const DIAS_REINTENTO = 3;
+    /** Días hábiles de las búsquedas con fecha, de respaldo de la búsqueda sin fecha. */
+    public const DIAS_RESPALDO = 3;
 
     public const DIAS_ESPERA_TRAS_FALLOS = 7;
 
@@ -87,17 +88,21 @@ final class GeneradorPrefijos
                 || $d->portal->prefijo_generado_intento_at === null || $d->portal->prefijo_generado_intento_at->lte($espera))
             // Por el último intento, contado o no (una caída no cuenta, pero sí rota la cola): nunca
             // probados primero.
-            ->sortBy(fn (DespachoPendiente $d) => [max($d->portal?->prefijo_generado_intento_at?->getTimestamp() ?? 0,
-                (int) Cache::get(self::claveProbado($d->despacho_nombre), 0)), $d->despacho_nombre])
-            ->take(max(0, $limite))
             ->values();
         if ($pendientes->isEmpty()) {
             return $r;
         }
         $codigos = $pendientes->map(fn (DespachoPendiente $d) => $d->codigo ?? $d->codigoProvisional)->filter()->unique()->all();
         $catalogo = CatalogoDespacho::where('activo', true)->whereIn('codigo', $codigos)->get()->keyBy('codigo');
+        // Sin despacho en el catálogo no hay candidatos: van al final (no gastan el límite).
+        $pendientes = $pendientes
+            ->sortBy(fn (DespachoPendiente $d) => [$catalogo->has((string) ($d->codigo ?? $d->codigoProvisional)) ? 0 : 1,
+                max($d->portal?->prefijo_generado_intento_at?->getTimestamp() ?? 0,
+                    (int) Cache::get(self::claveProbado($d->despacho_nombre), 0)), $d->despacho_nombre])
+            ->take(max(0, $limite))
+            ->values();
         $ocupados = $this->prefijosOcupados();
-        $diasPrimero = $this->ultimosHabiles(self::DIAS_PRIMERO);
+        $dias = $this->ultimosHabiles(self::DIAS_RESPALDO);
         $erroresSeguidos = 0;
         /** @var list<array{0: DespachoPendiente, 1: DespachoPortal}> $fallidos fallas seguidas aún sin guardar */
         $fallidos = [];
@@ -116,26 +121,34 @@ final class GeneradorPrefijos
             if ($candidatos === []) {
                 $r['sin_candidatos']++;
             }
-            $dias = (int) $fila->prefijo_generado_fallos > 0 ? array_slice($diasPrimero, 0, self::DIAS_REINTENTO) : $diasPrimero;
+            // Primero una búsqueda sin fecha por candidato; luego las de respaldo con fecha.
+            $consultas = [];
+            foreach ($candidatos as $candidato) {
+                $consultas[] = [$candidato, '"'.$candidato.'"', true];
+            }
+            foreach ($candidatos as $candidato) {
+                foreach ($dias as $dia) {
+                    $consultas[] = [$candidato, PrefijoEstado::consulta($candidato, $dia), false];
+                }
+            }
             $confirmado = null;
             $fallo = false;
             try {
-                foreach ($candidatos as $candidato) {
-                    foreach ($dias as $dia) {
-                        if ($r['busquedas'] >= $maxBusquedas || ($hasta !== null && now()->gte($hasta))) {
-                            $r['presupuesto'] = true;
-                            $r['juzgados']--; // a medio probar: queda como no intentado
-                            $this->guardarFallidos($fallidos);
+                foreach ($consultas as [$candidato, $consulta, $sinFecha]) {
+                    if ($r['busquedas'] >= $maxBusquedas || ($hasta !== null && now()->gte($hasta))) {
+                        $r['presupuesto'] = true;
+                        $r['juzgados']--; // a medio probar: queda como no intentado
+                        $this->guardarFallidos($fallidos);
 
-                            return $r;
-                        }
-                        $r['busquedas']++;
-                        foreach ($portal->buscar(PrefijoEstado::consulta($candidato, $dia)) as $res) {
-                            if ((PrefijoEstado::deTitulo($res->titulo)['prefijo'] ?? null) === $candidato && ! $this->contradice($res, $cat)) {
-                                $confirmado = $candidato;
+                        return $r;
+                    }
+                    $r['busquedas']++;
+                    $resultados = $sinFecha ? $portal->buscarPrimeraPagina($consulta) : $portal->buscar($consulta);
+                    foreach ($resultados as $res) {
+                        if ((PrefijoEstado::deTitulo($res->titulo)['prefijo'] ?? null) === $candidato && ! $this->contradice($res, $cat)) {
+                            $confirmado = $candidato;
 
-                                break 3;
-                            }
+                            break 2;
                         }
                     }
                 }

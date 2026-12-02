@@ -26,6 +26,21 @@ class ClientePortal
     }
 
     /**
+     * Solo la primera página de resultados de una consulta (una petición). Para confirmar un
+     * prefijo con la frase exacta sin fecha: basta un título del juzgado, no el listado completo.
+     *
+     * @return list<ResultadoPortal>
+     */
+    public function buscarPrimeraPagina(string $consulta): array
+    {
+        $html = $this->pedir('/web/publicaciones-procesales/search', [
+            'q' => $consulta, 'delta' => max(1, (int) config('fuentes.portal.delta', 20)), 'start' => 1,
+        ]);
+
+        return array_values($this->parser()->parsearBusqueda($html, false)['resultados']);
+    }
+
+    /**
      * Todos los resultados de un radicado, recorriendo todas las páginas.
      *
      * @return list<ResultadoPortal>

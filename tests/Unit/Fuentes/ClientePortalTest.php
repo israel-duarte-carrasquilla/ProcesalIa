@@ -60,6 +60,25 @@ class ClientePortalTest extends TestCase
         Http::assertSent(fn (Request $q) => str_contains($q->url(), 'start=2'));
     }
 
+    public function test_primera_pagina_pide_una_sola_pagina_aunque_haya_mas(): void
+    {
+        Http::fake(['*' => $this->html('busqueda_p1')]);
+
+        $r = app(ClientePortal::class)->buscarPrimeraPagina('"juzgado x"');
+
+        $this->assertNotEmpty($r);
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $q) => str_contains($q->url(), '/web/publicaciones-procesales/search?')
+            && str_contains(urldecode($q->url()), 'q="juzgado x"') && str_contains($q->url(), 'start=1'));
+    }
+
+    public function test_primera_pagina_sin_resultados_es_lista_vacia(): void
+    {
+        Http::fake(['*' => $this->html('busqueda_vacia_real')]);
+
+        $this->assertSame([], app(ClientePortal::class)->buscarPrimeraPagina('"juzgado x"'));
+    }
+
     public function test_se_detiene_en_pagina_vacia_y_deduplica(): void
     {
         Http::fake(function (Request $req) {

@@ -41,6 +41,23 @@ class PortalFalso extends ClientePortal
         return $r;
     }
 
+    /** @var array<string, list<ResultadoPortal>|ErrorFuente> consulta => primera página */
+    public array $primeraPagina = [];
+
+    public function buscarPrimeraPagina(string $consulta): array
+    {
+        $this->llamadas[] = "pagina:{$consulta}";
+        if ($this->alBuscar !== null) {
+            ($this->alBuscar)($consulta);
+        }
+        $r = $this->primeraPagina[$consulta] ?? $this->resultados[$consulta] ?? [];
+        if ($r instanceof \Throwable) {
+            throw $r;
+        }
+
+        return $r;
+    }
+
     public function urlPdf(ResultadoPortal $r): ?string
     {
         $this->llamadas[] = 'pdf:'.($r->fileEntryId ?? $r->clave());

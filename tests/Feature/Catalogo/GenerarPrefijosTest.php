@@ -95,6 +95,13 @@ class GenerarPrefijosTest extends TestCase
         $this->portal->resultados['"'.$prefijo.'_'.$f.'"'] = [PortalFalso::resultado(++$this->entrada, $titulo ?? "{$prefijo}_{$f} (1).pdf")];
     }
 
+    /** La primera página de la búsqueda exacta sin fecha "<prefijo>" trae esos títulos. */
+    private function enPortalSinFecha(string $prefijo, array $titulos, string $autor = 'Funcionario'): void
+    {
+        $this->portal->primeraPagina['"'.$prefijo.'"'] = array_map(
+            fn (string $t) => PortalFalso::resultado(++$this->entrada, $t, autor: $autor), $titulos);
+    }
+
     private function generar(int $limite = 30): array
     {
         return app(DirectorioDespachos::class)->generarPrefijos($this->portal, $limite);
@@ -109,7 +116,7 @@ class GenerarPrefijosTest extends TestCase
         $r = $this->generar();
 
         $this->assertSame(1, $r['generados']);
-        $this->assertSame(3, $r['busquedas']); // 26, 25 y 24: se detiene en el primero que lo confirma
+        $this->assertSame(2 + 3, $r['busquedas']); // 2 sin fecha (nada) y 26, 25, 24: se detiene en el que lo confirma
         $f = DespachoPortal::sole();
         $this->assertSame([self::NOMBRE, self::COD, self::PREF, 'generado', false],
             [$f->despacho_nombre, $f->codigo, $f->prefijo_portal, $f->origen, $f->sin_prefijo_posible]);
@@ -118,6 +125,57 @@ class GenerarPrefijosTest extends TestCase
         foreach ($this->portal->llamadasDe('buscar') as $l) {
             $this->assertMatchesRegularExpression('/^buscar:"[^"]+_\d{2}-\d{2}-\d{4}"$/', $l); // siempre la frase exacta
         }
+    }
+
+    public function test_confirma_con_una_sola_busqueda_sin_fecha(): void
+    {
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->catalogo(self::COD);
+        // Estado viejo (abril): ninguna búsqueda con fecha de los últimos días lo encontraría.
+        $this->enPortalSinFecha(self::PREF, ['traslado 2024-00001.pdf', self::PREF.'_15-04-2026 (1).pdf']);
+
+        $r = $this->generar();
+
+        $this->assertSame(1, $r['generados']);
+        $this->assertSame(1, $r['busquedas']);
+        $this->assertSame(['pagina:"'.self::PREF.'"'], $this->portal->llamadas); // frase exacta, sin fecha
+        $this->assertSame([self::PREF, 'generado'], [DespachoPortal::sole()->prefijo_portal, DespachoPortal::sole()->origen]);
+    }
+
+    public function test_sin_fecha_con_otro_prefijo_no_confirma_y_respalda_con_tres_dias(): void
+    {
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->catalogo(self::COD);
+        $this->enPortalSinFecha(self::PREF, [self::PREF.' anexo_15-04-2026 (1).pdf']);
+
+        $r = $this->generar();
+
+        $this->assertSame(0, $r['generados']);
+        $this->assertSame(2 + 2 * 3, $r['busquedas']); // una sin fecha por candidato y 3 días de respaldo por candidato
+        $this->assertCount(2, $this->portal->llamadasDe('pagina'));
+        $this->assertCount(6, $this->portal->llamadasDe('buscar'));
+    }
+
+    public function test_sin_fecha_subido_por_otro_despacho_no_confirma(): void
+    {
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->catalogo(self::COD);
+        $this->enPortalSinFecha(self::PREF, [self::PREF.'_15-04-2026 (1).pdf'], 'JUZGADO 010 DE FAMILIA DE BARRANQUILLA');
+
+        $this->assertSame(0, $this->generar()['generados']);
+    }
+
+    public function test_los_juzgados_con_candidatos_van_primero(): void
+    {
+        // "DESPACHO 001…" va antes por nombre, pero su código no está en el catálogo: sin candidatos.
+        $this->seguida('08001315300320240000100', 'DESPACHO 001 - JUZGADO DE CIRCUITO - CIVIL - BARRANQUILLA', '080013153003');
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->catalogo(self::COD);
+        $this->enPortalSinFecha(self::PREF, [self::PREF.'_15-04-2026 (1).pdf']);
+
+        $r = $this->generar(1);
+
+        $this->assertSame([1, 1, 0], [$r['juzgados'], $r['generados'], $r['sin_candidatos']]);
     }
 
     public function test_sin_tildes_y_con_la_variante_cuando_el_formato_principal_no_aparece(): void
@@ -129,7 +187,7 @@ class GenerarPrefijosTest extends TestCase
         $r = $this->generar();
 
         $this->assertSame(1, $r['generados']);
-        $this->assertSame(10 + 2, $r['busquedas']); // 10 días del principal, 2 de la variante
+        $this->assertSame(2 + 3 + 2, $r['busquedas']); // 2 sin fecha, 3 días del principal, 2 de la variante
         $this->assertSame('juzgado municipal promiscuo 002 agustin codazzi', DespachoPortal::sole()->prefijo_portal);
     }
 
@@ -195,7 +253,7 @@ class GenerarPrefijosTest extends TestCase
         foreach (['001', '002', '003', '004'] as $i => $n) {
             $this->seguida('080013110'.$n.'20240000'.($i + 1).'00', "JUZGADO {$n} DE FAMILIA DE BARRANQUILLA", '080013110'.$n);
             $this->catalogo('080013110'.$n, ['nombre' => "JUZGADO {$n} DE FAMILIA DE BARRANQUILLA"]);
-            $this->portal->resultados['"juzgado de circuito - familia '.$n.' barranquilla_26-11-2026"'] = new ErrorFuente(ErrorFuente::HTTP, 'HTTP 503', 'portal');
+            $this->portal->primeraPagina['"juzgado de circuito - familia '.$n.' barranquilla"'] = new ErrorFuente(ErrorFuente::HTTP, 'HTTP 503', 'portal');
         }
 
         $r = $this->generar();
@@ -272,7 +330,7 @@ class GenerarPrefijosTest extends TestCase
         $this->app->instance(ClientePortal::class, $this->portal);
 
         $this->artisan('procesalia:generar-prefijos', ['--limite' => 5])
-            ->expectsOutput('Juzgados intentados: 1; prefijos generados: 1; sin prefijo posible: 0; sin candidatos: 0; candidatos ambiguos descartados: 0; búsquedas: 1.')
+            ->expectsOutput('Juzgados intentados: 1; prefijos generados: 1; sin prefijo posible: 0; sin candidatos: 0; candidatos ambiguos descartados: 0; búsquedas: 3.')
             ->doesntExpectOutputToContain('barranquilla')
             ->assertSuccessful();
     }
@@ -410,7 +468,7 @@ class GenerarPrefijosTest extends TestCase
         $r = $this->generar();
 
         $this->assertSame(1, $r['generados']);
-        $this->assertSame(2, $r['busquedas']); // el del 26 lo subió otro juzgado; el del 25, el suyo
+        $this->assertSame(2 + 2, $r['busquedas']); // 2 sin fecha; el del 26 lo subió otro juzgado; el del 25, el suyo
     }
 
     public function test_presupuesto_de_busquedas_y_hora_limite(): void
@@ -437,16 +495,16 @@ class GenerarPrefijosTest extends TestCase
         $this->assertTrue(now()->gte(Carbon::parse('2026-11-26 06:50', 'America/Bogota')));
     }
 
-    public function test_tras_tres_fallos_se_reintenta_solo_cada_semana_y_con_tres_dias(): void
+    public function test_tras_tres_fallos_se_reintenta_solo_cada_semana(): void
     {
         config(['fuentes.catalogo.generar_prefijos_fallos_max' => 3]);
         $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
         $this->catalogo(self::COD);
 
-        $this->assertSame(20, $this->generar()['busquedas']); // primer intento: 10 días × 2 candidatos
+        $this->assertSame(2 + 6, $this->generar()['busquedas']); // 2 sin fecha + 3 días × 2 candidatos
         $this->assertSame(1, DespachoPortal::sole()->prefijo_generado_fallos);
         Carbon::setTestNow(now()->addDay());
-        $this->assertSame(6, $this->generar()['busquedas']); // reintento: 3 días × 2
+        $this->assertSame(2 + 6, $this->generar()['busquedas']); // el reintento busca igual
         Carbon::setTestNow(now()->addDay());
         $this->generar();
         $this->assertSame(3, DespachoPortal::sole()->prefijo_generado_fallos);
