@@ -95,7 +95,7 @@ final class ReconciliadorCpnu
 
         /** @var array<string, true> $refrescar idProceso con refresco semanal pendiente */
         $refrescar = [];
-        /** @var array<string, true> $soloActuaciones idProceso con actuación reciente: actuaciones incrementales */
+        /** @var array<string, true> $soloActuaciones idProceso con actuación reciente o con documento pendiente: actuaciones incrementales */
         $soloActuaciones = [];
         if ($ligera) {
             $guardadas = Instancia::whereIn('cpnu_id_proceso', array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos))
@@ -103,7 +103,7 @@ final class ReconciliadorCpnu
             foreach ($guardadas as $i) {
                 if (RefrescoSemanal::toca($i)) {
                     $refrescar[(string) $i->cpnu_id_proceso] = true;
-                } elseif (ConsultaCpnu::actuacionReciente($i)) {
+                } elseif (ConsultaCpnu::actuacionReciente($i) || ConsultaCpnu::conDocumentoPendiente($i)) {
                     $soloActuaciones[(string) $i->cpnu_id_proceso] = true;
                 }
             }
@@ -319,6 +319,10 @@ final class ReconciliadorCpnu
             $r->nuevosDocumentos += $this->guardarDocumentos($act->id, $plan['documentos'][$a->idRegActuacion] ?? [], $plan['urls']);
         }
 
+        // CPNU adjuntó después el documento de una actuación ya guardada sin él (ConsultaCpnu).
+        if (($plan['con_documentos'] ?? []) !== []) {
+            Actuacion::whereKey(array_keys($plan['con_documentos']))->update(['con_documentos' => true]);
+        }
         foreach ($plan['reintentos'] as $actuacionId => $docs) {
             Actuacion::whereKey($actuacionId)->update([
                 'documentos_revisados_at' => now(),

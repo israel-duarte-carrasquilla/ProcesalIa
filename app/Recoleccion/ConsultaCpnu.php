@@ -8,6 +8,7 @@ use App\Fuentes\Cpnu\ProcesoCpnu;
 use App\Fuentes\Cpnu\ProcesoPrivadoCpnu;
 use App\Models\Actuacion;
 use App\Models\Instancia;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Fase de consulta de CPNU para un radicado (sin transacción abierta): arma el plan de cada
@@ -20,6 +21,12 @@ final class ConsultaCpnu
 {
     /** Días hacia atrás de una última actuación "reciente" (actuacionReciente()). */
     public const DIAS_RECIENTES = 3;
+
+    /**
+     * Días (desde su registro) en que una actuación guardada sin documento se vuelve a pedir: CPNU a
+     * veces publica la actuación antes que su documento.
+     */
+    public const DIAS_DOCUMENTO_TARDIO = 5;
 
     /** Consultas de documentos de CPNU que aún se pueden hacer para el radicado en curso. */
     private int $cupoDocumentos = 0;
@@ -54,6 +61,8 @@ final class ConsultaCpnu
         $plan = [
             'proceso' => $p, 'instancia' => $instancia, 'privado' => $p->esPrivado, 'detalle' => null, 'sujetos' => null,
             'actuaciones' => null, 'documentos' => [], 'diferidos' => [], 'reintentos' => [], 'urls' => [],
+            // Actuaciones guardadas sin documento que CPNU ya trae con documento (id local => true).
+            'con_documentos' => [],
             // Refresco semanal (RefrescoSemanal): detalle, sujetos y todas las actuaciones.
             'completo' => $completo,
         ];
@@ -103,6 +112,7 @@ final class ConsultaCpnu
             || $forzarActuaciones
             || $instancia === null
             || self::actuacionReciente($instancia)
+            || self::conDocumentoPendiente($instancia)
             || $instancia->ultima_actuacion_fecha?->format('Y-m-d') !== $p->fechaUltimaActuacion
             || $instancia->ultima_revision_at === null
             || $instancia->ultima_revision_at->lt(now()->subHours(24));
@@ -130,15 +140,25 @@ final class ConsultaCpnu
         return $f !== null && $f >= now((string) config('app.display_timezone', 'America/Bogota'))->subDays(self::DIAS_RECIENTES)->toDateString();
     }
 
+    /** Actuaciones guardadas sin documento y registradas en los últimos DIAS_DOCUMENTO_TARDIO días (Bogotá). */
+    private static function pendientesDeDocumento(Instancia $instancia): HasMany
+    {
+        $desde = now((string) config('app.display_timezone', 'America/Bogota'))->subDays(self::DIAS_DOCUMENTO_TARDIO)->toDateString();
+
+        return $instancia->actuaciones()->where('con_documentos', false)->where('fecha_registro', '>=', $desde);
+    }
+
+    /** ¿Tiene una actuación reciente sin documento? Entonces se vuelven a pedir sus actuaciones. */
+    public static function conDocumentoPendiente(Instancia $instancia): bool
+    {
+        return self::pendientesDeDocumento($instancia)->exists();
+    }
+
     private function pedirActuaciones(array &$plan, ?Instancia $instancia, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void
     {
         $p = $plan['proceso'];
         // Refresco completo: todas las actuaciones (un auto registrado tarde puede quedar debajo de la última conocida).
-        $ultimoConocido = $instancia === null || $plan['completo'] ? null : $instancia->actuaciones()
-            ->orderByDesc('cons_actuacion')
-            ->orderByDesc('fecha_registro')
-            ->orderByDesc('cpnu_id_reg_actuacion')
-            ->value('cpnu_id_reg_actuacion');
+        $ultimoConocido = $instancia === null || $plan['completo'] ? null : $this->hastaDonde($instancia);
 
         $res = $cpnu->actuacionesHasta($p->idProceso, $ultimoConocido === null ? null : (int) $ultimoConocido);
         if (! $res->encontroConocido) {
@@ -146,7 +166,9 @@ final class ConsultaCpnu
         }
 
         $ids = array_map(fn ($a) => $a->idRegActuacion, $res->actuaciones);
-        $conocidas = array_flip(array_map('intval', Actuacion::whereIn('cpnu_id_reg_actuacion', $ids)->pluck('cpnu_id_reg_actuacion')->all()));
+        $guardadas = Actuacion::whereIn('cpnu_id_reg_actuacion', $ids)->get(['id', 'cpnu_id_reg_actuacion', 'con_documentos'])
+            ->keyBy(fn (Actuacion $a) => (int) $a->cpnu_id_reg_actuacion);
+        $conocidas = $guardadas->all();
 
         $nuevas = [];
         foreach ($res->actuaciones as $a) {
@@ -173,6 +195,41 @@ final class ConsultaCpnu
                 $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->idRegActuacion}: {$e->getMessage()}");
             }
         }
+
+        // Ya guardadas sin documento que CPNU ahora trae con documento: se marcan y se piden.
+        foreach ($res->actuaciones as $a) {
+            $g = $guardadas->get($a->idRegActuacion);
+            if ($g === null || $g->con_documentos || ! $a->conDocumentos || isset($plan['con_documentos'][$g->id]) || $this->cupoDocumentos <= 0) {
+                continue;
+            }
+            $plan['con_documentos'][$g->id] = true;
+            $this->cupoDocumentos--;
+            try {
+                $plan['reintentos'][$g->id] = $this->documentosConUrl($a->idRegActuacion, $cpnu, $plan);
+            } catch (ErrorFuente $e) {
+                self::relanzarSiLimitado($e);
+                $plan['reintentos'][$g->id] = null;
+                $r->secundario('cpnu', $e->tipo, "Documentos de la actuación {$a->idRegActuacion}: {$e->getMessage()}");
+            }
+        }
+    }
+
+    /**
+     * Última actuación conocida hasta la que se piden las nuevas. Con actuaciones recientes sin
+     * documento, la anterior a la más vieja de ellas (por consecutivo): así CPNU las vuelve a
+     * listar y se ve si ya adjuntó el documento. Sin una anterior, null (todas).
+     */
+    private function hastaDonde(Instancia $instancia): ?string
+    {
+        $orden = fn ($q, string $dir) => $q->orderBy('cons_actuacion', $dir)->orderBy('fecha_registro', $dir)->orderBy('cpnu_id_reg_actuacion', $dir);
+        $pendiente = $orden(self::pendientesDeDocumento($instancia), 'asc')->first(['cons_actuacion']);
+        $q = $instancia->actuaciones();
+        if ($pendiente !== null) {
+            $q->where('cons_actuacion', '<', $pendiente->cons_actuacion);
+        }
+        $id = $orden($q, 'desc')->value('cpnu_id_reg_actuacion');
+
+        return $id === null ? null : (string) $id;
     }
 
     /** Actuaciones con documentos en CPNU pero sin filas en documentos: reintento con espera. */
