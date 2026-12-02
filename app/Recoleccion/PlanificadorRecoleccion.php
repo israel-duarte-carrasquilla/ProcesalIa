@@ -267,7 +267,7 @@ class PlanificadorRecoleccion
 
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
-                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote?->ligera ?? false);
+                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote);
             }
         }
         if ($tomados !== []) {
@@ -301,11 +301,12 @@ class PlanificadorRecoleccion
      * que ya tiene un seguimiento pendiente de esa fuente (y de esa cola) no se vuelve a encolar.
      * Si $hasta pasa de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report()
      * (warning) y una revisión 'error'/'omitido' por caso. El de un lote prioritario va a la cola
-     * prioritaria (y al correr resuelve las filas de estado del caso).
+     * prioritaria (y al correr resuelve las filas de estado del caso); el de un lote de la cola
+     * portal ($lote), a la cola portal; el de un lote ligero, ligero.
      *
      * @param  list<int>  $casoIds
      */
-    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false, bool $ligera = false): void
+    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false, ?RecolectarLote $lote = null): void
     {
         if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
             $this->abandonar($casoIds, $fuente);
@@ -322,13 +323,16 @@ class PlanificadorRecoleccion
         if ($nuevos === []) {
             return;
         }
-        $lote = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
-        $lote->ligera = $ligera && ! $prioritaria;
+        $seg = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
+        // El de un lote ligero sigue ligero; el de un lote de la cola portal vuelve a esa cola.
+        $seg->ligera = ($lote?->ligera ?? false) && ! $prioritaria;
         if ($prioritaria) {
-            $lote->prioritaria = true;
-            $lote->onQueue(RecolectarLote::COLA_PRIORITARIA);
+            $seg->prioritaria = true;
+            $seg->onQueue(RecolectarLote::COLA_PRIORITARIA);
+        } elseif ($lote?->enColaPortal()) {
+            $seg->onQueue(RecolectarLote::colaPortal());
         }
-        dispatch($lote->delay($hasta));
+        dispatch($seg->delay($hasta));
         Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String(), 'prioritaria' => $prioritaria]);
     }
 

@@ -221,7 +221,9 @@ class CorridaEstadosTest extends TestCase
         $esperados = [$civ->caso_id, $sf->caso_id, $sinDespacho->caso_id];
         sort($esperados);
         $this->assertSame($esperados, $this->enviosA('recoleccion'));
-        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => ! $j->prioritaria && $j->fuentes === ['cpnu', 'portal']);
+        // Task 11: CPNU (ligera) en recoleccion; el portal aparte en la cola portal.
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => ! $j->prioritaria && $j->fuentes === ['cpnu'] && $j->ligera);
+        $this->assertSame($esperados, $this->enviosA('portal'));
         $this->assertSame(2, $r->juzgados);
         $this->assertSame(1, $r->sinPrefijo);
         $this->assertSame(1, $r->sinFormato);

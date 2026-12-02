@@ -10,8 +10,8 @@ use Illuminate\Support\Facades\Cache;
  * - prioritaria(): casos que aparecieron en un estado leído. Una vez por estado (publicación) y
  *   caso (clave de caché), con ambas fuentes, en la cola 'prioritaria'.
  * - porRadicado(): casos que la corrida no cubre por juzgado (sin prefijo, sin formato, sin
- *   despacho, estado que falló). Lotes de la cola de recolección con ambas fuentes y propósito
- *   POR_RADICADO. Contrapresión: la clave del caso (RecolectarLote::clavePendiente) dura hasta
+ *   despacho, estado que falló). CPNU (ligera) en lotes de la cola de recolección con propósito
+ *   POR_RADICADO, y el portal aparte en lotes de la cola 'portal' (portal(), Task 11). Contrapresión: la clave del caso (RecolectarLote::clavePendiente) dura hasta
  *   que el lote lo hace (RecolectarLote::hecho(), también en failed()), así una corrida no lo
  *   vuelve a encolar mientras su lote siga pendiente o en curso; tope de seguridad 7 h.
  */
@@ -38,9 +38,30 @@ final class ColasEstados
      */
     public static function porRadicado(array $casoIds): array
     {
-        return self::enviar($casoIds, 'lote-pendiente:'.RecolectarLote::POR_RADICADO.':', now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1),
-            fn (array $ids) => dispatch((new RecolectarLote($ids, ReconciliadorCaso::FUENTES))->para(RecolectarLote::POR_RADICADO)),
-            max(1, (int) config('fuentes.recoleccion.lote', 10)));
+        $hasta = now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1);
+        $tamano = max(1, (int) config('fuentes.recoleccion.lote', 10));
+        // CPNU (revisión ligera) en la cola de recolección, con el canal de CPNU.
+        $cpnu = self::enviar($casoIds, RecolectarLote::clavePendiente(RecolectarLote::POR_RADICADO, 0, true), $hasta,
+            fn (array $ids) => dispatch((new RecolectarLote($ids, ['cpnu']))->para(RecolectarLote::POR_RADICADO)), $tamano);
+        // El portal aparte (Task 11): cola 'portal', sin el canal de CPNU.
+        $portal = self::portal($casoIds);
+        $todos = array_values(array_unique([...$cpnu, ...$portal]));
+        sort($todos);
+
+        return $todos;
+    }
+
+    /**
+     * Casos al portal por radicado en lotes de la cola 'portal' (RecolectarLote::portal()), sin
+     * duplicados mientras su lote siga pendiente o en curso (clave lote-pendiente:portal:{caso}).
+     *
+     * @param  list<int>  $casoIds
+     * @return list<int> los encolados ahora
+     */
+    public static function portal(array $casoIds): array
+    {
+        return self::enviar($casoIds, RecolectarLote::clavePendiente(RecolectarLote::PORTAL, 0, true), now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1),
+            fn (array $ids) => dispatch(RecolectarLote::portal($ids)), max(1, (int) config('fuentes.recoleccion.lote', 10)));
     }
 
     /**

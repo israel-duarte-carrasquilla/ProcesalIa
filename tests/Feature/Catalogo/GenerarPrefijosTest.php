@@ -330,16 +330,19 @@ class GenerarPrefijosTest extends TestCase
         $r = $corrida();
         $this->assertSame(1, $r->sinPrefijo);
         $this->assertSame(1, $r->porRadicado);
-        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['cpnu', 'portal']);
+        // Task 11: CPNU (ligera) en recoleccion y el portal aparte, en la cola portal.
+        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['cpnu']);
+        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['portal']);
 
-        // Hecho el lote (CPNU y portal), la corrida siguiente lo vuelve a mandar por radicado.
+        // Hechos los lotes (CPNU y portal), la corrida siguiente lo vuelve a mandar por radicado.
         Cache::forget(RecolectarLote::clavePendiente(RecolectarLote::POR_RADICADO, $cali->caso_id));
+        Cache::forget(RecolectarLote::clavePendiente(RecolectarLote::PORTAL, $cali->caso_id));
         foreach (['cpnu' => 'ok', 'portal' => 'sin_cambios'] as $fuente => $res) {
             Revision::create(['fuente' => $fuente, 'caso_id' => $cali->caso_id, 'inicio' => Carbon::parse('2026-11-26 08:10', 'America/Bogota')->utc(), 'resultado' => $res]);
         }
         Carbon::setTestNow(Carbon::parse('2026-11-26 09:00', 'America/Bogota')->utc());
         $this->assertSame(1, $corrida()->porRadicado);
-        Queue::assertPushed(RecolectarLote::class, 2);
+        Queue::assertPushed(RecolectarLote::class, 4);
 
         // Verificación de las 09:50: el juzgado cuenta aparte y el caso queda cubierto por radicado.
         Carbon::setTestNow(Carbon::parse('2026-11-26 09:50', 'America/Bogota')->utc());

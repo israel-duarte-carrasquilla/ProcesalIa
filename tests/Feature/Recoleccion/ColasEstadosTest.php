@@ -47,9 +47,10 @@ class ColasEstadosTest extends TestCase
         $this->assertSame([5, 6], ColasEstados::porRadicado([5, 6]));
         $this->assertSame([], ColasEstados::porRadicado([5, 6])); // la corrida siguiente: aún en cola
 
-        $lote = Queue::pushed(RecolectarLote::class)->sole();
-        $this->assertSame(RecolectarLote::POR_RADICADO, $lote->proposito);
-        $lote->hecho(5); // el lote revisó el caso 5
+        // Task 11: un lote de CPNU y otro del portal (cola portal); se sueltan los dos.
+        $lotes = Queue::pushed(RecolectarLote::class);
+        $this->assertSame([RecolectarLote::POR_RADICADO, RecolectarLote::PORTAL], $lotes->map(fn (RecolectarLote $l) => $l->proposito)->values()->all());
+        $lotes->each(fn (RecolectarLote $l) => $l->hecho(5)); // los lotes revisaron el caso 5
 
         $this->assertSame([5], ColasEstados::porRadicado([5, 6]));
     }

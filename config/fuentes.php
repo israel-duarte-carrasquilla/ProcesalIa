@@ -63,6 +63,9 @@ return [
         'lote' => (int) env('RECOLECCION_LOTE', 10),
         // Cola propia de los lotes (worker aparte, con --timeout=300), para no frenar el correo.
         'cola' => env('RECOLECCION_COLA', 'recoleccion'),
+        // Cola de los lotes solo de portal por radicado (Task 11, RecolectarLote::portal()): worker
+        // propio (procesalia-portal), sin el canal de CPNU ni los puestos de recolección.
+        'cola_portal' => env('PORTAL_COLA', 'portal'),
         // Lotes que pueden correr a la vez (puestos recoleccion-worker-slot-{n}); el resto espera.
         'max_workers' => (int) env('RECOLECCION_MAX_WORKERS', 1),
         // Tope por radicado y por corrida de consultas secundarias (primera carga de un caso con

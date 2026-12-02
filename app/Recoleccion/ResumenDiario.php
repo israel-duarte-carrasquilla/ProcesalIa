@@ -4,6 +4,7 @@ namespace App\Recoleccion;
 
 use App\Dominio\Calendario\CalendarioHabil;
 use App\Enums\Rol;
+use App\Jobs\RecolectarLote;
 use App\Models\User;
 use App\Notifications\ResumenDiarioRecolector;
 use Illuminate\Support\Carbon;
@@ -38,9 +39,10 @@ final class ResumenDiario
     {
         return [
             (string) config('fuentes.recoleccion.cola', 'recoleccion'),
-            \App\Jobs\RecolectarLote::COLA_PRIORITARIA,
+            RecolectarLote::COLA_PRIORITARIA,
             (string) config('fuentes.estados.cola', 'estados'),
             (string) config('fuentes.carga_inicial.cola', 'carga_inicial'),
+            RecolectarLote::colaPortal(),
         ];
     }
 

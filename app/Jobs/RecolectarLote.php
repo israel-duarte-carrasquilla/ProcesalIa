@@ -69,6 +69,9 @@ class RecolectarLote implements ShouldQueue
 
     public const CONFIRMACION = 'confirmacion';
 
+    /** Lote solo de portal por radicado en la cola 'portal' (Task 11; clave lote-pendiente:portal:{caso}). */
+    public const PORTAL = 'portal';
+
     /** Un lote que falla reencola sus casos pendientes en estos minutos. */
     public const ESPERA_FALLA_MIN = 5;
 
@@ -138,6 +141,32 @@ class RecolectarLote implements ShouldQueue
         return $lote;
     }
 
+    /**
+     * Lote solo de portal por radicado (Task 11), en la cola 'portal' (worker propio): no toma el
+     * canal de CPNU ni los puestos de recolección; la pausa es la del portal (PORTAL_PAUSA_MS).
+     *
+     * @param  list<int>  $casoIds
+     */
+    public static function portal(array $casoIds): self
+    {
+        $lote = new self(array_values($casoIds), ['portal']);
+        $lote->proposito = self::PORTAL;
+        $lote->onQueue(self::colaPortal());
+
+        return $lote;
+    }
+
+    public static function colaPortal(): string
+    {
+        return (string) config('fuentes.recoleccion.cola_portal', 'portal');
+    }
+
+    /** ¿Corre en la cola 'portal'? (sin puestos de recolección). */
+    public function enColaPortal(): bool
+    {
+        return $this->queue === self::colaPortal();
+    }
+
     public function esSeguimiento(): bool
     {
         return $this->disponibleDesde !== null;
@@ -178,9 +207,10 @@ class RecolectarLote implements ShouldQueue
 
             return;
         }
-        // La prioritaria tiene su propio worker: no usa los puestos de recolección, solo el canal.
-        $puesto = $this->prioritaria ? null : $this->tomarPuesto();
-        if (! $this->prioritaria && $puesto === null) {
+        // La prioritaria y la cola portal tienen su propio worker: no usan los puestos de recolección.
+        $sinPuesto = $this->prioritaria || $this->enColaPortal();
+        $puesto = $sinPuesto ? null : $this->tomarPuesto();
+        if (! $sinPuesto && $puesto === null) {
             $this->release(self::ESPERA_SIN_PUESTO);
 
             return;
@@ -318,9 +348,10 @@ class RecolectarLote implements ShouldQueue
         return $this;
     }
 
-    public static function clavePendiente(string $proposito, int $casoId): string
+    /** Con $prefijo, solo el prefijo de la clave (sin el caso). */
+    public static function clavePendiente(string $proposito, int $casoId, bool $prefijo = false): string
     {
-        return "lote-pendiente:{$proposito}:{$casoId}";
+        return "lote-pendiente:{$proposito}:".($prefijo ? '' : $casoId);
     }
 
     /**

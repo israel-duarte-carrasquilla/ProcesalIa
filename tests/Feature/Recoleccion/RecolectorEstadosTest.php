@@ -171,6 +171,7 @@ class RecolectorEstadosTest extends TestCase
         $this->trabajo('recoleccion', $ahora - 4000, $ahora - 30); // en curso
         $this->trabajo('prioritaria', $ahora - 7200);           // espera 2 h
         $this->trabajo('estados', $ahora - 30);
+        $this->trabajo('portal', $ahora - 120);                 // Task 11: cola portal
         $this->fallido('estados', '2026-11-26 10:00:00');
         $this->fallido('estados', '2026-11-26 15:00:00');
         $this->fallido('prioritaria', '2026-11-25 15:59:00');   // hace más de 24 h
@@ -181,7 +182,8 @@ class RecolectorEstadosTest extends TestCase
                 'default', '0', '0', '—', '0',
                 'recoleccion', '4', '1', '25 min', '0',
                 'estados', '1', '0', 'menos de 1 min', '2',
-                'prioritaria', '1', '0', '2 h', '0'])
+                'prioritaria', '1', '0', '2 h', '0',
+                'portal', '1', '0', '2 min', '0'])
             ->assertSee('Canal de CPNU: libre');
     }
 
