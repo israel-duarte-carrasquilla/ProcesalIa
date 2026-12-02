@@ -11,21 +11,23 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * Confirmación continua (Plan 2c, Task 5). Reemplaza la recolección completa de cada hora: cada
- * hora (procesalia:confirmar-casos) se encola un lote con los casos confirmados hace más tiempo,
- * en CPNU y el portal, a ritmo seguro.
+ * Confirmación continua (Plan 2c, Task 5; revisión ligera desde la Task 11). Cada hora
+ * (procesalia:confirmar-casos) se encola un lote de CPNU (revisión ligera: una petición por radicado
+ * si nada cambió) con los casos revisados hace más tiempo. Meta: el 100 % de los casos activos cada
+ * día (el dueño rechazó revisar cada 2 días; ya no existe CONFIRMACION_CADA_DIAS).
  *
- * - Día hábil: casos_activos / (horas_habil (24) × CONFIRMACION_CADA_DIAS (1)) por hora, primero los que llevan más tiempo sin una
- *   consulta correcta de CPNU (el portal ya lo cubren las corridas de estados). Así cada caso se
- *   confirma al menos una vez al día.
+ * - Día hábil: casos_activos / horas_habil (24) por hora, primero los que llevan más tiempo sin una
+ *   consulta correcta de CPNU. El portal no va aquí: lo cubren las corridas de estados y, para los
+ *   casos sin cobertura de estados, los lotes por radicado de la cola portal (ColasEstados).
  * - Fin de semana o festivo: verificación 1 a 1 de TODOS los casos, casos_activos / horas_no_habil
- *   (20) por hora (repartida en unas 20 horas, a cualquier hora), primero el más viejo en
- *   cualquiera de las dos fuentes.
- * - Tope: lo que cabe en una hora con un solo canal a CPNU (CanalCpnu):
+ *   (20) por hora: CPNU (ligera) en la cola de recolección y el portal aparte, en lotes de la cola
+ *   portal (sin el canal de CPNU), primero el más viejo en cada fuente.
+ * - Tope de CPNU: lo que cabe en una hora con un solo canal (CanalCpnu):
  *   floor(max(0, 3600 × USO_HORA − canal usado la hora anterior por los demás lotes) / t_caso),
- *   con t_caso medido de la duracion_ms reciente (segundosPorCaso()), menos los casos de
- *   confirmación aún en cola (atraso). Si no alcanza, se encola la capacidad (al menos un caso) y
- *   queda un warning con el déficit (y otro con el atraso): nunca se omite en silencio.
+ *   con t_caso = duracion_ms media de las revisiones ligeras correctas de las últimas 24 h
+ *   (segundosPorCaso(); 6 s sin muestras), menos los casos de confirmación aún en cola (atraso).
+ *   Si no alcanza, se encola la capacidad (al menos un caso) y queda un warning con el déficit (y
+ *   otro con el atraso): nunca se omite en silencio.
  * - Un caso encolado no se vuelve a encolar hasta que su lote lo hace (RecolectarLote::hecho).
  *
  * El resultado queda en la caché (CLAVE_RESULTADO) para /plataforma/recolector.
@@ -39,7 +41,7 @@ final class ConfirmacionContinua
     /** Fracción útil de cada hora del canal (margen por reinicios de workers); de ella se descuenta lo que usaron los demás lotes. */
     public const USO_HORA = 0.9;
 
-    /** Revisiones correctas de CPNU en 24 h necesarias para usar la duración medida. */
+    /** Revisiones ligeras correctas de CPNU en 24 h necesarias para usar la duración medida. */
     public const MIN_MUESTRAS = 20;
 
     public function __construct(
@@ -63,17 +65,12 @@ final class ConfirmacionContinua
     }
 
     /**
-     * Horas en que se reparte la confirmación de todos los casos. Hábil: horas_habil × cada_dias
-     * (CONFIRMACION_CADA_DIAS: días entre confirmaciones de CPNU de cada caso). Fin de semana o
-     * festivo: horas_no_habil (la verificación 1 a 1 de todos los casos; cada_dias no aplica).
+     * Horas en que se reparte la revisión de todos los casos cada día. Hábil: horas_habil (24).
+     * Fin de semana o festivo: horas_no_habil (20; la verificación 1 a 1 de todos los casos).
      */
     public static function horas(bool $habil): int
     {
-        if (! $habil) {
-            return max(1, (int) config('fuentes.confirmacion.horas_no_habil', 20));
-        }
-
-        return max(1, (int) config('fuentes.confirmacion.horas_habil', 24)) * max(1, (int) config('fuentes.confirmacion.cada_dias', 1));
+        return max(1, (int) config($habil ? 'fuentes.confirmacion.horas_habil' : 'fuentes.confirmacion.horas_no_habil', $habil ? 24 : 20));
     }
 
     /** Mayor déficit por hora registrado en el día (Bogotá, Y-m-d); para el resumen diario. */
@@ -83,23 +80,50 @@ final class ConfirmacionContinua
     }
 
     /**
-     * Segundos por caso (CPNU + portal): promedio de duracion_ms de las revisiones correctas de las
-     * últimas 24 h; con menos de MIN_MUESTRAS de CPNU, fuentes.confirmacion.segundos_por_caso.
+     * Segundos por caso de la revisión ligera de CPNU: promedio de duracion_ms de las revisiones
+     * ligeras correctas de las últimas 24 h (incluye las que pasaron al camino completo y los
+     * refrescos semanales: es el costo real por caso); con menos de MIN_MUESTRAS,
+     * fuentes.confirmacion.segundos_por_caso (6 s).
      */
     public static function segundosPorCaso(): float
     {
-        $filas = Revision::query()->toBase()
+        $f = Revision::query()->toBase()
             ->where('inicio', '>=', now()->subDay())
+            ->where('fuente', 'cpnu')->where('modo', 'ligera')
             ->whereIn('resultado', ['ok', 'sin_cambios'])
             ->whereNotNull('duracion_ms')
-            ->groupBy('fuente')
-            ->selectRaw('fuente, count(*) as n, avg(duracion_ms) as ms')
-            ->get()->keyBy('fuente');
-        if ((int) ($filas->get('cpnu')->n ?? 0) < self::MIN_MUESTRAS) {
-            return max(0.1, (float) config('fuentes.confirmacion.segundos_por_caso', 20));
+            ->selectRaw('count(*) as n, avg(duracion_ms) as ms')
+            ->first();
+        if ((int) ($f->n ?? 0) < self::MIN_MUESTRAS) {
+            return max(0.1, (float) config('fuentes.confirmacion.segundos_por_caso', 6));
         }
 
-        return ((float) $filas->get('cpnu')->ms + (float) ($filas->get('portal')->ms ?? 0)) / 1000;
+        return (float) $f->ms / 1000;
+    }
+
+    /**
+     * Casos activos con una consulta correcta de CPNU (ok o sin_cambios) en las últimas 24 h: la meta
+     * es el 100 %; el resto es el déficit (resumen diario y /plataforma/recolector).
+     *
+     * @return array{casos: int, revisados: int, porcentaje: float, deficit: int}
+     */
+    public static function cobertura24h(): array
+    {
+        $ids = app(PlanificadorRecoleccion::class)->casosConSeguimientoActivo();
+        $revisados = 0;
+        foreach (array_chunk($ids, 500) as $parte) {
+            $revisados += Revision::query()->toBase()->whereIn('caso_id', $parte)->where('fuente', 'cpnu')
+                ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', now()->subDay())
+                ->distinct()->count('caso_id');
+        }
+        $casos = count($ids);
+
+        return [
+            'casos' => $casos,
+            'revisados' => $revisados,
+            'porcentaje' => $casos === 0 ? 100.0 : round(100 * $revisados / $casos, 1),
+            'deficit' => $casos - $revisados,
+        ];
     }
 
     /**
@@ -121,16 +145,27 @@ final class ConfirmacionContinua
 
         $clave = fn (int $id) => RecolectarLote::clavePendiente(RecolectarLote::CONFIRMACION, $id);
         $elegidos = array_slice(array_values(array_filter(
-            $this->ordenar($ids, $habil ? ['cpnu'] : ReconciliadorCaso::FUENTES),
+            $this->ordenar($ids, ['cpnu']),
             fn (int $id) => ! Cache::has($clave($id)),
         )), 0, $cupo);
         foreach (array_chunk($elegidos, max(1, (int) config('fuentes.recoleccion.lote', 10))) as $lote) {
-            $pendiente = dispatch((new RecolectarLote($lote, ReconciliadorCaso::FUENTES))->para(RecolectarLote::CONFIRMACION));
+            // Solo CPNU, revisión ligera (para() la marca).
+            $pendiente = dispatch((new RecolectarLote($lote, ['cpnu']))->para(RecolectarLote::CONFIRMACION));
             unset($pendiente); // encola aquí, antes de poner las claves
             foreach ($lote as $id) {
                 // Hasta que el lote haga el caso (RecolectarLote::hecho); tope de seguridad.
                 Cache::put($clave($id), 1, now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1));
             }
+        }
+
+        // Fin de semana o festivo: el portal 1 a 1 de todos los casos, aparte (cola portal, sin el canal de CPNU).
+        $portal = [];
+        if (! $habil && $ids !== []) {
+            $claveP = fn (int $id) => RecolectarLote::clavePendiente(RecolectarLote::PORTAL, $id);
+            $portal = ColasEstados::portal(array_slice(array_values(array_filter(
+                $this->ordenar($ids, ['portal']),
+                fn (int $id) => ! Cache::has($claveP($id)),
+            )), 0, $necesarios));
         }
 
         $dia = now()->setTimezone('America/Bogota')->format('Y-m-d');
@@ -145,6 +180,7 @@ final class ConfirmacionContinua
             'usado_otros_s' => $usadoOtros,
             'atraso' => $atraso,
             'encolados' => count($elegidos),
+            'portal_encolados' => count($portal),
             'deficit' => $deficit,
         ];
         Cache::forever(self::CLAVE_RESULTADO, $res);
@@ -152,7 +188,7 @@ final class ConfirmacionContinua
 
         if ($deficit > 0) {
             // Solo conteos. El dueño debe aumentar la capacidad (docs/runbook.md §8.3).
-            Log::warning('Confirmación continua: los casos no caben en la capacidad por hora; no todos se confirmarán en el plazo. Aumente la capacidad o CONFIRMACION_CADA_DIAS.', [
+            Log::warning('Confirmación continua: los casos no caben en la capacidad por hora; no todos se revisarán hoy. Aumente la capacidad (docs/runbook.md §8.3).', [
                 'casos' => count($ids),
                 'habil' => $habil,
                 'necesarios_por_hora' => $necesarios,

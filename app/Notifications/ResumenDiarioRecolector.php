@@ -82,9 +82,22 @@ class ResumenDiarioRecolector extends Notification implements ShouldQueue
         $deficit = (int) ($this->datos['deficit'] ?? 0);
         if ($deficit > 0) {
             $problemas = true;
-            $l[] = "Capacidad insuficiente: faltan hasta {$deficit} casos por hora para confirmar todos los casos en el plazo. Qué hacer: aumente la capacidad o use CONFIRMACION_CADA_DIAS=2 (runbook §8.3).";
+            $l[] = "Capacidad insuficiente: faltan hasta {$deficit} casos por hora para revisar todos los casos cada día. Qué hacer: revise la pausa de CPNU (CPNU_PAUSA_MIN_MS) y los segundos por caso en /plataforma/recolector (runbook §8.3).";
         } else {
             $l[] = 'Capacidad de confirmación: suficiente.';
+        }
+
+        $cob = $this->datos['cobertura'] ?? null;
+        if (is_array($cob)) {
+            $pct = rtrim(rtrim(number_format((float) $cob['porcentaje'], 1, ',', ''), '0'), ',');
+            $l[] = "Casos revisados en CPNU en las últimas 24 h: {$cob['revisados']} de {$cob['casos']} ({$pct} %).";
+            if ((int) $cob['deficit'] > 0) {
+                $problemas = true;
+                $l[] = "Faltan {$cob['deficit']} casos por revisar en las últimas 24 h (meta: todos). Qué hacer: revise el déficit de capacidad, el cron procesalia-recoleccion y los enfriamientos de CPNU (403/429) en el log.";
+            }
+        }
+        if (isset($this->datos['pausa_ms'], $this->datos['capacidad_ritmo_dia'])) {
+            $l[] = "Ritmo de CPNU: pausa actual {$this->datos['pausa_ms']} ms; capacidad estimada de la revisión ligera: {$this->datos['capacidad_ritmo_dia']} casos por día.";
         }
 
         $cargas = (int) ($this->datos['carga_inicial_pendientes'] ?? 0);

@@ -10,6 +10,7 @@ use App\Recoleccion\ConfirmacionContinua;
 use App\Recoleccion\DespachoPendiente;
 use App\Recoleccion\DirectorioDespachos;
 use App\Recoleccion\ResumenCorrida;
+use App\Recoleccion\RitmoCpnu;
 use Carbon\CarbonInterface;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -149,9 +150,12 @@ final class LectorEstadosRecolector
 
     /**
      * Capacidad diaria de la confirmación continua en un día hábil, con el mismo cálculo de
-     * ConfirmacionContinua::tamano() (t_caso medido y canal usado por los demás lotes la hora anterior).
+     * ConfirmacionContinua::tamano() (t_caso medido de las revisiones ligeras y canal usado por los
+     * demás lotes la hora anterior). Meta: todos los casos cada día. Más el ritmo adaptativo de CPNU
+     * (pausa actual, latencia media, capacidad estimada 86400 × 0,9 / (pausa + latencia)) y la
+     * cobertura de las últimas 24 h.
      *
-     * @return array{casos: int, cada_dias: int, necesarios_dia: int, capacidad_dia: int, deficit_dia: int, segundos_por_caso: float}
+     * @return array<string, mixed>
      */
     private function capacidad(): array
     {
@@ -159,17 +163,18 @@ final class LectorEstadosRecolector
         $segundos = ConfirmacionContinua::segundosPorCaso();
         $usado = CanalCpnu::usoEnHora(now()->subHour(), CanalCpnu::OTROS);
         ['capacidad' => $porHora] = ConfirmacionContinua::tamano($casos, true, $segundos, $usado);
-        $cadaDias = max(1, (int) config('fuentes.confirmacion.cada_dias', 1));
-        $capacidadDia = $porHora * max(1, (int) config('fuentes.confirmacion.horas_habil', 24));
-        $necesarios = (int) ceil($casos / $cadaDias);
+        $capacidadDia = $porHora * ConfirmacionContinua::horas(true);
 
         return [
             'casos' => $casos,
-            'cada_dias' => $cadaDias,
-            'necesarios_dia' => $necesarios,
+            'necesarios_dia' => $casos,
             'capacidad_dia' => $capacidadDia,
-            'deficit_dia' => max(0, $necesarios - $capacidadDia),
+            'deficit_dia' => max(0, $casos - $capacidadDia),
             'segundos_por_caso' => round($segundos, 1),
+            'pausa_ms' => RitmoCpnu::pausaMs(),
+            'latencia_ms' => RitmoCpnu::latenciaMs(),
+            'capacidad_ritmo_dia' => RitmoCpnu::capacidadDiaria(),
+            'cobertura' => ConfirmacionContinua::cobertura24h(),
         ];
     }
 

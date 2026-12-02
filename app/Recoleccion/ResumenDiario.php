@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Notification;
 /**
  * Resumen diario del recolector (Plan 2c, "nunca en silencio"): un correo por día a los
  * superadministradores con la verificación de las 09:50, el déficit de capacidad de la
- * confirmación continua y los trabajos fallidos desde el resumen anterior. Solo conteos.
+ * confirmación continua, el % de casos revisados en CPNU en las últimas 24 h (meta: 100 %) y el
+ * ritmo de CPNU, y los trabajos fallidos desde el resumen anterior. Solo conteos.
  *
  * - El resumen del día D está listo a las 10:00 de D (después de la verificación de las 09:50) y
  *   sale en la primera ventana de HorarioComunicaciones desde entonces: el de un día hábil, ese
@@ -124,6 +125,10 @@ final class ResumenDiario
             'deficit' => ConfirmacionContinua::deficitMaximoDelDia($dia),
             'fallidos' => $fallidos,
             'carga_inicial_pendientes' => TurnoCargaInicial::pendientes(),
+            // Task 11: meta 100 % de los casos cada día; ritmo adaptativo de CPNU.
+            'cobertura' => ConfirmacionContinua::cobertura24h(),
+            'pausa_ms' => RitmoCpnu::pausaMs(),
+            'capacidad_ritmo_dia' => RitmoCpnu::capacidadDiaria(),
         ];
     }
 }

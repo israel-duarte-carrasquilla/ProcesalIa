@@ -116,17 +116,15 @@ return [
         'generar_prefijos_fallos_max' => (int) env('GENERAR_PREFIJOS_FALLOS_MAX', 3),
     ],
 
-    // Confirmación continua (procesalia:confirmar-casos, cada hora; docs/runbook.md §8.3). Casos por
-    // hora = ceil(casos_activos / (horas × cada_dias)), con tope floor((3600 × 0,9 − canal usado por los
-    // demás lotes la hora anterior) / segundos_por_caso) menos los casos de confirmación aún en cola.
-    // segundos_por_caso (CPNU + portal) se mide de la duracion_ms de las últimas 24 h; este valor se
-    // usa mientras no hay muestras. Con CPNU_PAUSA_MS=5000 un caso toma unos 20 s.
+    // Confirmación continua (procesalia:confirmar-casos, cada hora; docs/runbook.md §8.3): revisión ligera
+    // de CPNU (Task 11) de TODOS los casos cada día. Casos por hora = ceil(casos_activos / horas), con tope
+    // floor((3600 × 0,9 − canal usado por los demás lotes la hora anterior) / segundos_por_caso) menos los
+    // casos de confirmación aún en cola. segundos_por_caso se mide de la duracion_ms de las revisiones
+    // ligeras de las últimas 24 h; este valor se usa mientras no hay muestras (una petición: pausa + latencia).
+    // CONFIRMACION_CADA_DIAS ya no existe (decisión del dueño: todos los casos todos los días).
     'confirmacion' => [
-        'segundos_por_caso' => (float) env('CONFIRMACION_SEGUNDOS_POR_CASO', 20),
+        'segundos_por_caso' => (float) env('CONFIRMACION_SEGUNDOS_POR_CASO', 6),
         'horas_habil' => 24,
-        // Días hábiles entre confirmaciones de CPNU de cada caso (1 = todos los días). Los autos nuevos
-        // se siguen detectando el mismo día por los estados; 2 solo afecta lo que los estados no cubren.
-        'cada_dias' => (int) env('CONFIRMACION_CADA_DIAS', 1),
         'horas_no_habil' => 20,
     ],
 
