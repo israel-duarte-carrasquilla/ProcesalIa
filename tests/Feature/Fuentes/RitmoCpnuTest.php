@@ -3,9 +3,14 @@
 namespace Tests\Feature\Fuentes;
 
 use App\Fuentes\Cpnu\ClienteCpnu;
-use App\Recoleccion\LimiteCpnu;
+use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Cpnu\RitmoCpnu;
+use App\Fuentes\PausaCompartida;
+use App\Fuentes\Portal\ClientePortal;
+use App\Recoleccion\LimiteCpnu;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -136,13 +141,13 @@ class RitmoCpnuTest extends TestCase
     public function test_una_falla_de_conexion_tambien_cuenta_como_peticion_y_los_reintentos_respetan_la_pausa(): void
     {
         config(['fuentes.cpnu.pausa_ms' => 300, 'fuentes.cpnu.pausa_min_ms' => 300, 'fuentes.cpnu.reintento_ms' => 0, 'fuentes.cpnu.reintentos' => 1]);
-        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('caída'));
+        Http::fake(fn () => throw new ConnectionException('caída'));
 
         $t0 = microtime(true);
         try {
             (new ClienteCpnu)->buscarPorRadicado('05001310300120240000100');
             $this->fail('debía fallar');
-        } catch (\App\Fuentes\Cpnu\ErrorFuente) {
+        } catch (ErrorFuente) {
         }
         $this->assertGreaterThanOrEqual(290, (microtime(true) - $t0) * 1000, 'el reintento esperó la pausa');
         $this->assertGreaterThan(0, RitmoCpnu::esperaMs(), 'la falla quedó como última petición');
@@ -156,11 +161,11 @@ class RitmoCpnuTest extends TestCase
 
         $t0 = microtime(true);
         try {
-            (new \App\Fuentes\Portal\ClientePortal)->buscar('05001310300120240000100');
+            (new ClientePortal)->buscar('05001310300120240000100');
         } catch (\Throwable) {
         }
         try {
-            (new \App\Fuentes\Portal\ClientePortal)->buscar('05001310300120240000200');
+            (new ClientePortal)->buscar('05001310300120240000200');
         } catch (\Throwable) {
         }
 
@@ -173,5 +178,29 @@ class RitmoCpnuTest extends TestCase
         foreach (glob(app_path('Fuentes/*/*.php')) ?: [] as $f) {
             $this->assertStringNotContainsString('App\\Recoleccion\\', file_get_contents($f), basename($f));
         }
+    }
+
+    public function test_dos_peticiones_a_la_vez_no_pasan_las_dos_la_pausa(): void
+    {
+        // La reserva del turno es atómica (lock): la segunda espera la pausa entera desde la primera.
+        $primera = PausaCompartida::reservarMs('portal', 500);
+        $segunda = PausaCompartida::reservarMs('portal', 500);
+        $tercera = PausaCompartida::reservarMs('portal', 500);
+
+        $this->assertSame(0, $primera);
+        $this->assertGreaterThanOrEqual(490, $segunda);
+        $this->assertGreaterThanOrEqual(990, $tercera);
+        // Cada canal (fuente) va aparte.
+        $this->assertSame(0, PausaCompartida::reservarMs('cpnu', 500));
+    }
+
+    public function test_la_reserva_usa_un_lock_de_la_fuente(): void
+    {
+        $lock = Cache::lock(PausaCompartida::claveLock('portal'), 10);
+        $this->assertTrue($lock->get());
+        $t0 = microtime(true);
+        PausaCompartida::reservarMs('portal', 100); // espera el lock (tope corto) y sigue
+        $this->assertGreaterThanOrEqual(PausaCompartida::ESPERA_LOCK_S * 1000 - 50, (microtime(true) - $t0) * 1000);
+        $lock->release();
     }
 }

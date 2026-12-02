@@ -337,6 +337,28 @@ class CargaInicialCasoTest extends TestCase
         CanalCpnu::soltar($ocupado);
     }
 
+    public function test_la_lectura_de_estados_cede_el_portal_a_la_corrida_de_estados(): void
+    {
+        $caso = $this->casoNuevo();
+        $this->cpnuCon();
+        $this->estadoEnPortal(9001, $this->lineas($this->filasTipicas()));
+        $job = $this->iniciar($caso);
+        app()->call([$job, 'handle']); // fase completa
+        $estados = $this->ultimaEncolada();
+        $this->assertSame(CargaInicialCaso::FASE_ESTADOS, $estados->fase);
+        config(['queue.default' => 'database']);
+        DB::table('jobs')->insert(['queue' => 'estados', 'payload' => '{}', 'attempts' => 0, 'reserved_at' => null,
+            'available_at' => now()->getTimestamp(), 'created_at' => now()->getTimestamp()]);
+        $antes = count($this->portal->llamadas);
+
+        Queue::fake([CargaInicialCaso::class]);
+        app()->call([$estados, 'handle']);
+
+        $this->assertSame($antes, count($this->portal->llamadas));
+        $otra = $this->ultimaEncolada();
+        $this->assertSame([CargaInicialCaso::FASE_ESTADOS, CargaInicialCaso::ESPERA_CEDE], [$otra->fase, (int) round(now()->diffInSeconds($otra->delay))]);
+    }
+
     public function test_cede_el_canal_a_la_prioritaria_y_a_la_confirmacion(): void
     {
         config(['queue.default' => 'database']);

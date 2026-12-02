@@ -7,6 +7,7 @@ use App\Models\Revision;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Envíos de la corrida de estados (Plan 2c, Task 3) a las colas de recolección, sin duplicados:
@@ -60,6 +61,27 @@ final class ColasEstados
         sort($todos);
 
         return $todos;
+    }
+
+    /**
+     * ¿Hay trabajos de la cola de estados esperando (disponibles, sin reservar, de hace menos de
+     * CanalCpnu::VIEJO_MIN)? La corrida de estados tiene prioridad sobre el portal: mientras tanto,
+     * los lotes de la cola portal y la carga inicial le ceden el portal. Solo con la cola database.
+     */
+    public static function estadosEsperando(): bool
+    {
+        $conexion = (string) config('queue.default');
+        $cfg = (array) config("queue.connections.{$conexion}", []);
+        if (($cfg['driver'] ?? null) !== 'database') {
+            return false;
+        }
+        $ahora = now()->getTimestamp();
+
+        return DB::connection($cfg['connection'] ?? null)->table($cfg['table'] ?? 'jobs')
+            ->where('queue', (string) config('fuentes.estados.cola', 'estados'))
+            ->whereNull('reserved_at')
+            ->whereBetween('available_at', [$ahora - CanalCpnu::VIEJO_MIN * 60, $ahora])
+            ->exists();
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Recoleccion\CanalCpnu;
+use App\Recoleccion\ColasEstados;
 use App\Recoleccion\PlanificadorRecoleccion;
 use App\Recoleccion\ReconciliadorCaso;
 use DateTimeInterface;
@@ -200,6 +201,12 @@ class RecolectarLote implements ShouldQueue
             return;
         }
         $usaCpnu = in_array('cpnu', $this->fuentes, true);
+        // La corrida de estados va primero en el portal: un lote de la cola portal no empieza.
+        if ($this->enColaPortal() && ColasEstados::estadosEsperando()) {
+            dispatch($this->copia($this->casoIds, self::ESPERA_CEDE));
+
+            return;
+        }
         // La prioritaria va primero: un lote de recolección no empieza si hay uno esperando. No se
         // libera en bucle: una copia con retraso (retryUntil nuevo) y este termina bien.
         if (! $this->prioritaria && $usaCpnu && CanalCpnu::prioritariaEsperando()) {
@@ -256,9 +263,16 @@ class RecolectarLote implements ShouldQueue
         }
     }
 
-    /** Entre caso y caso: ¿cede el canal a la prioritaria? (Solo un lote de recolección con CPNU.) */
+    /**
+     * Entre caso y caso: ¿cede? Un lote de recolección con CPNU, el canal a la prioritaria; un lote de
+     * la cola portal, el portal a la corrida de estados.
+     */
     public function debeCeder(): bool
     {
+        if ($this->enColaPortal()) {
+            return ColasEstados::estadosEsperando();
+        }
+
         return ! $this->prioritaria && in_array('cpnu', $this->fuentes, true) && CanalCpnu::prioritariaEsperando();
     }
 

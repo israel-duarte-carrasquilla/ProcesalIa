@@ -9,6 +9,7 @@ use App\Models\Revision;
 use App\Models\Seguimiento;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\CargaInicialEstados;
+use App\Recoleccion\ColasEstados;
 use App\Recoleccion\PlanificadorRecoleccion;
 use App\Recoleccion\ReconciliadorCaso;
 use App\Recoleccion\TurnoCargaInicial;
@@ -136,8 +137,9 @@ class CargaInicialCaso implements ShouldQueue
 
     private function completa(PlanificadorRecoleccion $planificador, Caso $caso): void
     {
-        // Menor prioridad: con la prioritaria o la confirmación esperando, no toma el canal.
-        $canal = CanalCpnu::otrosEsperando() ? null : CanalCpnu::tomar($this->timeout + 30);
+        // Menor prioridad: con la prioritaria o la confirmación esperando, no toma el canal; con la
+        // corrida de estados esperando, tampoco el portal.
+        $canal = CanalCpnu::otrosEsperando() || ColasEstados::estadosEsperando() ? null : CanalCpnu::tomar($this->timeout + 30);
         if ($canal === null) {
             $this->continuar(self::FASE_COMPLETA, 0, self::ESPERA_CEDE);
 
@@ -155,6 +157,12 @@ class CargaInicialCaso implements ShouldQueue
 
     private function leerEstados(CargaInicialEstados $estados, ClientePortal $portal, Caso $caso): void
     {
+        // La corrida de estados va primero en el portal.
+        if (ColasEstados::estadosEsperando()) {
+            $this->continuar(self::FASE_ESTADOS, $this->despuesDe, self::ESPERA_CEDE);
+
+            return;
+        }
         $limiteFuentes = $this->origen + PlanificadorRecoleccion::HORAS_SEGUIMIENTO * 3600;
         $faltan = array_values(array_filter(ReconciliadorCaso::FUENTES, fn (string $f) => ! $this->respondio($caso, $f)));
         $portalCaido = in_array('portal', IncidenteFuente::fuentesCaidas(), true);

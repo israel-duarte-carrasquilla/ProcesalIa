@@ -18,6 +18,7 @@ use App\Recoleccion\ReconciliadorCaso;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
@@ -141,5 +142,56 @@ class PortalPorRadicadoTest extends TestCase
             ->equalTo(Carbon::parse('2026-12-01 12:00', 'America/Bogota')));
         $this->assertTrue(ColasEstados::desdeCpnuDelDia(Carbon::parse('2026-12-02 22:00', 'America/Bogota')->utc())
             ->equalTo(Carbon::parse('2026-12-02 00:00', 'America/Bogota')));
+    }
+
+    // ------------------------------------------------------------------ estados primero (fix)
+
+    private function trabajoEstados(): void
+    {
+        DB::table('jobs')->insert(['queue' => 'estados', 'payload' => '{}', 'attempts' => 0, 'reserved_at' => null,
+            'available_at' => now()->getTimestamp(), 'created_at' => now()->getTimestamp()]);
+    }
+
+    public function test_el_lote_de_portal_cede_a_los_estados_que_esperan(): void
+    {
+        config(['queue.default' => 'database']);
+        $portal = new PortalFalso;
+        $this->app->instance(ClientePortal::class, $portal);
+        $caso = Caso::findOrFail($this->seguir($this->org, $this->admin, self::R1)->caso_id);
+        $this->trabajoEstados();
+        Queue::fake();
+
+        $lote = RecolectarLote::portal([$caso->id]);
+        $lote->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        $this->assertSame([], $portal->llamadas);
+        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$caso->id]);
+        $this->assertTrue(ColasEstados::estadosEsperando());
+    }
+
+    public function test_entre_casos_el_lote_de_portal_cede_a_los_estados(): void
+    {
+        config(['queue.default' => 'database']);
+        $portal = new PortalFalso;
+        $this->app->instance(ClientePortal::class, $portal);
+        $a = Caso::findOrFail($this->seguir($this->org, $this->admin, self::R1)->caso_id);
+        $b = Caso::findOrFail($this->seguir($this->org, $this->admin, '05001310300120240000200')->caso_id);
+        $portal->alBuscar = fn () => $this->trabajoEstados(); // llega un estado mientras corre el primero
+        Queue::fake();
+
+        RecolectarLote::portal([$a->id, $b->id])->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        $this->assertSame(['buscar:'.self::R1], $portal->llamadas);
+        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$b->id]);
+    }
+
+    public function test_un_estado_viejo_o_reservado_no_frena_al_portal(): void
+    {
+        config(['queue.default' => 'database']);
+        DB::table('jobs')->insert(['queue' => 'estados', 'payload' => '{}', 'attempts' => 1, 'reserved_at' => now()->getTimestamp(),
+            'available_at' => now()->getTimestamp(), 'created_at' => now()->getTimestamp()]); // en curso: no espera
+        DB::table('jobs')->insert(['queue' => 'estados', 'payload' => '{}', 'attempts' => 0, 'reserved_at' => null,
+            'available_at' => now()->subMinutes(11)->getTimestamp(), 'created_at' => now()->getTimestamp()]); // sin worker
+        $this->assertFalse(ColasEstados::estadosEsperando());
     }
 }
