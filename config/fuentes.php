@@ -10,6 +10,11 @@ return [
         // Pausa entre peticiones consecutivas, para no saturar la fuente (en producción, con 300 ms
         // CPNU respondió ráfagas de 403 en la primera carga).
         'pausa_ms' => (int) env('CPNU_PAUSA_MS', 1000),
+        // Ritmo adaptativo (RitmoCpnu, Task 11): la pausa empieza en pausa_ms y baja 10 % por cada
+        // ritmo_horas sin 403/429, hasta pausa_min_ms (nunca mayor que pausa_ms); con un 403/429 sube
+        // de inmediato a max(actual × 2, pausa_ms).
+        'pausa_min_ms' => (int) env('CPNU_PAUSA_MIN_MS', 1500),
+        'ritmo_horas' => (float) env('CPNU_RITMO_HORAS', 2),
         // Tras un 403/429 (límite de CPNU), minutos sin pedirle nada a CPNU en la recolección.
         'enfriamiento_min' => (int) env('CPNU_ENFRIAMIENTO_MIN', 15),
         // Segundos que un lote prioritario espera el canal de CPNU (CanalCpnu) antes de volver a la cola.

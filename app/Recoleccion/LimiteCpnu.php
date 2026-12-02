@@ -18,6 +18,11 @@ final class LimiteCpnu
 
     public static function activar(): void
     {
+        // Ritmo adaptativo (Task 11): sube la pausa una vez por límite (no otra vez si el mismo
+        // enfriamiento ya está en curso).
+        if (! self::activo()) {
+            RitmoCpnu::limitado();
+        }
         $hasta = now()->addMinutes(max(1, (int) config('fuentes.cpnu.enfriamiento_min', 15)));
         Cache::put(self::CLAVE, $hasta, $hasta);
     }

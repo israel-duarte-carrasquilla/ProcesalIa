@@ -2,6 +2,7 @@
 
 namespace App\Fuentes\Cpnu;
 
+use App\Recoleccion\RitmoCpnu;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -12,8 +13,6 @@ use Illuminate\Support\Facades\Http;
  */
 class ClienteCpnu
 {
-    private bool $hizoPeticion = false;
-
     /** @return list<ProcesoCpnu> */
     public function buscarPorRadicado(string $radicado23): array
     {
@@ -166,7 +165,9 @@ class ClienteCpnu
                     ->withUserAgent((string) config('fuentes.cpnu.user_agent'))
                     ->acceptJson();
                 [$url, $q] = self::unirQuery($ruta, $query);
+                $t0 = hrtime(true);
                 $resp = $q === [] ? $http->get($url) : $http->get($url, $q);
+                RitmoCpnu::registrarPeticion((int) round((hrtime(true) - $t0) / 1e6));
                 $error = null;
             } catch (ConnectionException $e) {
                 $resp = null;
@@ -223,12 +224,15 @@ class ClienteCpnu
         return [$base, array_merge($previa, $query)];
     }
 
+    /**
+     * Pausa entre peticiones (Task 11): la pausa actual del ritmo adaptativo (RitmoCpnu) desde la
+     * última petición a CPNU, de cualquier instancia del cliente o worker (estado en la caché).
+     */
     private function pausar(): void
     {
-        $ms = (int) config('fuentes.cpnu.pausa_ms', 0);
-        if ($this->hizoPeticion && $ms > 0) {
+        $ms = RitmoCpnu::esperaMs();
+        if ($ms > 0) {
             usleep($ms * 1000);
         }
-        $this->hizoPeticion = true;
     }
 }
