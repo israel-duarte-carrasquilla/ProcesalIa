@@ -109,4 +109,37 @@ class PortalPorRadicadoTest extends TestCase
         $this->assertNotContains('portal', (new RecolectarLote([1], ['cpnu']))->fuentes);
         $this->assertSame(ReconciliadorCaso::FUENTES, RecolectarLote::prioritaria([1])->fuentes); // la prioritaria sigue con las dos
     }
+
+    // ------------------------------------------------------------------ CPNU a lo sumo una vez al día (fix C1)
+
+    public function test_por_radicado_no_repite_cpnu_si_el_caso_ya_se_reviso_hoy_o_en_las_ultimas_20_horas(): void
+    {
+        Queue::fake();
+        // 2026-12-02 10:00 Bogotá.
+        $hoy = Caso::findOrFail($this->seguir($this->org, $this->admin, '05001310300120240000100')->caso_id);
+        $hace19h = Caso::findOrFail($this->seguir($this->org, $this->admin, '05001310300120240000200')->caso_id);
+        $hace21h = Caso::findOrFail($this->seguir($this->org, $this->admin, '05001310300120240000300')->caso_id);
+        $conError = Caso::findOrFail($this->seguir($this->org, $this->admin, '05001310300120240000400')->caso_id);
+        $rev = fn (Caso $c, $inicio, string $res = 'sin_cambios') => Revision::create(['fuente' => 'cpnu', 'caso_id' => $c->id, 'inicio' => $inicio, 'resultado' => $res, 'duracion_ms' => 1]);
+        $rev($hoy, Carbon::parse('2026-12-02 00:30', 'America/Bogota'));
+        $rev($hace19h, now()->subHours(19));
+        $rev($hace21h, now()->subHours(21));
+        $rev($conError, now()->subHour(), 'error');
+
+        $todos = [$hoy->id, $hace19h->id, $hace21h->id, $conError->id];
+        ColasEstados::porRadicado($todos);
+
+        $cpnu = Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->queue === 'recoleccion')->flatMap(fn ($j) => $j->casoIds)->sort()->values()->all();
+        $portal = Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->queue === 'portal')->flatMap(fn ($j) => $j->casoIds)->sort()->values()->all();
+        $this->assertSame([$hace21h->id, $conError->id], $cpnu);
+        $this->assertSame($todos, $portal); // el portal corre en cada corrida
+    }
+
+    public function test_la_verificacion_de_las_950_acepta_el_cpnu_del_dia_y_el_portal_en_la_ventana(): void
+    {
+        $this->assertTrue(ColasEstados::desdeCpnuDelDia(Carbon::parse('2026-12-02 08:00', 'America/Bogota')->utc())
+            ->equalTo(Carbon::parse('2026-12-01 12:00', 'America/Bogota')));
+        $this->assertTrue(ColasEstados::desdeCpnuDelDia(Carbon::parse('2026-12-02 22:00', 'America/Bogota')->utc())
+            ->equalTo(Carbon::parse('2026-12-02 00:00', 'America/Bogota')));
+    }
 }

@@ -137,6 +137,16 @@ class BarridoMatutinoTest extends TestCase
         $this->assertSame(1, $res['cubiertos_por_radicado']);
     }
 
+    public function test_por_radicado_acepta_el_cpnu_del_dia_antes_de_la_ventana(): void
+    {
+        // Fix C1: CPNU a lo sumo una vez al día por caso; la corrida de las 08:00 no lo repite.
+        $a = $this->sinDespacho();
+        $this->revision($a, 'cpnu', '2026-11-26 03:00');
+        $this->revision($a, 'portal', '2026-11-26 08:20');
+
+        $this->assertSame(1, $this->verificar()['cubiertos_por_radicado']);
+    }
+
     public function test_un_incidente_del_portal_cerrado_antes_de_la_ventana_no_sirve(): void
     {
         $a = $this->sinDespacho();

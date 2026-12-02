@@ -26,8 +26,9 @@ use Illuminate\Support\Facades\Log;
  *   cuya búsqueda respondió en la ventana que el juzgado no publicó estado (con prefijo al día y sin
  *   incidente del portal en la ventana: entonces una búsqueda vacía no prueba nada);
  *   y ningún radicado del caso queda sin despacho;
- * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) en la ventana en
- *   CPNU y en el portal, o solo en CPNU si el portal estuvo en incidente en la ventana;
+ * - cubierto por radicado: el resto, con una revisión correcta (ok o sin_cambios) del portal en la
+ *   ventana y de CPNU del día (desde ColasEstados::desdeCpnuDelDia(08:00): CPNU va a lo sumo una vez
+ *   al día por caso), o solo la de CPNU si el portal estuvo en incidente en la ventana;
  * - sin revisar: los demás. Si hay alguno, `critical` en el log, solo con conteos.
  *
  * Solo cuenta los casos seguidos desde antes de las 08:00 (casosActivosDesde()). El resultado
@@ -177,9 +178,12 @@ final class BarridoMatutino
         $n = 0;
         foreach (array_chunk($ids, 500) as $parte) {
             $fuentes = [];
+            // El portal, en la ventana; CPNU, la del día (ColasEstados::desdeCpnuDelDia(): CPNU a lo
+            // sumo una vez al día por caso, la corrida de las 08:00 no la repite si ya se hizo).
             Revision::query()->toBase()->whereIn('caso_id', $parte)
-                ->whereIn('fuente', ReconciliadorCaso::FUENTES)
-                ->whereIn('resultado', ['ok', 'sin_cambios'])->whereBetween('inicio', [$desde, $hasta])
+                ->where(fn ($q) => $q->where(fn ($p) => $p->where('fuente', 'portal')->whereBetween('inicio', [$desde, $hasta]))
+                    ->orWhere(fn ($c) => $c->where('fuente', 'cpnu')->whereBetween('inicio', [ColasEstados::desdeCpnuDelDia($desde), $hasta])))
+                ->whereIn('resultado', ['ok', 'sin_cambios'])
                 ->distinct()->get(['caso_id', 'fuente'])
                 ->each(function ($f) use (&$fuentes) {
                     $fuentes[(int) $f->caso_id][$f->fuente] = true;

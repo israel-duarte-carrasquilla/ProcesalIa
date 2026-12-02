@@ -3,6 +3,9 @@
 namespace App\Recoleccion;
 
 use App\Jobs\RecolectarLote;
+use App\Models\Revision;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -11,7 +14,8 @@ use Illuminate\Support\Facades\Cache;
  *   caso (clave de caché), con ambas fuentes, en la cola 'prioritaria'.
  * - porRadicado(): casos que la corrida no cubre por juzgado (sin prefijo, sin formato, sin
  *   despacho, estado que falló). CPNU (ligera) en lotes de la cola de recolección con propósito
- *   POR_RADICADO, y el portal aparte en lotes de la cola 'portal' (portal(), Task 11). Contrapresión: la clave del caso (RecolectarLote::clavePendiente) dura hasta
+ *   POR_RADICADO, a lo sumo una vez al día por caso (no si ya tuvo CPNU correcta hoy o en las
+ *   últimas 20 h), y el portal aparte, en cada corrida, en lotes de la cola 'portal' (portal(), Task 11). Contrapresión: la clave del caso (RecolectarLote::clavePendiente) dura hasta
  *   que el lote lo hace (RecolectarLote::hecho(), también en failed()), así una corrida no lo
  *   vuelve a encolar mientras su lote siga pendiente o en curso; tope de seguridad 7 h.
  */
@@ -19,6 +23,9 @@ final class ColasEstados
 {
     /** Casos por lote prioritario: 3 × (CPNU + portal) caben con holgura en los 300 s del lote. */
     public const LOTE_PRIORITARIA = 3;
+
+    /** Una consulta correcta de CPNU en estas horas (o desde las 00:00 de hoy) es la del día (desdeCpnuDelDia()). */
+    public const HORAS_CPNU_DEL_DIA = 20;
 
     /**
      * Casos que aparecieron en un estado: una vez por estado (publicación) y caso.
@@ -40,8 +47,12 @@ final class ColasEstados
     {
         $hasta = now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1);
         $tamano = max(1, (int) config('fuentes.recoleccion.lote', 10));
-        // CPNU (revisión ligera) en la cola de recolección, con el canal de CPNU.
-        $cpnu = self::enviar($casoIds, RecolectarLote::clavePendiente(RecolectarLote::POR_RADICADO, 0, true), $hasta,
+        // CPNU (revisión ligera) en la cola de recolección, con el canal de CPNU, a lo sumo una vez
+        // al día por caso: no va si ya tuvo una consulta correcta de CPNU hoy o en las últimas 20 h
+        // (la prioritaria, por un estado, sí la repite).
+        $yaRevisados = array_flip(self::conCpnuDelDia($casoIds, self::desdeCpnuDelDia()));
+        $sinCpnu = array_values(array_filter(array_map('intval', $casoIds), fn (int $id) => ! isset($yaRevisados[$id])));
+        $cpnu = self::enviar($sinCpnu, RecolectarLote::clavePendiente(RecolectarLote::POR_RADICADO, 0, true), $hasta,
             fn (array $ids) => dispatch((new RecolectarLote($ids, ['cpnu']))->para(RecolectarLote::POR_RADICADO)), $tamano);
         // El portal aparte (Task 11): cola 'portal', sin el canal de CPNU.
         $portal = self::portal($casoIds);
@@ -49,6 +60,37 @@ final class ColasEstados
         sort($todos);
 
         return $todos;
+    }
+
+    /**
+     * Desde cuándo una consulta correcta de CPNU cuenta como "la del día" para $momento: la más
+     * temprana entre las 00:00 de Bogotá de ese día y 20 h antes.
+     */
+    public static function desdeCpnuDelDia(?CarbonInterface $momento = null): Carbon
+    {
+        $m = Carbon::instance($momento ?? now());
+        $inicioDia = $m->copy()->setTimezone((string) config('app.display_timezone', 'America/Bogota'))->startOfDay()->utc();
+        $hace20 = $m->copy()->utc()->subHours(self::HORAS_CPNU_DEL_DIA);
+
+        return $inicioDia->lt($hace20) ? $inicioDia : $hace20;
+    }
+
+    /**
+     * De $casoIds, los que tienen una consulta correcta (ok o sin_cambios) de CPNU desde $desde.
+     *
+     * @param  list<int>  $casoIds
+     * @return list<int>
+     */
+    public static function conCpnuDelDia(array $casoIds, CarbonInterface $desde): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $casoIds))), 500) as $parte) {
+            array_push($out, ...Revision::query()->toBase()->whereIn('caso_id', $parte)->where('fuente', 'cpnu')
+                ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
+                ->distinct()->pluck('caso_id')->map(fn ($id) => (int) $id)->all());
+        }
+
+        return $out;
     }
 
     /**

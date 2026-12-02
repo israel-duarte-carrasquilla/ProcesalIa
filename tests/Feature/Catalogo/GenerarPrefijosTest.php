@@ -342,7 +342,9 @@ class GenerarPrefijosTest extends TestCase
         }
         Carbon::setTestNow(Carbon::parse('2026-11-26 09:00', 'America/Bogota')->utc());
         $this->assertSame(1, $corrida()->porRadicado);
-        Queue::assertPushed(RecolectarLote::class, 4);
+        // Fix C1: CPNU ya se consultó hoy (08:10): solo el portal se repite.
+        Queue::assertPushed(RecolectarLote::class, 3);
+        $this->assertSame(2, Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->queue === 'portal')->count());
 
         // Verificación de las 09:50: el juzgado cuenta aparte y el caso queda cubierto por radicado.
         Carbon::setTestNow(Carbon::parse('2026-11-26 09:50', 'America/Bogota')->utc());

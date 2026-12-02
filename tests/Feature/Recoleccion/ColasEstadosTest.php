@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Jobs\RecolectarLote;
 use App\Recoleccion\ColasEstados;
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use RuntimeException;
 use Tests\TestCase;
@@ -12,6 +13,9 @@ use Tests\TestCase;
 /** Envíos sin duplicados de la corrida de estados. */
 class ColasEstadosTest extends TestCase
 {
+    // porRadicado consulta las revisiones de CPNU del día (fix C1).
+    use RefreshDatabase;
+
     public function test_prioritaria_deduplica_por_estado_y_caso(): void
     {
         Queue::fake();
