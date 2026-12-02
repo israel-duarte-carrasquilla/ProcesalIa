@@ -187,6 +187,23 @@ class ClienteCpnuTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_devuelve_aparte_el_resto_de_la_pagina_donde_esta_el_conocido(): void
+    {
+        // CPNU ordena por fecha de la actuación: una registrada tarde con fecha vieja (3) queda debajo
+        // de la última conocida (4), en la misma página.
+        $mk = fn (int $id) => ['idRegActuacion' => $id, 'actuacion' => "A$id"];
+        Http::fake([
+            '*pagina=1*' => Http::response(['actuaciones' => [$mk(5), $mk(4), $mk(3), $mk(2)], 'paginacion' => ['cantidadPaginas' => 2]]),
+            '*pagina=2*' => Http::response(['actuaciones' => [$mk(1)], 'paginacion' => ['cantidadPaginas' => 2]]),
+        ]);
+
+        $res = app(ClienteCpnu::class)->actuacionesHasta(1, 4);
+
+        $this->assertSame([5], array_map(fn ($x) => $x->idRegActuacion, $res->actuaciones));
+        $this->assertSame([2, 3], array_map(fn ($x) => $x->idRegActuacion, $res->restoPagina));
+        Http::assertSentCount(1); // no pide la página siguiente
+    }
+
     public function test_actuaciones_corta_en_pagina_posterior(): void
     {
         $this->fakeActuaciones();

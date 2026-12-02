@@ -71,6 +71,7 @@ class ClienteCpnu
     public function actuacionesHasta(int $idProceso, ?int $ultimoIdConocido): ResultadoActuaciones
     {
         $nuevas = [];
+        $resto = [];
         $vistos = [];
         $encontro = $ultimoIdConocido === null;
         $pagina = 1;
@@ -80,23 +81,30 @@ class ClienteCpnu
             $lista = $r['actuaciones'] ?? [];
             foreach ($lista as $a) {
                 $act = $this->formato(fn () => ActuacionCpnu::desdeArray($a));
-                if ($ultimoIdConocido !== null && $act->idRegActuacion === $ultimoIdConocido) {
+                if (! $encontro && $act->idRegActuacion === $ultimoIdConocido) {
+                    // Se termina de leer esta página (ya descargada, sin costo): debajo puede venir
+                    // una registrada tarde con fecha vieja. No se pide la siguiente.
                     $encontro = true;
-                    break 2;
+
+                    continue;
                 }
                 if (isset($vistos[$act->idRegActuacion])) {
                     continue;
                 }
                 $vistos[$act->idRegActuacion] = true;
-                $nuevas[] = $act;
+                if ($encontro && $ultimoIdConocido !== null) {
+                    $resto[] = $act;
+                } else {
+                    $nuevas[] = $act;
+                }
             }
-            if ($lista === []) {
+            if ($lista === [] || ($encontro && $ultimoIdConocido !== null)) {
                 break;
             }
             $pagina++;
         } while ($pagina <= $total);
 
-        return new ResultadoActuaciones(array_reverse($nuevas), $encontro);
+        return new ResultadoActuaciones(array_reverse($nuevas), $encontro, array_reverse($resto));
     }
 
     /**
