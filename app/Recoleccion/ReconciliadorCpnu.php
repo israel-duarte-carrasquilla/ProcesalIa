@@ -54,8 +54,15 @@ final class ReconciliadorCpnu
         $r->error('cpnu', ErrorFuente::LIMITADO, "{$contexto}: {$e->getMessage()}");
     }
 
-    /** Un radicado: búsqueda, plan por proceso (ConsultaCpnu) y escritura en una transacción. */
-    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void
+    /**
+     * Un radicado: búsqueda, plan por proceso (ConsultaCpnu) y escritura en una transacción.
+     *
+     * $ligera (revisión diaria, Task 11): tras la búsqueda (la única petición), si los procesos, su
+     * fechaUltimaActuacion y la marca de privado son los guardados (sinCambios()) y a ninguna
+     * instancia le toca el refresco semanal, no se pide nada más. Si algo cambió, sigue el camino
+     * completo de siempre; a las instancias con refresco semanal pendiente, el plan completo.
+     */
+    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $ligera = false): void
     {
         try {
             $procesos = $cpnu->buscarPorRadicado($radicado);
@@ -82,11 +89,26 @@ final class ReconciliadorCpnu
             return;
         }
 
+        /** @var array<string, true> $refrescar idProceso con refresco semanal pendiente */
+        $refrescar = [];
+        if ($ligera) {
+            Instancia::whereIn('cpnu_id_proceso', array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos))
+                ->where('es_privado', false)->get()
+                ->each(function (Instancia $i) use (&$refrescar) {
+                    if (RefrescoSemanal::toca($i)) {
+                        $refrescar[(string) $i->cpnu_id_proceso] = true;
+                    }
+                });
+            if ($refrescar === [] && $this->sinCambios($caso, $radicado, $procesos)) {
+                return;
+            }
+        }
+
         // 1. Consultar la fuente (sin transacción abierta). Las fallas de un proceso son secundarias.
         $planes = [];
         foreach ($procesos as $p) {
             try {
-                $planes[] = $this->consulta->planProceso($p, $cpnu, $r);
+                $planes[] = $this->consulta->planProceso($p, $cpnu, $r, isset($refrescar[(string) $p->idProceso]));
             } catch (ErrorFuente $e) {
                 if ($e->tipo === ErrorFuente::LIMITADO) {
                     // Se guarda lo ya consultado y no se le pide nada más a CPNU.
@@ -108,6 +130,44 @@ final class ReconciliadorCpnu
                 $caso->marcarNovedad(now());
             }
         });
+    }
+
+    /**
+     * ¿Lo que CPNU devolvió para el radicado es lo guardado? Mismos procesos (ni nuevos ni quitados),
+     * cada uno con instancia de este caso, no solo_portal, la misma marca de privado y, si no es
+     * privado, la misma fechaUltimaActuacion. Una instancia que la búsqueda no marca privada pero
+     * que quedó privada porque CPNU negó su detalle cuenta igual si ese detalle se intentó en las
+     * últimas 24 h (el reintento de siempre, una vez al día).
+     *
+     * @param  list<ProcesoCpnu>  $procesos
+     */
+    private function sinCambios(Caso $caso, string $radicado, array $procesos): bool
+    {
+        $ids = array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos);
+        if (count(array_unique($ids)) !== count($ids)) {
+            return false;
+        }
+        $guardadas = Instancia::whereIn('cpnu_id_proceso', $ids)->get()->keyBy(fn (Instancia $i) => (string) $i->cpnu_id_proceso);
+        foreach ($procesos as $p) {
+            $i = $guardadas->get((string) $p->idProceso);
+            if ($i === null || (int) $i->caso_id !== (int) $caso->id || $i->solo_portal) {
+                return false;
+            }
+            if ($i->es_privado !== $p->esPrivado) {
+                $negadoReciente = $i->es_privado && $i->detalle_revisado_at !== null && $i->detalle_revisado_at->gt(now()->subHours(24));
+                if (! $negadoReciente) {
+                    return false;
+                }
+
+                continue;
+            }
+            if (! $p->esPrivado && $i->ultima_actuacion_fecha?->format('Y-m-d') !== $p->fechaUltimaActuacion) {
+                return false;
+            }
+        }
+
+        return ! Instancia::where('caso_id', $caso->id)->where('radicado', $radicado)
+            ->whereNotNull('cpnu_id_proceso')->whereNotIn('cpnu_id_proceso', $ids)->exists();
     }
 
     private function aplicarPlan(Caso $caso, string $radicado, array $plan, ResultadoRecoleccion $r): void
@@ -180,6 +240,10 @@ final class ReconciliadorCpnu
                 'ultima_actuacion_fecha' => $p->fechaUltimaActuacion,
                 'ultima_revision_at' => now(),
             ]);
+            // Primera carga (todas las actuaciones) o refresco semanal: cuenta como refresco completo.
+            if (($plan['completo'] ?? false) || $plan['instancia'] === null) {
+                $instancia->refresco_completo_at = now();
+            }
         }
 
         $nueva = ! $instancia->exists;

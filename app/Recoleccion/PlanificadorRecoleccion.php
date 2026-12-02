@@ -235,7 +235,7 @@ class PlanificadorRecoleccion
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
             $lote?->enCurso($id);
-            $r = $this->recolectarCaso($caso, $deCaso);
+            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false);
             if ($r === null) {
                 $out['saltados']++;
                 if ($prioritaria) {
@@ -267,7 +267,7 @@ class PlanificadorRecoleccion
 
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
-                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria);
+                $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote?->ligera ?? false);
             }
         }
         if ($tomados !== []) {
@@ -305,7 +305,7 @@ class PlanificadorRecoleccion
      *
      * @param  list<int>  $casoIds
      */
-    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false): void
+    public function despacharSeguimiento(array $casoIds, string $fuente, CarbonInterface $hasta, CarbonInterface $origen, bool $prioritaria = false, bool $ligera = false): void
     {
         if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
             $this->abandonar($casoIds, $fuente);
@@ -323,6 +323,7 @@ class PlanificadorRecoleccion
             return;
         }
         $lote = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
+        $lote->ligera = $ligera && ! $prioritaria;
         if ($prioritaria) {
             $lote->prioritaria = true;
             $lote->onQueue(RecolectarLote::COLA_PRIORITARIA);
@@ -417,15 +418,16 @@ class PlanificadorRecoleccion
      * Recolecta un caso con las fuentes dadas (ya filtradas). null si otra corrida tiene el lock.
      *
      * @param  list<string>  $fuentes
+     * @param  bool  $ligera  revisión ligera de CPNU (Task 11)
      */
-    public function recolectarCaso(Caso $caso, array $fuentes): ?ResultadoRecoleccion
+    public function recolectarCaso(Caso $caso, array $fuentes, bool $ligera = false): ?ResultadoRecoleccion
     {
         $lock = Cache::lock("recolectar-caso:{$caso->id}", self::LOCK_SEGUNDOS);
         if (! $lock->get()) {
             return null;
         }
         try {
-            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes);
+            return $this->reconciliador->recolectar($caso, app(ClienteCpnu::class), app(ClientePortal::class), $fuentes, $ligera);
         } finally {
             $lock->release();
         }

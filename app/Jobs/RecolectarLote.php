@@ -98,6 +98,13 @@ class RecolectarLote implements ShouldQueue
     /** POR_RADICADO, CONFIRMACION o null. */
     public ?string $proposito = null;
 
+    /**
+     * Revisión ligera de CPNU (Task 11): una petición por radicado si nada cambió. La llevan los
+     * lotes de confirmación y por radicado (para()) y sus copias y seguimientos; la prioritaria,
+     * la carga inicial y los manuales siguen completos.
+     */
+    public bool $ligera = false;
+
     /** Identidad del lote (para anotar sus casos hechos y que failed() no los repita). */
     public string $loteId = '';
 
@@ -292,16 +299,21 @@ class RecolectarLote implements ShouldQueue
         $lote = new self(array_values($casoIds), $this->fuentes, $this->origen, $this->esSeguimiento() ? $hasta->getTimestamp() : null);
         $lote->prioritaria = $this->prioritaria;
         $lote->proposito = $this->proposito;
+        $lote->ligera = $this->ligera;
         $lote->onQueue($this->queue);
         $lote->delay($hasta);
 
         return $lote;
     }
 
-    /** Marca el propósito del lote (POR_RADICADO, CONFIRMACION): sus claves se sueltan al hacerse cada caso. */
+    /**
+     * Marca el propósito del lote (POR_RADICADO, CONFIRMACION): sus claves se sueltan al hacerse
+     * cada caso. Los dos son revisiones de rutina: CPNU va ligera.
+     */
     public function para(string $proposito): self
     {
         $this->proposito = $proposito;
+        $this->ligera = in_array($proposito, [self::POR_RADICADO, self::CONFIRMACION], true);
 
         return $this;
     }

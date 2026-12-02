@@ -12,7 +12,8 @@ use App\Models\Instancia;
 /**
  * Fase de consulta de CPNU para un radicado (sin transacción abierta): arma el plan de cada
  * proceso (detalle, sujetos, actuaciones nuevas y documentos), con el tope de consultas de
- * documentos por radicado y corrida (fuentes.recoleccion.max_documentos_por_corrida).
+ * documentos por radicado y corrida (fuentes.recoleccion.max_documentos_por_corrida). Con
+ * $completo (refresco semanal de la revisión ligera) pide detalle, sujetos y todas las actuaciones.
  * ReconciliadorCpnu lo escribe después.
  */
 final class ConsultaCpnu
@@ -44,12 +45,14 @@ final class ConsultaCpnu
      *
      * @return array{proceso: ProcesoCpnu, instancia: ?Instancia, privado: bool, detalle: ?DetalleCpnu, sujetos: ?array, actuaciones: ?array, documentos: array<int, array>, diferidos: array<int, true>, reintentos: array<int, ?array>, urls: array<int, string>}
      */
-    public function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r): array
+    public function planProceso(ProcesoCpnu $p, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $completo = false): array
     {
         $instancia = Instancia::where('cpnu_id_proceso', (string) $p->idProceso)->first();
         $plan = [
             'proceso' => $p, 'instancia' => $instancia, 'privado' => $p->esPrivado, 'detalle' => null, 'sujetos' => null,
             'actuaciones' => null, 'documentos' => [], 'diferidos' => [], 'reintentos' => [], 'urls' => [],
+            // Refresco semanal (RefrescoSemanal): detalle, sujetos y todas las actuaciones.
+            'completo' => $completo,
         ];
 
         // Privado: CPNU niega Detalle, Sujetos, Actuaciones y Documentos (404). No se piden.
@@ -57,7 +60,8 @@ final class ConsultaCpnu
             return $plan;
         }
 
-        $refrescarDetalle = $instancia === null
+        $refrescarDetalle = $completo
+            || $instancia === null
             || $instancia->detalle_revisado_at === null
             || $instancia->detalle_revisado_at->lt(now()->subHours(24));
 
@@ -85,7 +89,8 @@ final class ConsultaCpnu
             }
         }
 
-        $pedirActuaciones = $instancia === null
+        $pedirActuaciones = $completo
+            || $instancia === null
             || $instancia->ultima_actuacion_fecha?->format('Y-m-d') !== $p->fechaUltimaActuacion
             || $instancia->ultima_revision_at === null
             || $instancia->ultima_revision_at->lt(now()->subHours(24));
@@ -104,7 +109,8 @@ final class ConsultaCpnu
     private function pedirActuaciones(array &$plan, ?Instancia $instancia, ClienteCpnu $cpnu, ResultadoRecoleccion $r): void
     {
         $p = $plan['proceso'];
-        $ultimoConocido = $instancia === null ? null : $instancia->actuaciones()
+        // Refresco completo: todas las actuaciones (un auto registrado tarde puede quedar debajo de la última conocida).
+        $ultimoConocido = $instancia === null || $plan['completo'] ? null : $instancia->actuaciones()
             ->orderByDesc('cons_actuacion')
             ->orderByDesc('fecha_registro')
             ->orderByDesc('cpnu_id_reg_actuacion')
