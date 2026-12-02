@@ -322,4 +322,14 @@ class RevisionLigeraTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), 'NumeroRadicacion') && str_contains($r->url(), 'pagina=2'));
         $this->assertSame('sin_cambios', $this->ultimaCpnu($caso)->resultado);
     }
+
+    public function test_sin_refresco_y_creada_hace_mas_de_8_dias_toca_cualquier_dia(): void
+    {
+        $vieja = (new Instancia)->forceFill(['id' => 10, 'refresco_completo_at' => null, 'created_at' => now()->subDays(9)]);
+        $this->assertSame(7, collect(range(0, 6))->filter(fn (int $d) => RefrescoSemanal::toca($vieja, now()->addDays($d)))->count());
+        $this->assertTrue(RefrescoSemanal::vencido($vieja));
+
+        $nueva = (new Instancia)->forceFill(['id' => 10, 'refresco_completo_at' => null, 'created_at' => now()->subDays(2)]);
+        $this->assertFalse(RefrescoSemanal::vencido($nueva));
+    }
 }

@@ -18,6 +18,8 @@ return new class extends Migration
     {
         Schema::table('revisiones', function (Blueprint $table) {
             $table->string('modo', 10)->nullable();
+            // ConfirmacionContinua::segundosPorCaso(): revisiones ligeras de las últimas 24 h.
+            $table->index(['modo', 'inicio'], 'revisiones_modo_inicio_index');
         });
         Schema::table('instancias', function (Blueprint $table) {
             $table->dateTime('refresco_completo_at')->nullable();
@@ -27,6 +29,7 @@ return new class extends Migration
     public function down(): void
     {
         Schema::table('revisiones', function (Blueprint $table) {
+            $table->dropIndex('revisiones_modo_inicio_index');
             $table->dropColumn('modo');
         });
         Schema::table('instancias', function (Blueprint $table) {

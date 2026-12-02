@@ -5,6 +5,7 @@ namespace Tests\Feature\Recoleccion;
 use App\Enums\Rol;
 use App\Jobs\RecolectarLote;
 use App\Models\Caso;
+use App\Models\Instancia;
 use App\Models\Revision;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ConfirmacionContinua;
@@ -265,6 +266,28 @@ class ConfirmacionContinuaTest extends TestCase
 
         $this->assertSame(1, $res['encolados']);
         Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_con_deficit_van_primero_los_casos_con_el_refresco_semanal_vencido(): void
+    {
+        Log::spy();
+        config(['fuentes.confirmacion.horas_habil' => 1, 'fuentes.confirmacion.segundos_por_caso' => 1620]); // caben 2
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        [$a, $b, $c, $d] = $this->casos(4);
+        $this->revision($a, 'cpnu', '2026-11-25 08:00');
+        $this->revision($b, 'cpnu', '2026-11-25 09:00');
+        $this->revision($c, 'cpnu', '2026-11-26 07:00');
+        $this->revision($d, 'cpnu', '2026-11-26 08:00');
+        $inst = fn (Caso $k, array $campos) => Instancia::create(['caso_id' => $k->id, 'radicado' => $k->radicado_base.'00', 'cod_despacho' => substr($k->radicado_base, 0, 12),
+            'cpnu_id_proceso' => (string) $k->id] + $campos);
+        $inst($a, ['refresco_completo_at' => now()->subDay()]);
+        $inst($b, ['refresco_completo_at' => now()->subDay()]);
+        $inst($c, ['refresco_completo_at' => now()->subDays(9)]);            // vencido
+        $inst($d, ['refresco_completo_at' => null, 'created_at' => now()->subDays(10)]); // nunca, y vieja
+
+        app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame([$c->id, $d->id], $this->encolados());
     }
 
     public function test_los_segundos_por_caso_salen_de_la_duracion_de_las_revisiones_ligeras(): void

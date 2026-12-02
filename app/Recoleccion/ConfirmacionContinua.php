@@ -16,8 +16,9 @@ use Illuminate\Support\Facades\Log;
  * si nada cambió) con los casos revisados hace más tiempo. Meta: el 100 % de los casos activos cada
  * día (el dueño rechazó revisar cada 2 días; ya no existe CONFIRMACION_CADA_DIAS).
  *
- * - Día hábil: casos_activos / horas_habil (24) por hora, primero los que llevan más tiempo sin una
- *   consulta correcta de CPNU. El portal no va aquí: lo cubren las corridas de estados y, para los
+ * - Día hábil: casos_activos / horas_habil (24) por hora, primero los que tienen el refresco semanal
+ *   vencido (RefrescoSemanal::casosVencidos()) y luego los que llevan más tiempo sin una consulta
+ *   correcta de CPNU. El portal no va aquí: lo cubren las corridas de estados y, para los
  *   casos sin cobertura de estados, los lotes por radicado de la cola portal (ColasEstados).
  * - Fin de semana o festivo: verificación 1 a 1 de TODOS los casos, casos_activos / horas_no_habil
  *   (20) por hora: CPNU (ligera) en la cola de recolección y el portal aparte, en lotes de la cola
@@ -144,8 +145,14 @@ final class ConfirmacionContinua
         $cupo = $necesarios === 0 ? 0 : max(0, min($necesarios, max(1, $capacidad) - $atraso));
 
         $clave = fn (int $id) => RecolectarLote::clavePendiente(RecolectarLote::CONFIRMACION, $id);
+        // Primero los casos con el refresco semanal vencido (con déficit, que no se queden atrás).
+        $vencidos = RefrescoSemanal::casosVencidos($ids);
+        $ordenados = $this->ordenar($ids, ['cpnu']);
+        $enVencidos = array_flip($vencidos);
+        $ordenados = [...array_values(array_filter($ordenados, fn (int $id) => isset($enVencidos[$id]))),
+            ...array_values(array_filter($ordenados, fn (int $id) => ! isset($enVencidos[$id])))];
         $elegidos = array_slice(array_values(array_filter(
-            $this->ordenar($ids, ['cpnu']),
+            $ordenados,
             fn (int $id) => ! Cache::has($clave($id)),
         )), 0, $cupo);
         foreach (array_chunk($elegidos, max(1, (int) config('fuentes.recoleccion.lote', 10))) as $lote) {
