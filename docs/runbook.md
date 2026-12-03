@@ -189,7 +189,7 @@ procesalia-queue         */5 * * * * flock -n ~/procesalia/storage/framework/cac
 procesalia-recoleccion   */5 * * * * flock -n ~/procesalia/storage/framework/cache/recoleccion.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=recoleccion --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-prioritaria   */5 * * * * flock -n ~/procesalia/storage/framework/cache/prioritaria.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=prioritaria --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-estados       */5 * * * * flock -n ~/procesalia/storage/framework/cache/estados.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=estados --max-time=290 --timeout=130 --memory=384 >> /dev/null 2>&1
-procesalia-portal        */5 * * * * flock -n ~/procesalia/storage/framework/cache/portal.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=portal --max-time=290 --timeout=300 >> /dev/null 2>&1
+procesalia-portal        */5 * * * * flock -n ~/procesalia/storage/framework/cache/portal.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=portal-ventana,portal --max-time=290 --timeout=300 >> /dev/null 2>&1
 procesalia-carga-inicial */5 * * * * flock -n ~/procesalia/storage/framework/cache/carga-inicial.lock /usr/local/bin/php ~/procesalia/artisan queue:work --queue=carga_inicial --max-time=290 --timeout=300 --memory=384 >> /dev/null 2>&1
 procesalia-respaldo-bd   30 8 * * * bash ~/procesalia/scripts/respaldar-bd.sh >> ~/backups/respaldo.log 2>&1
 ```

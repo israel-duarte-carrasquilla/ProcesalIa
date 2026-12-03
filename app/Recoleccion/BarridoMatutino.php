@@ -2,10 +2,12 @@
 
 namespace App\Recoleccion;
 
+use App\Dominio\Calendario\CalendarioHabil;
 use App\Models\Caso;
 use App\Models\IncidenteFuente;
 use App\Models\Revision;
 use App\Models\Seguimiento;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -58,6 +60,19 @@ final class BarridoMatutino
     ];
 
     public function __construct(private readonly DirectorioDespachos $directorio) {}
+
+    /** Hora de la verificación (Bogotá): fin de la ventana de la garantía. */
+    public const HORA_VERIFICACION = '09:50';
+
+    /** ¿Día hábil entre las 08:00 y las 09:50 de Bogotá? (ColasEstados::portal() da prioridad a los que faltan). */
+    public static function enVentana(?CarbonInterface $momento = null): bool
+    {
+        $m = Carbon::instance($momento ?? now())->setTimezone(self::ZONA);
+        $hora = $m->format('H:i');
+
+        return $hora >= sprintf('%02d:00', self::HORA_DESDE) && $hora < self::HORA_VERIFICACION
+            && (new CalendarioHabil)->esHabil($m);
+    }
 
     /** 08:00 de Bogotá del día en curso (en Bogotá), en UTC. */
     public static function inicioDeHoy(): Carbon

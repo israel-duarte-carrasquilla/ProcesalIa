@@ -66,6 +66,9 @@ return [
         // Cola de los lotes solo de portal por radicado (Task 11, RecolectarLote::portal()): worker
         // propio (procesalia-portal), sin el canal de CPNU ni los puestos de recolección.
         'cola_portal' => env('PORTAL_COLA', 'portal'),
+        // Cola del portal para la garantía de la mañana (08:00-09:50 hábil): casos sin revisión del
+        // portal desde las 08:00. El mismo worker la atiende primero (--queue=portal-ventana,portal).
+        'cola_portal_ventana' => env('PORTAL_VENTANA_COLA', 'portal-ventana'),
         // Lotes que pueden correr a la vez (puestos recoleccion-worker-slot-{n}); el resto espera.
         'max_workers' => (int) env('RECOLECCION_MAX_WORKERS', 1),
         // Tope por radicado y por corrida de consultas secundarias (primera carga de un caso con

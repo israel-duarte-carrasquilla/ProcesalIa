@@ -406,7 +406,8 @@ class GenerarPrefijosTest extends TestCase
         $this->assertSame(1, $r->porRadicado);
         // Task 11: CPNU (ligera) en recoleccion y el portal aparte, en la cola portal.
         Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['cpnu']);
-        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['portal']);
+        // A las 08:00 (ventana de la garantía) el caso sin portal desde las 08:00 va a la cola que el worker atiende primero.
+        Queue::assertPushedOn('portal-ventana', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$cali->caso_id] && $j->fuentes === ['portal']);
 
         // Hechos los lotes (CPNU y portal), la corrida siguiente lo vuelve a mandar por radicado.
         Cache::forget(RecolectarLote::clavePendiente(RecolectarLote::POR_RADICADO, $cali->caso_id));
@@ -418,7 +419,8 @@ class GenerarPrefijosTest extends TestCase
         $this->assertSame(1, $corrida()->porRadicado);
         // Fix C1: CPNU ya se consultó hoy (08:10): solo el portal se repite.
         Queue::assertPushed(RecolectarLote::class, 3);
-        $this->assertSame(2, Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->queue === 'portal')->count());
+        // A las 09:00 ya tiene portal desde las 08:00 (08:10): va a la cola portal normal.
+        $this->assertSame(['portal-ventana', 'portal'], Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->fuentes === ['portal'])->map(fn (RecolectarLote $j) => $j->queue)->values()->all());
 
         // Verificación de las 09:50: el juzgado cuenta aparte y el caso queda cubierto por radicado.
         Carbon::setTestNow(Carbon::parse('2026-11-26 09:50', 'America/Bogota')->utc());

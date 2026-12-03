@@ -124,8 +124,42 @@ final class ColasEstados
      */
     public static function portal(array $casoIds): array
     {
-        return self::enviar($casoIds, RecolectarLote::clavePendiente(RecolectarLote::PORTAL, 0, true), now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1),
-            fn (array $ids) => dispatch(RecolectarLote::portal($ids)), max(1, (int) config('fuentes.recoleccion.lote', 10)));
+        $hasta = now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1);
+        $tamano = max(1, (int) config('fuentes.recoleccion.lote', 10));
+        $ventana = [];
+        if (BarridoMatutino::enVentana()) {
+            // Garantía de la mañana: los que aún no tienen portal desde las 08:00 van a la cola que el
+            // worker atiende primero, aunque sigan en un lote viejo (de las 07:00) de la cola portal.
+            $cubiertos = array_flip(self::conPortalDesde($casoIds, BarridoMatutino::inicioDeHoy()));
+            $faltan = array_values(array_filter(array_map('intval', $casoIds), fn (int $id) => ! isset($cubiertos[$id])));
+            $ventana = self::enviar($faltan, RecolectarLote::clavePendiente(RecolectarLote::PORTAL_VENTANA, 0, true), $hasta,
+                fn (array $ids) => dispatch(RecolectarLote::portal($ids, ventana: true)), $tamano);
+            $casoIds = array_keys($cubiertos);
+        }
+        $normal = self::enviar($casoIds, RecolectarLote::clavePendiente(RecolectarLote::PORTAL, 0, true), $hasta,
+            fn (array $ids) => dispatch(RecolectarLote::portal($ids)), $tamano);
+        $todos = [...$ventana, ...$normal];
+        sort($todos);
+
+        return $todos;
+    }
+
+    /**
+     * De $casoIds, los que tienen una revisión correcta (ok o sin_cambios) del portal desde $desde.
+     *
+     * @param  list<int>  $casoIds
+     * @return list<int>
+     */
+    private static function conPortalDesde(array $casoIds, CarbonInterface $desde): array
+    {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $casoIds))), 500) as $parte) {
+            array_push($out, ...Revision::query()->toBase()->whereIn('caso_id', $parte)->where('fuente', 'portal')
+                ->whereIn('resultado', ['ok', 'sin_cambios'])->where('inicio', '>=', $desde)
+                ->distinct()->pluck('caso_id')->map(fn ($id) => (int) $id)->all());
+        }
+
+        return $out;
     }
 
     /**

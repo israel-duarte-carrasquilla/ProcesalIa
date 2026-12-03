@@ -73,6 +73,9 @@ class RecolectarLote implements ShouldQueue
     /** Lote solo de portal por radicado en la cola 'portal' (Task 11; clave lote-pendiente:portal:{caso}). */
     public const PORTAL = 'portal';
 
+    /** Lote del portal de la garantía de la mañana (cola portal-ventana, ColasEstados::portal()). */
+    public const PORTAL_VENTANA = 'portal-ventana';
+
     /** Un lote que falla reencola sus casos pendientes en estos minutos. */
     public const ESPERA_FALLA_MIN = 5;
 
@@ -148,11 +151,11 @@ class RecolectarLote implements ShouldQueue
      *
      * @param  list<int>  $casoIds
      */
-    public static function portal(array $casoIds): self
+    public static function portal(array $casoIds, bool $ventana = false): self
     {
         $lote = new self(array_values($casoIds), ['portal']);
-        $lote->proposito = self::PORTAL;
-        $lote->onQueue(self::colaPortal());
+        $lote->proposito = $ventana ? self::PORTAL_VENTANA : self::PORTAL;
+        $lote->onQueue($ventana ? self::colaPortalVentana() : self::colaPortal());
 
         return $lote;
     }
@@ -162,10 +165,16 @@ class RecolectarLote implements ShouldQueue
         return (string) config('fuentes.recoleccion.cola_portal', 'portal');
     }
 
+    /** Cola que el worker del portal atiende antes que colaPortal() (garantía de la mañana). */
+    public static function colaPortalVentana(): string
+    {
+        return (string) config('fuentes.recoleccion.cola_portal_ventana', 'portal-ventana');
+    }
+
     /** ¿Corre en la cola 'portal'? (sin puestos de recolección). */
     public function enColaPortal(): bool
     {
-        return $this->queue === self::colaPortal();
+        return in_array($this->queue, [self::colaPortal(), self::colaPortalVentana()], true);
     }
 
     public function esSeguimiento(): bool

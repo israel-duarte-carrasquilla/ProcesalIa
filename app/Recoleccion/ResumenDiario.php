@@ -45,6 +45,7 @@ final class ResumenDiario
             (string) config('fuentes.estados.cola', 'estados'),
             (string) config('fuentes.carga_inicial.cola', 'carga_inicial'),
             RecolectarLote::colaPortal(),
+            RecolectarLote::colaPortalVentana(),
         ];
     }
 

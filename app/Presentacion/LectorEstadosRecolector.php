@@ -85,6 +85,7 @@ final class LectorEstadosRecolector
             (string) config('fuentes.estados.cola', 'estados'),
             RecolectarLote::COLA_PRIORITARIA,
             RecolectarLote::colaPortal(),
+            RecolectarLote::colaPortalVentana(),
         ]));
         $canal = CanalCpnu::ocupadoDesde();
         $conexion = (string) config('queue.default');
