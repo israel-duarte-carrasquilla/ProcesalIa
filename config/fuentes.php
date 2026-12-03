@@ -134,6 +134,7 @@ return [
         'horas_no_habil' => 20,
         // Horas de la noche (Bogotá) en que la capacidad libre de la hora lee la página de
         // actuaciones de los casos de turno (RevisionTardias): lotes de las 01:30 a las 05:30.
+        // Todas del mismo día de Bogotá (sin cruzar la medianoche): el turno y "una vez por noche" van por fecha.
         'horas_tardias' => [1, 2, 3, 4, 5],
     ],
 

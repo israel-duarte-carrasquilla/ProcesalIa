@@ -238,8 +238,33 @@ class ActuacionesTardiasTest extends TestCase
 
         app(\App\Recoleccion\PlanificadorRecoleccion::class)->despacharSeguimiento([7], 'cpnu', now()->addMinutes(10), now(), lote: $lote);
 
+        // Lee la página, pero sin propósito: no suelta claves de "lote pendiente" de lotes más nuevos.
         Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->esSeguimiento()
-            && $j->proposito === RecolectarLote::TARDIAS && $j->ligera);
+            && $j->proposito === null && $j->leePagina() && $j->ligera);
+    }
+
+    public function test_el_seguimiento_de_otros_lotes_no_hereda_el_proposito(): void
+    {
+        Queue::fake();
+        foreach ([RecolectarLote::CONFIRMACION, RecolectarLote::POR_RADICADO] as $p) {
+            app(\App\Recoleccion\PlanificadorRecoleccion::class)->despacharSeguimiento([7], 'cpnu', now()->addMinutes(10), now(), lote: (new RecolectarLote([7], ['cpnu']))->para($p));
+            \Illuminate\Support\Facades\Cache::flush();
+        }
+
+        Queue::assertPushed(RecolectarLote::class, 2);
+        Queue::assertNotPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->proposito !== null || $j->leePagina());
+    }
+
+    public function test_una_pendiente_de_documento_sin_fecha_no_obliga_a_pedir_toda_la_lista(): void
+    {
+        $caso = $this->guardado();
+        // La 12 quedó sin fecha de actuación y sin documento, registrada hoy.
+        Actuacion::where('cpnu_id_reg_actuacion', 12)->update(['fecha_actuacion' => null, 'con_documentos' => false, 'fecha_registro' => '2026-12-02']);
+        $this->llegaTardia('2026-12-02', [CpnuFalso::nuevaActuacion(13, 'Auto Fija Fecha', '2026-12-02', '2026-12-02', cons: 131)]);
+
+        $this->correr($caso);
+
+        $this->assertSame([1, 10], end($this->cpnu->actuacionesDesde));
     }
 
     public function test_a_cada_instancia_le_toca_una_vez_cada_tres_dias(): void

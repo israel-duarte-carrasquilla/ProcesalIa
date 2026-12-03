@@ -248,7 +248,7 @@ class PlanificadorRecoleccion
             // Si CPNU se limita a mitad del lote, el reconciliador no le pide nada más y deja a cada
             // caso restante una revisión 'limitado' ("omitido por límite de CPNU").
             $lote?->enCurso($id);
-            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false, $prioritaria, $lote?->proposito === RecolectarLote::TARDIAS);
+            $r = $this->recolectarCaso($caso, $deCaso, $lote?->ligera ?? false, $prioritaria, $lote?->leePagina() ?? false);
             if ($r === null) {
                 $out['saltados']++;
                 if ($prioritaria) {
@@ -337,10 +337,11 @@ class PlanificadorRecoleccion
             return;
         }
         $seg = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
-        // El de un lote ligero sigue ligero y con su propósito (el nocturno sigue leyendo la página
-        // de actuaciones); el de un lote de la cola portal vuelve a esa cola.
+        // El de un lote ligero sigue ligero y el de uno nocturno sigue leyendo la página de
+        // actuaciones (sin propósito: no suelta claves de "lote pendiente" de lotes más nuevos); el
+        // de un lote de la cola portal vuelve a esa cola.
         $seg->ligera = ($lote?->ligera ?? false) && ! $prioritaria;
-        $seg->proposito = $prioritaria ? null : $lote?->proposito;
+        $seg->revisarPagina = ! $prioritaria && ($lote?->leePagina() ?? false);
         if ($prioritaria) {
             $seg->prioritaria = true;
             $seg->onQueue(RecolectarLote::COLA_PRIORITARIA);

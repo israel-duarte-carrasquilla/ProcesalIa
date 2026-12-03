@@ -21,6 +21,8 @@ final class RevisionTardias
 {
     public const PREFIJO_LEIDO = 'revision-tardias:leido:';
 
+    public const PREFIJO_CURSOR = 'revision-tardias:cursor:';
+
     public static function cadaDias(): int
     {
         return max(1, (int) config('fuentes.recoleccion.dias_revision_tardias', 3));
@@ -68,10 +70,47 @@ final class RevisionTardias
         return self::PREFIJO_LEIDO."{$dia}:{$casoId}";
     }
 
-    /** ¿Ya se encoló esta noche la lectura de la página del caso? */
-    public static function leidoHoy(int $casoId): bool
+    /**
+     * De $casoIds, los que aún no se encolaron esta noche (una consulta de caché por bloque).
+     *
+     * @param  list<int>  $casoIds
+     * @return list<int>
+     */
+    public static function sinLeerHoy(array $casoIds): array
     {
-        return Cache::has(self::claveLeido($casoId));
+        $out = [];
+        foreach (array_chunk($casoIds, 500) as $parte) {
+            $vals = Cache::many(array_map(fn (int $id) => self::claveLeido($id), $parte));
+            foreach ($parte as $id) {
+                if (($vals[self::claveLeido($id)] ?? null) === null) {
+                    $out[] = $id;
+                }
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Rueda: primero los casos de id mayor que el último leído en el turno anterior de este grupo,
+     * después los demás. Si la capacidad no alcanza para todo el grupo, la noche siguiente del turno
+     * sigue donde quedó (no se leen siempre los mismos).
+     *
+     * @param  list<int>  $casoIds  ordenados por id
+     * @return list<int>
+     */
+    public static function enRueda(array $casoIds): array
+    {
+        $cursor = (int) Cache::get(self::PREFIJO_CURSOR.self::turno(), 0);
+        $despues = array_values(array_filter($casoIds, fn (int $id) => $id > $cursor));
+
+        return [...$despues, ...array_values(array_filter($casoIds, fn (int $id) => $id <= $cursor))];
+    }
+
+    /** Último caso leído con la capacidad libre en este turno: la próxima noche del turno sigue después. */
+    public static function avanzarRueda(int $casoId): void
+    {
+        Cache::forever(self::PREFIJO_CURSOR.self::turno(), $casoId);
     }
 
     public static function marcarLeido(int $casoId): void

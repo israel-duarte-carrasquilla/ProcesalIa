@@ -172,10 +172,22 @@ final class ConfirmacionContinua
             $marcarConfirmacion($id);
             RevisionTardias::marcarLeido($id);
         });
+        // Sin los de esta hora ni los aún pendientes en un lote de confirmación de otra hora (no se
+        // consultan dos veces); en rueda, para que no se lean siempre los mismos. Llevan también la
+        // clave de confirmación: son una revisión ligera y el lote suelta las dos.
         $enElegidos = array_flip($elegidos);
         $libre = max(0, max(1, $capacidad) - $atraso - count($elegidos));
-        $extra = array_slice(array_values(array_filter($porLeer ?? [], fn (int $id) => ! isset($enElegidos[$id]))), 0, $libre);
-        $this->encolar($extra, RecolectarLote::TARDIAS, fn (int $id) => RevisionTardias::marcarLeido($id));
+        $extra = array_slice(array_values(array_filter(
+            RevisionTardias::enRueda($porLeer ?? []),
+            fn (int $id) => ! isset($enElegidos[$id]) && ! Cache::has($clave($id)),
+        )), 0, $libre);
+        $this->encolar($extra, RecolectarLote::TARDIAS, function (int $id) use ($marcarConfirmacion) {
+            $marcarConfirmacion($id);
+            RevisionTardias::marcarLeido($id);
+        });
+        if ($extra !== []) {
+            RevisionTardias::avanzarRueda(end($extra));
+        }
         $tardias = [
             'tardias_por_leer' => count($porLeer ?? []),
             'tardias_encoladas' => count($conPagina) + count($extra),
@@ -265,7 +277,7 @@ final class ConfirmacionContinua
             return null;
         }
 
-        return array_values(array_filter(RevisionTardias::casosDeTurno($ids), fn (int $id) => ! RevisionTardias::leidoHoy($id)));
+        return RevisionTardias::sinLeerHoy(RevisionTardias::casosDeTurno($ids));
     }
 
     private function horaBogota(): int

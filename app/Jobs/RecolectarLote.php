@@ -105,8 +105,11 @@ class RecolectarLote implements ShouldQueue
     /** Origen prioritaria: casos que aparecieron en un estado leído, en la cola 'prioritaria'. */
     public bool $prioritaria = false;
 
-    /** POR_RADICADO, CONFIRMACION o null. */
+    /** POR_RADICADO, CONFIRMACION, PORTAL, PORTAL_VENTANA, TARDIAS o null (los seguimientos no llevan). */
     public ?string $proposito = null;
+
+    /** Seguimiento de un lote TARDIAS: sigue leyendo la página de actuaciones (sin el propósito ni sus claves). */
+    public bool $revisarPagina = false;
 
     /**
      * Revisión ligera de CPNU (Task 11): una petición por radicado si nada cambió. La llevan los
@@ -269,7 +272,7 @@ class RecolectarLote implements ShouldQueue
         } finally {
             if ($canal !== null) {
                 CanalCpnu::soltar($canal);
-                CanalCpnu::registrarUso(self::usoDelCanal($this->proposito), now()->getTimestamp() - $t0);
+                CanalCpnu::registrarUso($this->cuentaDelCanal(), now()->getTimestamp() - $t0);
             }
             $puesto?->release();
         }
@@ -355,6 +358,7 @@ class RecolectarLote implements ShouldQueue
         $lote = new self(array_values($casoIds), $this->fuentes, $this->origen, $this->esSeguimiento() ? $hasta->getTimestamp() : null);
         $lote->prioritaria = $this->prioritaria;
         $lote->proposito = $this->proposito;
+        $lote->revisarPagina = $this->revisarPagina;
         $lote->ligera = $this->ligera;
         $lote->onQueue($this->queue);
         $lote->delay($hasta);
@@ -363,23 +367,25 @@ class RecolectarLote implements ShouldQueue
     }
 
     /**
-     * Marca el propósito del lote (POR_RADICADO, CONFIRMACION): sus claves se sueltan al hacerse
-     * cada caso. Los dos son revisiones de rutina: CPNU va ligera.
-     */
-    /**
      * Cuenta del canal de CPNU donde se anota el uso del lote. La confirmación y la lectura nocturna
      * (que usa la capacidad libre de la confirmación) no se descuentan de la capacidad de la hora
-     * siguiente; los demás lotes sí (ConfirmacionContinua::tamano).
+     * siguiente; los demás lotes y todos los seguimientos sí (ConfirmacionContinua::tamano).
      */
-    public static function usoDelCanal(?string $proposito): string
+    public function cuentaDelCanal(): string
     {
-        return in_array($proposito, [self::CONFIRMACION, self::TARDIAS], true) ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS;
+        return ! $this->esSeguimiento() && in_array($this->proposito, [self::CONFIRMACION, self::TARDIAS], true)
+            ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS;
+    }
+
+    /** ¿Lee la página de actuaciones de las instancias de turno (RevisionTardias)? */
+    public function leePagina(): bool
+    {
+        return $this->proposito === self::TARDIAS || $this->revisarPagina;
     }
 
     /**
      * Claves de "lote pendiente" que suelta el caso al terminar: la de su propósito y, en un lote
-     * TARDIAS, también la de confirmación (ConfirmacionContinua manda ahí los casos de la
-     * confirmación de la hora que son de turno).
+     * TARDIAS, también la de confirmación (ConfirmacionContinua pone las dos a cada caso de esos lotes).
      *
      * @return list<string>
      */
@@ -392,6 +398,10 @@ class RecolectarLote implements ShouldQueue
         };
     }
 
+    /**
+     * Marca el propósito del lote: sus claves se sueltan al hacerse cada caso. POR_RADICADO,
+     * CONFIRMACION y TARDIAS son revisiones de rutina: CPNU va ligera.
+     */
     public function para(string $proposito): self
     {
         $this->proposito = $proposito;

@@ -227,15 +227,16 @@ final class ConsultaCpnu
     private function hastaDonde(Instancia $instancia): ?string
     {
         $orden = fn ($q, string $dir) => $q->orderBy('fecha_actuacion', $dir)->orderBy('cons_actuacion', $dir)->orderBy('cpnu_id_reg_actuacion', $dir);
-        $pendiente = $orden(self::pendientesDeDocumento($instancia), 'asc')->first(['fecha_actuacion', 'cons_actuacion']);
+        // Las pendientes sin fecha o sin consecutivo no tienen lugar en ese orden: no bajan la referencia
+        // (si no, cada revisión pediría toda la lista durante DIAS_DOCUMENTO_TARDIO días).
+        $pendiente = $orden(self::pendientesDeDocumento($instancia)->whereNotNull('fecha_actuacion')->whereNotNull('cons_actuacion'), 'asc')
+            ->first(['fecha_actuacion', 'cons_actuacion']);
         $q = $instancia->actuaciones();
         if ($pendiente !== null) {
             $fecha = $pendiente->getRawOriginal('fecha_actuacion');
             $cons = $pendiente->cons_actuacion;
-            $q->where(fn ($w) => $fecha === null
-                ? $w->whereNull('fecha_actuacion')->where('cons_actuacion', '<', $cons)
-                : $w->where('fecha_actuacion', '<', $fecha)
-                    ->orWhere(fn ($m) => $m->where('fecha_actuacion', $fecha)->where('cons_actuacion', '<', $cons)));
+            $q->where(fn ($w) => $w->where('fecha_actuacion', '<', $fecha)
+                ->orWhere(fn ($m) => $m->where('fecha_actuacion', $fecha)->where('cons_actuacion', '<', $cons)));
         }
         $id = $orden($q, 'desc')->value('cpnu_id_reg_actuacion');
 
