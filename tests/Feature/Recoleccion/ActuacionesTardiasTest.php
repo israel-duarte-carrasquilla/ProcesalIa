@@ -69,6 +69,8 @@ class ActuacionesTardiasTest extends TestCase
 
     private function correr(Caso $caso, bool $revisarPagina = false): void
     {
+        // Fuera del refresco semanal (id módulo 7 = día): con MySQL los ids dependen de las pruebas previas.
+        \App\Models\Instancia::query()->update(['refresco_completo_at' => now()]);
         app(ReconciliadorCaso::class)->recolectar($caso, $this->cpnu, $this->portal, ['cpnu'], ligera: true, revisarPagina: $revisarPagina);
     }
 
