@@ -76,6 +76,9 @@ return [
         // Lo que pasa del tope se completa en las corridas siguientes.
         'max_documentos_por_corrida' => (int) env('RECOLECCION_MAX_DOCUMENTOS', 20),
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
+        // Cada cuántos días le toca a cada instancia la lectura nocturna de su página de actuaciones
+        // (RevisionTardias, desde la 01:00 de Bogotá): ve las registradas tarde con fecha vieja.
+        'dias_revision_tardias' => (int) env('RECOLECCION_DIAS_TARDIAS', 3),
     ],
 
     // Corrida de estados por juzgado (Plan 2c): cola propia de DescargarEstadoDespacho, para no

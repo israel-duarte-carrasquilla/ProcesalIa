@@ -74,15 +74,16 @@ class ReconciliadorCaso
      * @param  list<string>  $fuentes  subconjunto de ['cpnu', 'portal'] (para saltar una fuente caída)
      * @param  bool  $ligera  revisión ligera de CPNU (Task 11, ReconciliadorCpnu::radicado()); la revisión queda con modo 'ligera'
      * @param  bool  $forzarActuaciones  prioritaria: pide las actuaciones nuevas aunque la fecha de CPNU no cambie
+     * @param  bool  $revisarPagina  lote nocturno (RevisionTardias): las instancias de turno leen su página de actuaciones
      */
-    public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false, bool $forzarActuaciones = false): ResultadoRecoleccion
+    public function recolectar(Caso $caso, ClienteCpnu $cpnu, ClientePortal $portal, array $fuentes = self::FUENTES, bool $ligera = false, bool $forzarActuaciones = false, bool $revisarPagina = false): ResultadoRecoleccion
     {
         $this->cpnu->reiniciar();
         $r = new ResultadoRecoleccion;
         $radicados = $this->radicadosSeguidos($caso);
 
         if (in_array('cpnu', $fuentes, true)) {
-            $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r, $ligera, $forzarActuaciones) {
+            $this->conRevision($caso, 'cpnu', $r, function () use ($caso, $cpnu, $radicados, $r, $ligera, $forzarActuaciones, $revisarPagina) {
                 foreach ($radicados as $radicado) {
                     // Tras un 403/429 de CPNU (en esta corrida o en otra), no se le pide nada más.
                     if (LimiteCpnu::activo()) {
@@ -90,7 +91,7 @@ class ReconciliadorCaso
 
                         continue;
                     }
-                    $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnu->radicado($caso, $radicado, $cpnu, $r, $ligera, $forzarActuaciones));
+                    $this->protegido($r, 'cpnu', $radicado, fn () => $this->cpnu->radicado($caso, $radicado, $cpnu, $r, $ligera, $forzarActuaciones, $revisarPagina));
                 }
                 $this->protegido($r, 'cpnu', 'solo portal', fn () => $this->cpnu->actualizarSoloPortal($caso, $r));
                 if ($r->nuevasInstancias > 0) {

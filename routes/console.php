@@ -49,6 +49,13 @@ Schedule::command('procesalia:confirmar-casos')->everyMinute()
     ->when(fn () => FranjaProgramada::abrir('confirmar-casos', range(0, 23), 30))
     ->onFailure(fn () => FranjaProgramada::liberar('confirmar-casos'))
     ->withoutOverlapping(10)->onOneServer();
+// Actuaciones registradas tarde (RevisionTardias): cada noche desde la 01:00, las instancias de turno
+// (una de cada 3 días) leen su página de actuaciones de CPNU. Canal libre de noche.
+Schedule::command('procesalia:revisar-tardias')->everyMinute()
+    ->when($activa)
+    ->when(fn () => FranjaProgramada::abrir('revisar-tardias', [1]))
+    ->onFailure(fn () => FranjaProgramada::liberar('revisar-tardias'))
+    ->withoutOverlapping(10)->onOneServer();
 // Catálogo de despachos (Plan 2c, Task 8): portada pública del portal, cada domingo a las 03:00.
 Schedule::command('procesalia:importar-catalogo-portal')->everyMinute()
     ->when($activa)->when(fn () => now()->setTimezone(FranjaProgramada::ZONA)->isSunday())

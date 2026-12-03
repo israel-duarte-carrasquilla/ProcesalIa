@@ -73,6 +73,9 @@ class RecolectarLote implements ShouldQueue
     /** Lote solo de portal por radicado en la cola 'portal' (Task 11; clave lote-pendiente:portal:{caso}). */
     public const PORTAL = 'portal';
 
+    /** Lote nocturno de actuaciones tardías (RevisionTardias): revisión ligera que lee la página de actuaciones. */
+    public const TARDIAS = 'tardias';
+
     /** Lote del portal de la garantía de la mañana (cola portal-ventana, ColasEstados::portal()). */
     public const PORTAL_VENTANA = 'portal-ventana';
 
@@ -366,7 +369,7 @@ class RecolectarLote implements ShouldQueue
     public function para(string $proposito): self
     {
         $this->proposito = $proposito;
-        $this->ligera = in_array($proposito, [self::POR_RADICADO, self::CONFIRMACION], true);
+        $this->ligera = in_array($proposito, [self::POR_RADICADO, self::CONFIRMACION, self::TARDIAS], true);
 
         return $this;
     }

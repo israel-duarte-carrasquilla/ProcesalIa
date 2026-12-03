@@ -165,13 +165,16 @@ final class ConsultaCpnu
             $r->aviso('cpnu', "Proceso {$p->idProceso}: no se encontró la última actuación conocida ({$ultimoConocido}); se revisaron todas.");
         }
 
-        $ids = array_map(fn ($a) => $a->idRegActuacion, $res->actuaciones);
+        // Debajo de la última conocida, en su misma página, puede venir una registrada tarde con fecha
+        // vieja (CPNU ordena por fecha de la actuación): también cuenta si no está guardada.
+        $vistas = [...$res->restoPagina, ...$res->actuaciones];
+        $ids = array_map(fn ($a) => $a->idRegActuacion, $vistas);
         $guardadas = Actuacion::whereIn('cpnu_id_reg_actuacion', $ids)->get(['id', 'cpnu_id_reg_actuacion', 'con_documentos'])
             ->keyBy(fn (Actuacion $a) => (int) $a->cpnu_id_reg_actuacion);
         $conocidas = $guardadas->all();
 
         $nuevas = [];
-        foreach ($res->actuaciones as $a) {
+        foreach ($vistas as $a) {
             if (! isset($conocidas[$a->idRegActuacion]) && ! isset($nuevas[$a->idRegActuacion])) {
                 $nuevas[$a->idRegActuacion] = $a;
             }

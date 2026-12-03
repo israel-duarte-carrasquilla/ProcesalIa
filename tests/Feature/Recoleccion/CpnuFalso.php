@@ -38,6 +38,9 @@ class CpnuFalso extends ClienteCpnu
     /** @var list<string> */
     public array $llamadas = [];
 
+    /** Actuaciones por página de la lista de CPNU (la real trae 40). */
+    public int $porPagina = 40;
+
     /** @var list<array{0: int, 1: ?int}> (idProceso, último id conocido) de cada actuacionesHasta */
     public array $actuacionesDesde = [];
 
@@ -83,17 +86,23 @@ class CpnuFalso extends ClienteCpnu
         if ($this->noEncontrarConocido) {
             return new ResultadoActuaciones($todas, false);
         }
+        // La lista de CPNU es el arreglo al revés (la más nueva primero), en páginas de $porPagina.
+        $lista = array_values(array_reverse($todas));
         $nuevas = [];
+        $resto = [];
         $encontro = $ultimoIdConocido === null;
-        foreach (array_reverse($todas) as $a) {
+        foreach ($lista as $k => $a) {
             if ($a->idRegActuacion === $ultimoIdConocido) {
                 $encontro = true;
+                // Como el cliente real: el resto de esa misma página, aparte.
+                $finPagina = intdiv($k, $this->porPagina) * $this->porPagina + $this->porPagina;
+                $resto = array_slice($lista, $k + 1, $finPagina - $k - 1);
                 break;
             }
             $nuevas[] = $a;
         }
 
-        return new ResultadoActuaciones(array_reverse($nuevas), $encontro);
+        return new ResultadoActuaciones(array_reverse($nuevas), $encontro, array_reverse($resto));
     }
 
     public function documentosActuacion(int $idRegActuacion): array

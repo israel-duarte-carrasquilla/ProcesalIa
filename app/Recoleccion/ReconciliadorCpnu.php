@@ -65,8 +65,12 @@ final class ReconciliadorCpnu
      *
      * $forzarActuaciones (prioritaria): pide las actuaciones nuevas aunque la fecha no cambie y la
      * revisión ligera haya dejado ultima_revision_at al día (el caso apareció en un estado).
+     *
+     * $revisarPagina (lote nocturno, RevisionTardias): en la revisión ligera, las instancias de turno
+     * leen su página de actuaciones aunque nada haya cambiado, para ver las registradas tarde con
+     * fecha vieja (no cambian fechaUltimaActuacion).
      */
-    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $ligera = false, bool $forzarActuaciones = false): void
+    public function radicado(Caso $caso, string $radicado, ClienteCpnu $cpnu, ResultadoRecoleccion $r, bool $ligera = false, bool $forzarActuaciones = false, bool $revisarPagina = false): void
     {
         try {
             $procesos = $cpnu->buscarPorRadicado($radicado);
@@ -103,7 +107,7 @@ final class ReconciliadorCpnu
             foreach ($guardadas as $i) {
                 if (RefrescoSemanal::toca($i)) {
                     $refrescar[(string) $i->cpnu_id_proceso] = true;
-                } elseif (ConsultaCpnu::actuacionReciente($i) || ConsultaCpnu::conDocumentoPendiente($i)) {
+                } elseif (ConsultaCpnu::actuacionReciente($i) || ConsultaCpnu::conDocumentoPendiente($i) || ($revisarPagina && RevisionTardias::toca($i))) {
                     $soloActuaciones[(string) $i->cpnu_id_proceso] = true;
                 }
             }
