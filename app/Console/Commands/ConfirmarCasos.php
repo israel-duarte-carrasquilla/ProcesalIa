@@ -22,6 +22,9 @@ class ConfirmarCasos extends Command
         if (! $r['habil']) {
             $this->line("Casos encolados al portal (cola portal): {$r['portal_encolados']}");
         }
+        if (($r['tardias_por_leer'] ?? 0) > 0) {
+            $this->line("Actuaciones tardías (página de actuaciones): {$r['tardias_encoladas']} encolados; quedan {$r['tardias_pendientes']} de turno esta noche.");
+        }
         if ($r['deficit'] > 0) {
             $this->warn("Faltan {$r['deficit']} casos por hora de capacidad: no todos se revisarán hoy.");
         }

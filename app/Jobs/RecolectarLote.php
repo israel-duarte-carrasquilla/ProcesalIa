@@ -73,7 +73,7 @@ class RecolectarLote implements ShouldQueue
     /** Lote solo de portal por radicado en la cola 'portal' (Task 11; clave lote-pendiente:portal:{caso}). */
     public const PORTAL = 'portal';
 
-    /** Lote nocturno de actuaciones tardías (RevisionTardias): revisión ligera que lee la página de actuaciones. */
+    /** Lote nocturno de actuaciones tardías (RevisionTardias, desde ConfirmacionContinua): revisión ligera que lee la página de actuaciones. */
     public const TARDIAS = 'tardias';
 
     /** Lote del portal de la garantía de la mañana (cola portal-ventana, ColasEstados::portal()). */
@@ -269,7 +269,7 @@ class RecolectarLote implements ShouldQueue
         } finally {
             if ($canal !== null) {
                 CanalCpnu::soltar($canal);
-                CanalCpnu::registrarUso($this->proposito === self::CONFIRMACION ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS, now()->getTimestamp() - $t0);
+                CanalCpnu::registrarUso(self::usoDelCanal($this->proposito), now()->getTimestamp() - $t0);
             }
             $puesto?->release();
         }
@@ -294,8 +294,8 @@ class RecolectarLote implements ShouldQueue
      */
     public function hecho(int $casoId): void
     {
-        if ($this->proposito !== null) {
-            Cache::forget(self::clavePendiente($this->proposito, $casoId));
+        foreach ($this->propositosPendientes() as $p) {
+            Cache::forget(self::clavePendiente($p, $casoId));
         }
         $clave = self::PREFIJO_HECHOS.$this->loteId;
         $hechos = (array) Cache::get($clave, []);
@@ -324,9 +324,9 @@ class RecolectarLote implements ShouldQueue
         $limite = Carbon::createFromTimestamp($this->origen ?? now()->getTimestamp())->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO);
         foreach ($grupos as $ids) {
             if (now()->addMinutes(self::ESPERA_FALLA_MIN)->gt($limite)) {
-                if ($this->proposito !== null) {
+                foreach ($this->propositosPendientes() as $p) {
                     foreach ($ids as $id) {
-                        Cache::forget(self::clavePendiente($this->proposito, $id));
+                        Cache::forget(self::clavePendiente($p, $id));
                     }
                 }
                 app(PlanificadorRecoleccion::class)->abandonarLote($ids, $this->fuentes);
@@ -366,6 +366,32 @@ class RecolectarLote implements ShouldQueue
      * Marca el propósito del lote (POR_RADICADO, CONFIRMACION): sus claves se sueltan al hacerse
      * cada caso. Los dos son revisiones de rutina: CPNU va ligera.
      */
+    /**
+     * Cuenta del canal de CPNU donde se anota el uso del lote. La confirmación y la lectura nocturna
+     * (que usa la capacidad libre de la confirmación) no se descuentan de la capacidad de la hora
+     * siguiente; los demás lotes sí (ConfirmacionContinua::tamano).
+     */
+    public static function usoDelCanal(?string $proposito): string
+    {
+        return in_array($proposito, [self::CONFIRMACION, self::TARDIAS], true) ? CanalCpnu::CONFIRMACION : CanalCpnu::OTROS;
+    }
+
+    /**
+     * Claves de "lote pendiente" que suelta el caso al terminar: la de su propósito y, en un lote
+     * TARDIAS, también la de confirmación (ConfirmacionContinua manda ahí los casos de la
+     * confirmación de la hora que son de turno).
+     *
+     * @return list<string>
+     */
+    private function propositosPendientes(): array
+    {
+        return match ($this->proposito) {
+            null => [],
+            self::TARDIAS => [self::TARDIAS, self::CONFIRMACION],
+            default => [$this->proposito],
+        };
+    }
+
     public function para(string $proposito): self
     {
         $this->proposito = $proposito;

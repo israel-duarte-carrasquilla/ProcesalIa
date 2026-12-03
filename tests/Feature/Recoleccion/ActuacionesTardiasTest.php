@@ -259,25 +259,4 @@ class ActuacionesTardiasTest extends TestCase
             RevisionTardias::turno(Carbon::parse('2026-12-02 23:30', 'America/Bogota')),
         );
     }
-
-    public function test_el_despacho_nocturno_encola_solo_los_casos_de_turno_y_no_los_repite(): void
-    {
-        $caso = $this->guardado();
-        Queue::fake();
-        $instancia = Instancia::firstOrFail();
-        while (RevisionTardias::toca($instancia)) {
-            Carbon::setTestNow(now()->addDay());
-        }
-        $this->assertSame(0, app(RevisionTardias::class)->despachar()['encolados']);
-
-        while (! RevisionTardias::toca($instancia)) {
-            Carbon::setTestNow(now()->addDay());
-        }
-        $r = app(RevisionTardias::class)->despachar();
-
-        $this->assertSame(1, $r['encolados']);
-        Queue::assertPushedOn('recoleccion', RecolectarLote::class, fn (RecolectarLote $l) => $l->casoIds === [$caso->id]
-            && $l->proposito === RecolectarLote::TARDIAS && $l->ligera && $l->fuentes === ['cpnu']);
-        $this->assertSame(0, app(RevisionTardias::class)->despachar()['encolados']); // aún pendiente
-    }
 }

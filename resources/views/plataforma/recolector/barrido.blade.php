@@ -27,6 +27,9 @@
             <p class="mt-2 text-gray-500">Sin confirmación registrada</p>
         @else
             <p class="mt-2">{{ $F::fechaHora($confirmacion['despachado_at'], $zona) }} ({{ $confirmacion['habil'] ? 'día hábil' : 'verificación 1 a 1' }}): {{ $confirmacion['encolados'] }} de {{ $confirmacion['necesarios'] }} casos por hora ({{ $confirmacion['casos'] }} activos; {{ $confirmacion['segundos_por_caso'] }} s por caso).</p>
+            @if ($confirmacion['tardias_por_leer'] > 0)
+                <p class="mt-1">Actuaciones tardías: {{ $confirmacion['tardias_encoladas'] }} casos leen su página de actuaciones (quedan {{ $confirmacion['tardias_pendientes'] }} de turno esta noche).</p>
+            @endif
             @if ($confirmacion['deficit'] > 0)
                 <p class="mt-1 text-amber-800">Capacidad insuficiente: faltan {{ $confirmacion['deficit'] }} casos por hora (capacidad: {{ $confirmacion['capacidad'] }}). No todos los casos se confirman cada día.</p>
             @endif

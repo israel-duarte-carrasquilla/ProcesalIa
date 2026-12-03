@@ -30,6 +30,10 @@ use Illuminate\Support\Facades\Log;
  *   Si no alcanza, se encola la capacidad (al menos un caso) y queda un warning con el déficit (y
  *   otro con el atraso): nunca se omite en silencio.
  * - Un caso encolado no se vuelve a encolar hasta que su lote lo hace (RecolectarLote::hecho).
+ * - Noche (confirmacion.horas_tardias, 01-05 de Bogotá): los casos de turno (RevisionTardias) leen
+ *   la página de actuaciones, una vez por noche cada caso, en lotes TARDIAS: el que entra a la
+ *   confirmación de la hora va en uno de ellos, y lo que sobra de la capacidad (después de la
+ *   confirmación y del atraso) lee los demás. Cuentan como confirmación en el canal y en el atraso.
  *
  * El resultado queda en la caché (CLAVE_RESULTADO) para /plataforma/recolector.
  */
@@ -155,15 +159,28 @@ final class ConfirmacionContinua
             $ordenados,
             fn (int $id) => ! Cache::has($clave($id)),
         )), 0, $cupo);
-        foreach (array_chunk($elegidos, max(1, (int) config('fuentes.recoleccion.lote', 10))) as $lote) {
-            // Solo CPNU, revisión ligera (para() la marca).
-            $pendiente = dispatch((new RecolectarLote($lote, ['cpnu']))->para(RecolectarLote::CONFIRMACION));
-            unset($pendiente); // encola aquí, antes de poner las claves
-            foreach ($lote as $id) {
-                // Hasta que el lote haga el caso (RecolectarLote::hecho); tope de seguridad.
-                Cache::put($clave($id), 1, now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1));
-            }
-        }
+        // De noche, los casos de turno aún no leídos (RevisionTardias): el que entra a la confirmación
+        // va en un lote TARDIAS (la lectura de la página incluye la revisión ligera) y la capacidad
+        // que sobra lee los demás.
+        $porLeer = $this->porLeerEstaNoche($ids);
+        $enPorLeer = array_flip($porLeer ?? []);
+        $conPagina = array_values(array_filter($elegidos, fn (int $id) => isset($enPorLeer[$id])));
+        $marcarConfirmacion = fn (int $id) => Cache::put($clave($id), 1, now()->addHours(PlanificadorRecoleccion::HORAS_SEGUIMIENTO + 1));
+        // Hasta que el lote haga el caso (RecolectarLote::hecho); tope de seguridad.
+        $this->encolar(array_values(array_diff($elegidos, $conPagina)), RecolectarLote::CONFIRMACION, $marcarConfirmacion);
+        $this->encolar($conPagina, RecolectarLote::TARDIAS, function (int $id) use ($marcarConfirmacion) {
+            $marcarConfirmacion($id);
+            RevisionTardias::marcarLeido($id);
+        });
+        $enElegidos = array_flip($elegidos);
+        $libre = max(0, max(1, $capacidad) - $atraso - count($elegidos));
+        $extra = array_slice(array_values(array_filter($porLeer ?? [], fn (int $id) => ! isset($enElegidos[$id]))), 0, $libre);
+        $this->encolar($extra, RecolectarLote::TARDIAS, fn (int $id) => RevisionTardias::marcarLeido($id));
+        $tardias = [
+            'tardias_por_leer' => count($porLeer ?? []),
+            'tardias_encoladas' => count($conPagina) + count($extra),
+            'tardias_pendientes' => count($porLeer ?? []) - count($conPagina) - count($extra),
+        ];
 
         // Fin de semana o festivo: el portal 1 a 1 de todos los casos, aparte (cola portal, sin el canal de CPNU).
         $portal = [];
@@ -189,6 +206,7 @@ final class ConfirmacionContinua
             'encolados' => count($elegidos),
             'portal_encolados' => count($portal),
             'deficit' => $deficit,
+            ...$tardias,
         ];
         Cache::forever(self::CLAVE_RESULTADO, $res);
         Cache::put(self::PREFIJO_DEFICIT.$dia, max($deficit, self::deficitMaximoDelDia($dia)), now()->addDays(7));
@@ -205,6 +223,11 @@ final class ConfirmacionContinua
                 'usado_otros_s' => $usadoOtros,
             ]);
         }
+        $horasNoche = array_map('intval', (array) config('fuentes.confirmacion.horas_tardias', [1, 2, 3, 4, 5]));
+        if ($tardias['tardias_pendientes'] > 0 && $horasNoche !== [] && $this->horaBogota() === max($horasNoche)) {
+            // Solo conteos. Esos casos leen su página en su próximo turno (o en el refresco semanal).
+            Log::warning('Actuaciones tardías: la capacidad de la noche no alcanzó para leer la página de todos los casos de turno.', $tardias);
+        }
         if ($atraso > 0 && $cupo < min($necesarios, max(1, $capacidad))) {
             Log::warning('Confirmación continua con atraso: quedan lotes de horas anteriores en la cola; se encolan menos.', [
                 'casos_en_cola' => $atraso,
@@ -213,6 +236,41 @@ final class ConfirmacionContinua
         }
 
         return $res;
+    }
+
+    /**
+     * Lotes de CPNU (revisión ligera) con ese propósito; $marcar(id) después de encolar cada lote.
+     *
+     * @param  list<int>  $ids
+     */
+    private function encolar(array $ids, string $proposito, \Closure $marcar): void
+    {
+        foreach (array_chunk($ids, max(1, (int) config('fuentes.recoleccion.lote', 10))) as $lote) {
+            $pendiente = dispatch((new RecolectarLote($lote, ['cpnu']))->para($proposito));
+            unset($pendiente); // encola aquí, antes de poner las claves
+            array_map($marcar, $lote);
+        }
+    }
+
+    /**
+     * En una hora de la noche (confirmacion.horas_tardias), los casos con una instancia de turno
+     * (RevisionTardias) cuya página aún no se leyó esta noche; de día, null.
+     *
+     * @param  list<int>  $ids
+     * @return list<int>|null
+     */
+    private function porLeerEstaNoche(array $ids): ?array
+    {
+        if (! in_array($this->horaBogota(), array_map('intval', (array) config('fuentes.confirmacion.horas_tardias', [1, 2, 3, 4, 5])), true)) {
+            return null;
+        }
+
+        return array_values(array_filter(RevisionTardias::casosDeTurno($ids), fn (int $id) => ! RevisionTardias::leidoHoy($id)));
+    }
+
+    private function horaBogota(): int
+    {
+        return (int) now()->setTimezone((string) config('app.display_timezone', 'America/Bogota'))->format('G');
     }
 
     /** Casos en lotes de confirmación pendientes o en curso (lotes × tamaño de lote). Solo con la cola database. */
@@ -225,7 +283,8 @@ final class ConfirmacionContinua
         }
         $lotes = DB::connection($cfg['connection'] ?? null)->table($cfg['table'] ?? 'jobs')
             ->where('queue', (string) config('fuentes.recoleccion.cola', 'recoleccion'))
-            ->where('payload', 'like', '%"displayName":"RecolectarLote:'.RecolectarLote::CONFIRMACION.'"%')
+            ->where(fn ($q) => $q->where('payload', 'like', '%"displayName":"RecolectarLote:'.RecolectarLote::CONFIRMACION.'"%')
+                ->orWhere('payload', 'like', '%"displayName":"RecolectarLote:'.RecolectarLote::TARDIAS.'"%'))
             ->count();
 
         return $lotes * max(1, (int) config('fuentes.recoleccion.lote', 10));

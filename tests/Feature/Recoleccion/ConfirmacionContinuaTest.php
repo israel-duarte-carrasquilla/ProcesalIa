@@ -9,6 +9,7 @@ use App\Models\Instancia;
 use App\Models\Revision;
 use App\Recoleccion\CanalCpnu;
 use App\Recoleccion\ConfirmacionContinua;
+use App\Recoleccion\RevisionTardias;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -194,6 +195,169 @@ class ConfirmacionContinuaTest extends TestCase
         $this->assertSame([$a->id, $a->id], $this->encolados());
     }
 
+    // ------------------------------------------------------------------ actuaciones tardías (noche)
+
+    /** Instancia de CPNU no privada del caso (la que lee su página cuando le toca). */
+    private function instancia(Caso $caso, int $n, ?bool $privado = false): Instancia
+    {
+        return Instancia::create(['caso_id' => $caso->id, 'radicado' => self::R[$n], 'cod_despacho' => '05001310300'.$n,
+            'cpnu_id_proceso' => (string) (1000 + $n), 'es_privado' => $privado]);
+    }
+
+    /** @return list<int> casos en lotes de actuaciones tardías, en orden */
+    private function tardias(): array
+    {
+        return $this->dePropositoDe(RecolectarLote::TARDIAS);
+    }
+
+    /** @return list<int> casos en lotes con ese propósito, en orden */
+    private function dePropositoDe(string $proposito): array
+    {
+        return Queue::pushed(RecolectarLote::class)->filter(fn (RecolectarLote $j) => $j->proposito === $proposito)
+            ->flatMap(fn (RecolectarLote $j) => $j->casoIds)->values()->all();
+    }
+
+    public function test_de_noche_la_capacidad_libre_lee_la_pagina_de_los_casos_de_turno(): void
+    {
+        config(['fuentes.recoleccion.dias_revision_tardias' => 2, 'fuentes.confirmacion.horas_habil' => 4]); // 1 por hora
+        Carbon::setTestNow($this->bogota('2026-11-26 01:30'));
+        $casos = $this->casos(4);
+        $instancias = array_map(fn (Caso $c, int $n) => $this->instancia($c, $n), $casos, array_keys($casos));
+        $deTurno = array_values(array_map(fn (Instancia $i) => (int) $i->caso_id, array_filter($instancias, fn (Instancia $i) => RevisionTardias::toca($i))));
+        $this->assertCount(2, $deTurno);
+
+        $res = app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame(1, $res['encolados']); // la confirmación de la hora (va en un lote TARDIAS si es de turno)
+        $this->assertEqualsCanonicalizing($deTurno, $this->tardias());
+        $lote = Queue::pushed(RecolectarLote::class)->first(fn (RecolectarLote $j) => $j->proposito === RecolectarLote::TARDIAS);
+        $this->assertTrue($lote->ligera);
+        $this->assertSame(['cpnu'], $lote->fuentes);
+        $this->assertSame('recoleccion', $lote->queue);
+        $this->assertSame(2, $res['tardias_por_leer']);
+        $this->assertSame(2, $res['tardias_encoladas']);
+        $this->assertSame(0, $res['tardias_pendientes']);
+    }
+
+    public function test_cada_caso_de_turno_se_lee_una_sola_vez_por_noche(): void
+    {
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1, 'fuentes.confirmacion.horas_habil' => 4]);
+        Carbon::setTestNow($this->bogota('2026-11-26 01:30'));
+        [$a] = $this->casos(1);
+        $this->instancia($a, 0);
+        app(ConfirmacionContinua::class)->despachar();
+        Queue::pushed(RecolectarLote::class)->each(fn (RecolectarLote $j) => array_map(fn ($id) => $j->hecho($id), $j->casoIds));
+
+        Carbon::setTestNow($this->bogota('2026-11-26 02:30'));
+        app(ConfirmacionContinua::class)->despachar(); // ya leída esta noche
+        $this->assertSame([$a->id], $this->tardias());
+
+        Carbon::setTestNow($this->bogota('2026-11-27 01:30'));
+        app(ConfirmacionContinua::class)->despachar(); // otra noche de turno
+
+        $this->assertSame([$a->id, $a->id], $this->tardias());
+    }
+
+    public function test_de_dia_no_se_leen_paginas_y_los_casos_sin_privacidad_conocida_no_entran(): void
+    {
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1, 'fuentes.confirmacion.horas_habil' => 4]);
+        Carbon::setTestNow($this->bogota('2026-11-26 00:10'));
+        [$a, $b] = $this->casos(2);
+        $this->instancia($a, 0);
+        $this->instancia($b, 1, privado: null);
+
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        $dia = app(ConfirmacionContinua::class)->despachar();
+        $this->assertSame([], $this->tardias());
+        $this->assertSame(0, $dia['tardias_encoladas']);
+
+        Carbon::setTestNow($this->bogota('2026-11-26 05:30')); // última hora de la noche
+        app(ConfirmacionContinua::class)->despachar();
+        $this->assertSame([$a->id], $this->tardias());
+
+        Carbon::setTestNow($this->bogota('2026-11-26 06:30'));
+        app(ConfirmacionContinua::class)->despachar();
+        $this->assertSame([$a->id], $this->tardias());
+    }
+
+    public function test_la_lectura_nocturna_solo_usa_lo_que_sobra_de_la_capacidad(): void
+    {
+        Log::spy();
+        // 4 casos de turno; caben 3 por hora; la confirmación toma 1 (4 / 4 horas): quedan 2.
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1, 'fuentes.confirmacion.horas_habil' => 4, 'fuentes.confirmacion.segundos_por_caso' => 1080]);
+        Carbon::setTestNow($this->bogota('2026-11-26 01:30'));
+        foreach ($this->casos(4) as $n => $c) {
+            $this->instancia($c, $n);
+        }
+
+        $res = app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame(1, $res['encolados']);
+        // El de la confirmación va en un lote TARDIAS (no se consulta dos veces) y caben 2 más.
+        $this->assertSame([], $this->dePropositoDe(RecolectarLote::CONFIRMACION));
+        $this->assertSame(3, $res['tardias_encoladas']);
+        $this->assertSame(1, $res['tardias_pendientes']);
+        $this->assertCount(3, array_unique($this->tardias()));
+    }
+
+    public function test_si_en_la_ultima_hora_de_la_noche_quedan_casos_sin_leer_avisa(): void
+    {
+        Log::spy();
+        // Cabe 1 caso por hora: 4 de turno no alcanzan a leerse en las dos últimas horas.
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1, 'fuentes.confirmacion.horas_habil' => 4, 'fuentes.confirmacion.segundos_por_caso' => 3240]);
+        Carbon::setTestNow($this->bogota('2026-11-26 04:30'));
+        foreach ($this->casos(4) as $n => $c) {
+            $this->instancia($c, $n);
+        }
+        app(ConfirmacionContinua::class)->despachar(); // quedan, pero no es la última hora
+        Log::shouldNotHaveReceived('warning', [\Mockery::on(fn ($m) => str_contains($m, 'tardías')), \Mockery::any()]);
+
+        Carbon::setTestNow($this->bogota('2026-11-26 05:30'));
+        app(ConfirmacionContinua::class)->despachar();
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => str_contains($msg, 'tardías') && array_key_exists('tardias_pendientes', $ctx));
+    }
+
+    public function test_los_lotes_nocturnos_en_cola_cuentan_como_atraso(): void
+    {
+        Log::spy();
+        config(['queue.default' => 'database', 'fuentes.confirmacion.horas_habil' => 1, 'fuentes.recoleccion.lote' => 1, 'fuentes.confirmacion.segundos_por_caso' => 1080]);
+        Carbon::setTestNow($this->bogota('2026-11-26 10:30'));
+        $this->casos(4);
+        DB::table('jobs')->insert(['queue' => 'recoleccion', 'attempts' => 0, 'available_at' => now()->getTimestamp(), 'created_at' => now()->getTimestamp(),
+            'payload' => json_encode(['displayName' => 'RecolectarLote:'.RecolectarLote::TARDIAS])]);
+
+        $res = app(ConfirmacionContinua::class)->despachar();
+
+        $this->assertSame(1, $res['atraso']);
+        $this->assertSame(2, $res['encolados']);
+    }
+
+    public function test_el_caso_de_la_confirmacion_leido_de_noche_se_suelta_al_hacerse(): void
+    {
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1, 'fuentes.confirmacion.horas_habil' => 4]);
+        Carbon::setTestNow($this->bogota('2026-11-26 01:30'));
+        [$a] = $this->casos(1);
+        $this->instancia($a, 0);
+        app(ConfirmacionContinua::class)->despachar();
+        $lote = Queue::pushed(RecolectarLote::class)->sole();
+        $this->assertSame(RecolectarLote::TARDIAS, $lote->proposito);
+        $lote->hecho($a->id);
+
+        Carbon::setTestNow($this->bogota('2026-11-26 02:30'));
+        app(ConfirmacionContinua::class)->despachar(); // vuelve a la confirmación (ya sin lectura de página)
+
+        $this->assertSame([$a->id], $this->dePropositoDe(RecolectarLote::CONFIRMACION));
+    }
+
+    public function test_el_canal_que_usa_la_lectura_nocturna_no_se_descuenta_como_de_otros_lotes(): void
+    {
+        $this->assertSame(CanalCpnu::CONFIRMACION, RecolectarLote::usoDelCanal(RecolectarLote::CONFIRMACION));
+        $this->assertSame(CanalCpnu::CONFIRMACION, RecolectarLote::usoDelCanal(RecolectarLote::TARDIAS));
+        $this->assertSame(CanalCpnu::OTROS, RecolectarLote::usoDelCanal(RecolectarLote::POR_RADICADO));
+        $this->assertSame(CanalCpnu::OTROS, RecolectarLote::usoDelCanal(null));
+    }
+
     // ------------------------------------------------------------------ fin de semana y festivo
 
     public function test_en_sabado_verifica_todos_1_a_1_cpnu_ligera_y_el_portal_aparte(): void
@@ -341,6 +505,20 @@ class ConfirmacionContinuaTest extends TestCase
         $this->artisan('procesalia:confirmar-casos')
             ->expectsOutputToContain('Casos activos: 2')
             ->expectsOutputToContain('Casos encolados: 1')
+            ->doesntExpectOutputToContain('Actuaciones tardías')
+            ->assertSuccessful();
+    }
+
+    public function test_de_noche_el_comando_imprime_la_lectura_de_paginas(): void
+    {
+        config(['fuentes.recoleccion.dias_revision_tardias' => 1]);
+        Carbon::setTestNow($this->bogota('2026-11-26 01:30'));
+        foreach ($this->casos(2) as $n => $c) {
+            $this->instancia($c, $n);
+        }
+
+        $this->artisan('procesalia:confirmar-casos')
+            ->expectsOutputToContain('Actuaciones tardías (página de actuaciones): 2 encolados; quedan 0 de turno esta noche.')
             ->assertSuccessful();
     }
 }

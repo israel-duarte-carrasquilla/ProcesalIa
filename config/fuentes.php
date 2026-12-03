@@ -77,7 +77,7 @@ return [
         'max_documentos_por_corrida' => (int) env('RECOLECCION_MAX_DOCUMENTOS', 20),
         'max_vistas_por_corrida' => (int) env('RECOLECCION_MAX_VISTAS', 20),
         // Cada cuántos días le toca a cada instancia la lectura nocturna de su página de actuaciones
-        // (RevisionTardias, desde la 01:00 de Bogotá): ve las registradas tarde con fecha vieja.
+        // (RevisionTardias, con la capacidad libre de la noche): ve las registradas tarde con fecha vieja.
         'dias_revision_tardias' => (int) env('RECOLECCION_DIAS_TARDIAS', 3),
     ],
 
@@ -132,6 +132,9 @@ return [
         'segundos_por_caso' => (float) env('CONFIRMACION_SEGUNDOS_POR_CASO', 6),
         'horas_habil' => 24,
         'horas_no_habil' => 20,
+        // Horas de la noche (Bogotá) en que la capacidad libre de la hora lee la página de
+        // actuaciones de los casos de turno (RevisionTardias): lotes de las 01:30 a las 05:30.
+        'horas_tardias' => [1, 2, 3, 4, 5],
     ],
 
     'avisos' => [

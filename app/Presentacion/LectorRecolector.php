@@ -139,6 +139,10 @@ final class LectorRecolector
             'encolados' => (int) $res['encolados'],
             'deficit' => (int) $res['deficit'],
             'segundos_por_caso' => (float) $res['segundos_por_caso'],
+            // Lectura nocturna de la página de actuaciones (RevisionTardias); sin la clave: resultado anterior.
+            'tardias_por_leer' => (int) ($res['tardias_por_leer'] ?? 0),
+            'tardias_encoladas' => (int) ($res['tardias_encoladas'] ?? 0),
+            'tardias_pendientes' => (int) ($res['tardias_pendientes'] ?? 0),
         ];
     }
 

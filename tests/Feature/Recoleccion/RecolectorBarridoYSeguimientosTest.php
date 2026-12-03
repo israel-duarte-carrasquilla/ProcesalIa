@@ -102,7 +102,20 @@ class RecolectorBarridoYSeguimientosTest extends TestCase
 
         $this->ver()->assertOk()
             ->assertSeeInOrder(['Confirmación continua', '26/11/2026 10:30', '153 de 292 casos por hora'])
-            ->assertSee('Capacidad insuficiente: faltan 139 casos por hora');
+            ->assertSee('Capacidad insuficiente: faltan 139 casos por hora')
+            ->assertDontSee('Actuaciones tardías'); // resultado anterior al cambio, o de día: sin la línea
+    }
+
+    public function test_confirmacion_de_noche_muestra_la_lectura_de_paginas(): void
+    {
+        Cache::forever(ConfirmacionContinua::CLAVE_RESULTADO, [
+            'despachado_at' => '2026-11-26T06:30:00+00:00', 'habil' => true, 'horas' => 24, 'casos' => 7000,
+            'necesarios' => 292, 'capacidad' => 500, 'segundos_por_caso' => 6.0, 'encolados' => 292, 'deficit' => 0,
+            'tardias_por_leer' => 900, 'tardias_encoladas' => 208, 'tardias_pendientes' => 692,
+        ]);
+
+        $this->ver()->assertOk()
+            ->assertSee('Actuaciones tardías: 208 casos leen su página de actuaciones (quedan 692 de turno esta noche).');
     }
 
     public function test_sin_verificacion_registrada(): void
