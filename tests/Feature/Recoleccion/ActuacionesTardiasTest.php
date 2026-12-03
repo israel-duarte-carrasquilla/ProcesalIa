@@ -11,6 +11,7 @@ use App\Jobs\RecolectarLote;
 use App\Models\Actuacion;
 use App\Models\Caso;
 use App\Models\Instancia;
+use App\Recoleccion\ConsultaCpnu;
 use App\Recoleccion\ReconciliadorCaso;
 use App\Recoleccion\RevisionTardias;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -149,6 +150,51 @@ class ActuacionesTardiasTest extends TestCase
         $this->correr($caso, revisarPagina: true);
 
         $this->assertSame($antes, count($this->cpnu->llamadasDe('actuaciones')));
+    }
+
+    public function test_la_tardia_guardada_sin_documento_lo_recibe_cuando_cpnu_lo_adjunta(): void
+    {
+        $caso = $this->guardado();
+        $this->llegaTardia('2026-12-02', [CpnuFalso::nuevaActuacion(13, 'Auto Fija Fecha', '2026-12-02', '2026-12-02', cons: 131)]);
+        $this->correr($caso); // guarda la tardía (11) sin documento
+        $this->assertFalse(Actuacion::where('cpnu_id_reg_actuacion', 11)->value('con_documentos'));
+
+        // Pasada la ventana de documento pendiente, CPNU adjunta el documento de la tardía (la
+        // fecha no cambia): queda debajo de la referencia y la ve el lote nocturno de su turno.
+        Carbon::setTestNow(now()->addDays(ConsultaCpnu::DIAS_DOCUMENTO_TARDIO + 1));
+        while (! RevisionTardias::toca($caso->instancias()->first())) {
+            Carbon::setTestNow(now()->addDay());
+        }
+        $this->cpnu->actuaciones[1][1] = CpnuFalso::nuevaActuacion(11, 'Auto Tardio', '2026-11-15', '2026-12-02', conDocumentos: true, cons: 130);
+        $this->cpnu->documentos[11] = [new \App\Fuentes\Cpnu\DocumentoCpnu(9011, 'AutoTardio.pdf', null, 'PDF', null)];
+        $this->correr($caso, revisarPagina: true);
+        $this->assertSame([1, 13], end($this->cpnu->actuacionesDesde));
+
+        $this->assertTrue(Actuacion::where('cpnu_id_reg_actuacion', 11)->value('con_documentos'));
+        $this->assertContains('documentos:11', $this->cpnu->llamadas);
+    }
+
+    public function test_la_referencia_es_la_primera_de_la_lista_de_cpnu_no_la_de_mayor_consecutivo(): void
+    {
+        $caso = $this->guardado();
+        $this->llegaTardia('2026-12-02', [CpnuFalso::nuevaActuacion(13, 'Auto Fija Fecha', '2026-12-02', '2026-12-02', cons: 129)]);
+        $this->correr($caso);
+        // Sin documentos pendientes (si no, la referencia baja a propósito para volver a listarlas).
+        Actuacion::query()->update(['con_documentos' => true]);
+        // La tardía (11) tiene consecutivo 130 pero fecha vieja: la primera de la lista es la 13.
+        $this->cpnuCon([
+            CpnuFalso::nuevaActuacion(10, 'Auto Admite', '2026-11-10', '2026-11-10', cons: 100),
+            CpnuFalso::nuevaActuacion(11, 'Auto Tardio', '2026-11-15', '2026-12-02', cons: 130),
+            CpnuFalso::nuevaActuacion(12, 'Auto Requiere', '2026-11-20', '2026-11-20', cons: 120),
+            CpnuFalso::nuevaActuacion(13, 'Auto Fija Fecha', '2026-12-02', '2026-12-02', cons: 129),
+            CpnuFalso::nuevaActuacion(14, 'Auto Nuevo', '2026-12-03', '2026-12-03', cons: 140),
+        ], '2026-12-03');
+        Carbon::setTestNow(now()->addDay());
+
+        $this->correr($caso);
+
+        $this->assertSame([1, 13], end($this->cpnu->actuacionesDesde));
+        $this->assertSame(1, Actuacion::where('cpnu_id_reg_actuacion', 14)->count());
     }
 
     public function test_a_cada_instancia_le_toca_una_vez_cada_tres_dias(): void

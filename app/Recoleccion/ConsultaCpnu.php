@@ -200,7 +200,7 @@ final class ConsultaCpnu
         }
 
         // Ya guardadas sin documento que CPNU ahora trae con documento: se marcan y se piden.
-        foreach ($res->actuaciones as $a) {
+        foreach ($vistas as $a) {
             $g = $guardadas->get($a->idRegActuacion);
             if ($g === null || $g->con_documentos || ! $a->conDocumentos || isset($plan['con_documentos'][$g->id]) || $this->cupoDocumentos <= 0) {
                 continue;
@@ -218,17 +218,24 @@ final class ConsultaCpnu
     }
 
     /**
-     * Última actuación conocida hasta la que se piden las nuevas. Con actuaciones recientes sin
-     * documento, la anterior a la más vieja de ellas (por consecutivo): así CPNU las vuelve a
-     * listar y se ve si ya adjuntó el documento. Sin una anterior, null (todas).
+     * Última actuación conocida hasta la que se piden las nuevas: la primera en el orden de CPNU
+     * (fecha de la actuación desc, consecutivo desc), no la de mayor consecutivo, porque una
+     * registrada tarde con fecha vieja tiene consecutivo alto y queda abajo en la lista. Con
+     * actuaciones recientes sin documento, la que sigue debajo de la más baja de ellas en ese
+     * orden: así CPNU las vuelve a listar y se ve si ya adjuntó el documento. Sin una, null (todas).
      */
     private function hastaDonde(Instancia $instancia): ?string
     {
-        $orden = fn ($q, string $dir) => $q->orderBy('cons_actuacion', $dir)->orderBy('fecha_registro', $dir)->orderBy('cpnu_id_reg_actuacion', $dir);
-        $pendiente = $orden(self::pendientesDeDocumento($instancia), 'asc')->first(['cons_actuacion']);
+        $orden = fn ($q, string $dir) => $q->orderBy('fecha_actuacion', $dir)->orderBy('cons_actuacion', $dir)->orderBy('cpnu_id_reg_actuacion', $dir);
+        $pendiente = $orden(self::pendientesDeDocumento($instancia), 'asc')->first(['fecha_actuacion', 'cons_actuacion']);
         $q = $instancia->actuaciones();
         if ($pendiente !== null) {
-            $q->where('cons_actuacion', '<', $pendiente->cons_actuacion);
+            $fecha = $pendiente->getRawOriginal('fecha_actuacion');
+            $cons = $pendiente->cons_actuacion;
+            $q->where(fn ($w) => $fecha === null
+                ? $w->whereNull('fecha_actuacion')->where('cons_actuacion', '<', $cons)
+                : $w->where('fecha_actuacion', '<', $fecha)
+                    ->orWhere(fn ($m) => $m->where('fecha_actuacion', $fecha)->where('cons_actuacion', '<', $cons)));
         }
         $id = $orden($q, 'desc')->value('cpnu_id_reg_actuacion');
 
