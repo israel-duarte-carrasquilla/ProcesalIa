@@ -337,8 +337,10 @@ class PlanificadorRecoleccion
             return;
         }
         $seg = new RecolectarLote($nuevos, [$fuente], $origen->getTimestamp(), $hasta->getTimestamp());
-        // El de un lote ligero sigue ligero; el de un lote de la cola portal vuelve a esa cola.
+        // El de un lote ligero sigue ligero y con su propósito (el nocturno sigue leyendo la página
+        // de actuaciones); el de un lote de la cola portal vuelve a esa cola.
         $seg->ligera = ($lote?->ligera ?? false) && ! $prioritaria;
+        $seg->proposito = $prioritaria ? null : $lote?->proposito;
         if ($prioritaria) {
             $seg->prioritaria = true;
             $seg->onQueue(RecolectarLote::COLA_PRIORITARIA);

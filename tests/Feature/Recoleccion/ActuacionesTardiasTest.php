@@ -197,6 +197,17 @@ class ActuacionesTardiasTest extends TestCase
         $this->assertSame(1, Actuacion::where('cpnu_id_reg_actuacion', 14)->count());
     }
 
+    public function test_el_seguimiento_de_un_lote_nocturno_sigue_leyendo_la_pagina(): void
+    {
+        Queue::fake();
+        $lote = (new RecolectarLote([7], ['cpnu']))->para(RecolectarLote::TARDIAS);
+
+        app(\App\Recoleccion\PlanificadorRecoleccion::class)->despacharSeguimiento([7], 'cpnu', now()->addMinutes(10), now(), lote: $lote);
+
+        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->esSeguimiento()
+            && $j->proposito === RecolectarLote::TARDIAS && $j->ligera);
+    }
+
     public function test_a_cada_instancia_le_toca_una_vez_cada_tres_dias(): void
     {
         $i = new Instancia;
