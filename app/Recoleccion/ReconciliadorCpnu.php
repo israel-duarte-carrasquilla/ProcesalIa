@@ -101,13 +101,18 @@ final class ReconciliadorCpnu
         $refrescar = [];
         /** @var array<string, true> $soloActuaciones idProceso con actuación reciente o con documento pendiente: actuaciones incrementales */
         $soloActuaciones = [];
+        /** @var array<string, true> $paginaDeTurno idProceso cuya página de actuaciones lee el lote nocturno (RevisionTardias) */
+        $paginaDeTurno = [];
         if ($ligera) {
             $guardadas = Instancia::whereIn('cpnu_id_proceso', array_map(fn (ProcesoCpnu $p) => (string) $p->idProceso, $procesos))
                 ->where('es_privado', false)->get();
             foreach ($guardadas as $i) {
+                if ($revisarPagina && RevisionTardias::toca($i)) {
+                    $paginaDeTurno[(string) $i->cpnu_id_proceso] = true;
+                }
                 if (RefrescoSemanal::toca($i)) {
                     $refrescar[(string) $i->cpnu_id_proceso] = true;
-                } elseif (ConsultaCpnu::actuacionReciente($i) || ConsultaCpnu::conDocumentoPendiente($i) || ($revisarPagina && RevisionTardias::toca($i))) {
+                } elseif (ConsultaCpnu::actuacionReciente($i) || ConsultaCpnu::conDocumentoPendiente($i) || isset($paginaDeTurno[(string) $i->cpnu_id_proceso])) {
                     $soloActuaciones[(string) $i->cpnu_id_proceso] = true;
                 }
             }
@@ -130,7 +135,8 @@ final class ReconciliadorCpnu
         $planes = [];
         foreach ($procesos as $p) {
             try {
-                $planes[] = $this->consulta->planProceso($p, $cpnu, $r, isset($refrescar[(string) $p->idProceso]), isset($soloActuaciones[(string) $p->idProceso]), $forzarActuaciones);
+                // Si algo cambió (camino completo), la instancia de turno igual lee su página.
+                $planes[] = $this->consulta->planProceso($p, $cpnu, $r, isset($refrescar[(string) $p->idProceso]), isset($soloActuaciones[(string) $p->idProceso]), $forzarActuaciones || isset($paginaDeTurno[(string) $p->idProceso]));
             } catch (ErrorFuente $e) {
                 if ($e->tipo === ErrorFuente::LIMITADO) {
                     // Se guarda lo ya consultado y no se le pide nada más a CPNU.

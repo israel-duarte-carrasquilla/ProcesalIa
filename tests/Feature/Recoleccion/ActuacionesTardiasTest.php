@@ -197,6 +197,40 @@ class ActuacionesTardiasTest extends TestCase
         $this->assertSame(1, Actuacion::where('cpnu_id_reg_actuacion', 14)->count());
     }
 
+    public function test_el_lote_nocturno_lee_la_pagina_aunque_otra_instancia_del_radicado_cambie(): void
+    {
+        $caso = $this->guardado();
+        $this->llegaTardia();
+        $instancia = Instancia::firstOrFail();
+        while (! RevisionTardias::toca($instancia)) {
+            Carbon::setTestNow(now()->addDay());
+        }
+        $this->correr($caso); // revisión de día: la instancia queda revisada hace menos de 24 h
+        // Aparece otra instancia del mismo radicado (otro despacho): ya no es "sin cambios".
+        $this->cpnu->procesos[self::R00][] = CpnuFalso::nuevoProceso(2, self::R00, '2026-11-25');
+        $this->cpnu->detalles[2] = CpnuFalso::nuevoDetalle(2, self::R00, cod: '050013103002');
+        $this->cpnu->actuaciones[2] = [CpnuFalso::nuevaActuacion(20, 'Auto Avoca', '2026-11-25', '2026-11-25', cons: 10)];
+
+        $this->correr($caso, revisarPagina: true);
+
+        $this->assertSame(1, Actuacion::where('cpnu_id_reg_actuacion', 11)->count());
+    }
+
+    public function test_un_caso_sin_privacidad_conocida_no_entra_al_turno_nocturno(): void
+    {
+        $caso = $this->guardado();
+        $instancia = Instancia::firstOrFail();
+        while (! RevisionTardias::toca($instancia)) {
+            Carbon::setTestNow(now()->addDay());
+        }
+        $this->assertSame([$caso->id], RevisionTardias::casosDeTurno([$caso->id]));
+
+        // La revisión ligera solo mira instancias con es_privado = false: con null el lote no leería nada.
+        $instancia->update(['es_privado' => null]);
+
+        $this->assertSame([], RevisionTardias::casosDeTurno([$caso->id]));
+    }
+
     public function test_el_seguimiento_de_un_lote_nocturno_sigue_leyendo_la_pagina(): void
     {
         Queue::fake();

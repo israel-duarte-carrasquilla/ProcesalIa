@@ -43,7 +43,8 @@ final class RevisionTardias
     }
 
     /**
-     * De $casoIds, los que tienen alguna instancia de CPNU (no privada) de turno hoy.
+     * De $casoIds, los que tienen alguna instancia de CPNU no privada (es_privado = false, como la
+     * revisión ligera; con null no leería nada) de turno hoy.
      *
      * @param  list<int>  $casoIds
      * @return list<int>
@@ -53,7 +54,7 @@ final class RevisionTardias
         $out = [];
         foreach (array_chunk($casoIds, 500) as $parte) {
             array_push($out, ...Instancia::query()->toBase()->whereIn('caso_id', $parte)
-                ->whereNotNull('cpnu_id_proceso')->where(fn ($q) => $q->where('es_privado', false)->orWhereNull('es_privado'))
+                ->whereNotNull('cpnu_id_proceso')->where('es_privado', false)
                 ->whereRaw('(id % ?) = ?', [self::cadaDias(), self::turno($momento)])
                 ->distinct()->pluck('caso_id')->map(fn ($id) => (int) $id)->all());
         }
