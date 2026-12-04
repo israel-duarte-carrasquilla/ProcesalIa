@@ -513,6 +513,24 @@ class GenerarPrefijosTest extends TestCase
         $this->assertTrue(now()->gte(Carbon::parse('2026-11-26 06:50', 'America/Bogota')));
     }
 
+    public function test_la_tanda_programada_se_detiene_en_el_minuto_4_de_su_disparo(): void
+    {
+        $this->seguida('08001311000920240000100', self::NOMBRE, self::COD);
+        $this->seguida('08001311000120240000200', 'JUZGADO 001 DE FAMILIA DE BARRANQUILLA', '080013110001');
+        $this->catalogo(self::COD);
+        $this->catalogo('080013110001');
+        $this->app->instance(ClientePortal::class, $this->portal);
+        // Tanda de las 06:22 (cron atrasado): termina a las 06:24. Cada búsqueda tarda 30 s.
+        Carbon::setTestNow(Carbon::parse('2026-11-26 06:22', 'America/Bogota')->utc());
+        $this->portal->alBuscar = fn () => Carbon::setTestNow(now()->addSeconds(30));
+
+        $this->artisan('procesalia:generar-prefijos', ['--tanda' => true])
+            ->expectsOutputToContain('Se alcanzó la hora límite o el tope de búsquedas')
+            ->assertSuccessful();
+
+        $this->assertCount(4, $this->portal->llamadas);
+    }
+
     public function test_tras_tres_fallos_se_reintenta_solo_cada_semana(): void
     {
         config(['fuentes.catalogo.generar_prefijos_fallos_max' => 3]);

@@ -4,13 +4,15 @@ namespace App\Console\Commands;
 
 use App\Fuentes\Portal\ClientePortal;
 use App\Recoleccion\DirectorioDespachos;
+use App\Recoleccion\TandaPrefijos;
 use Illuminate\Console\Command;
 
 class GenerarPrefijos extends Command
 {
     protected $signature = 'procesalia:generar-prefijos {--limite= : juzgados por corrida (por defecto fuentes.catalogo.generar_prefijos_limite)}
         {--hasta= : hora límite HH:MM de Bogotá (la programada usa fuentes.catalogo.generar_prefijos_hasta)}
-        {--max-busquedas= : tope de búsquedas (por defecto fuentes.catalogo.generar_prefijos_max_busquedas)}';
+        {--max-busquedas= : tope de búsquedas (por defecto fuentes.catalogo.generar_prefijos_max_busquedas)}
+        {--tanda : tanda programada (TandaPrefijos): termina en el minuto 4 de su disparo de cron, con el tope de búsquedas repartido}';
 
     protected $description = 'Prueba en el portal los prefijos generados desde el catálogo para los juzgados seguidos sin prefijo (solo imprime conteos)';
 
@@ -23,6 +25,10 @@ class GenerarPrefijos extends Command
             $hasta = now((string) config('app.display_timezone'))->setTime((int) $m[1], (int) $m[2]);
         }
         $max = $this->option('max-busquedas');
+        if ($this->option('tanda')) {
+            $hasta = TandaPrefijos::hasta();
+            $max = TandaPrefijos::maxBusquedas();
+        }
         $r = $directorio->generarPrefijos($portal, $limite, $hasta, $max === null ? null : (int) $max);
         if ($r['pausa']) {
             $this->line('El portal está en incidente: no se generó nada.');

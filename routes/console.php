@@ -2,6 +2,7 @@
 
 use App\Dominio\Calendario\CalendarioHabil;
 use App\Recoleccion\FranjaProgramada;
+use App\Recoleccion\TandaPrefijos;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
@@ -56,17 +57,17 @@ Schedule::command('procesalia:importar-catalogo-portal')->everyMinute()
     ->onFailure(fn () => FranjaProgramada::liberar('importar-catalogo-portal'))
     ->withoutOverlapping(10)->onOneServer();
 // Directorio de juzgados, cada día antes de la corrida de las 07:00: aprende prefijos de los estados
-// guardados (06:00) y después prueba los generados desde el catálogo (06:20, hasta las 06:50).
+// guardados (06:00) y después prueba los generados desde el catálogo (06:20-06:50, en tandas que
+// terminan antes del siguiente cron de 5 min: TandaPrefijos).
 Schedule::command('procesalia:aprender-despachos')->everyMinute()
     ->when($activa)
     ->when(fn () => FranjaProgramada::abrir('aprender-despachos', [6]))
     ->onFailure(fn () => FranjaProgramada::liberar('aprender-despachos'))
     ->withoutOverlapping(10)->onOneServer();
-Schedule::command('procesalia:generar-prefijos', ['--hasta='.config('fuentes.catalogo.generar_prefijos_hasta', '06:50')])->everyMinute()
+Schedule::command('procesalia:generar-prefijos', ['--tanda'])->everyMinute()
     ->when($activa)
-    ->when(fn () => FranjaProgramada::abrir('generar-prefijos', [6], 20))
-    ->onFailure(fn () => FranjaProgramada::liberar('generar-prefijos'))
-    ->withoutOverlapping(30)->onOneServer();
+    ->when(fn () => TandaPrefijos::toca())
+    ->withoutOverlapping(10)->onOneServer();
 // Carga inicial (Plan 2c, Task 10): retoma el turno cada 5 min (el turno mira CARGA_INICIAL_ACTIVA,
 // RECOLECCION_ACTIVA salvo registros manuales, y la pausa de 07:00-10:00 de Bogotá).
 Schedule::command('procesalia:carga-inicial')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
