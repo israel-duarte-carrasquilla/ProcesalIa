@@ -46,6 +46,9 @@ class PlanificadorRecoleccion
     /** Espera del reintento único de un caso cuya búsqueda del portal se cortó (red, timeout, 5xx). */
     public const ESPERA_REINTENTO_MIN = 5;
 
+    /** En la ventana, el reintento debe estar disponible antes de esta hora (Bogotá): la búsqueda tarda. */
+    public const LIMITE_REINTENTO_VENTANA = '09:48';
+
     /** error_tipo de la revisión que deja un seguimiento abandonado. */
     public const OMITIDO = 'omitido';
 
@@ -215,8 +218,7 @@ class PlanificadorRecoleccion
         $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get()->values();
         /** @var array<string, array<int, true>> $pendientes fuente => casos para el seguimiento */
         $pendientes = [];
-        /** @var array<string, array<int, true>> $reintentos fuente => casos con un corte puntual (una vez) */
-        $reintentos = [];
+        $cortesPortal = 0;
         /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
         $tomados = [];
         $inicio = now();
@@ -277,13 +279,19 @@ class PlanificadorRecoleccion
                     $sanas = array_values(array_diff($sanas, [$f]));
                 }
             }
-            // Corte puntual de una búsqueda (sin bloquear el lote): ese caso, una sola vez (un
-            // seguimiento no se reintenta de nuevo).
-            if (! $seguimiento) {
-                foreach (array_keys($r->reintentar) as $f) {
-                    if (! isset($pendientes[$f][$id])) {
-                        $reintentos[$f][$id] = true;
+            // Corte de la búsqueda del portal (red, timeout, 5xx). El primero del lote es puntual (una
+            // búsqueda lenta no es el portal caído): ese caso se reintenta una vez, ya mismo (si el
+            // lote muere después por timeout, el reintento no se pierde), y el lote sigue. Desde el
+            // segundo, el portal se trata como con falla: este caso y los siguientes, al seguimiento.
+            if (isset($r->reintentar['portal']) && in_array('portal', $sanas, true)) {
+                if (++$cortesPortal === 1) {
+                    if (! $seguimiento) {
+                        $this->reintentarPortal($id, $origen);
                     }
+                } else {
+                    $pendientes['portal'][$id] = true;
+                    $bloqueos['portal'] = now()->addMinutes(self::ESPERA_INCIDENTE_MIN);
+                    $sanas = array_values(array_diff($sanas, ['portal']));
                 }
             }
             if (in_array('cpnu', $deCaso, true) && ! $r->tieneErrores('cpnu')) {
@@ -295,12 +303,6 @@ class PlanificadorRecoleccion
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
                 $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote);
-            }
-        }
-        foreach ($reintentos as $fuente => $ids) {
-            $ids = array_values(array_diff(array_keys($ids), array_keys($pendientes[$fuente] ?? [])));
-            if ($ids !== []) {
-                $this->despacharSeguimiento($ids, $fuente, now()->addMinutes(self::ESPERA_REINTENTO_MIN), $origen, $prioritaria, $lote);
             }
         }
         if ($tomados !== []) {
@@ -330,12 +332,43 @@ class PlanificadorRecoleccion
     }
 
     /**
+     * Reintento único de un caso cuya búsqueda del portal se cortó: un seguimiento de solo portal en
+     * ESPERA_REINTENTO_MIN, en las colas del portal (nunca en la prioritaria: no frena a CPNU),
+     * portal-ventana si cae dentro de la ventana de la garantía (08:00-09:50 hábil; ahí la espera se
+     * acorta para llegar antes de las 09:48) y si no portal. Si pasaría del tope de
+     * HORAS_SEGUIMIENTO, no se reintenta (el caso ya tiene su revisión de error; sin abandono).
+     */
+    public function reintentarPortal(int $casoId, CarbonInterface $origen): void
+    {
+        $espera = self::ESPERA_REINTENTO_MIN;
+        if (BarridoMatutino::enVentana()) {
+            $limite = now()->setTimezone(BarridoMatutino::ZONA)->setTimeFromTimeString(self::LIMITE_REINTENTO_VENTANA);
+            $antes = (int) floor(now()->diffInMinutes($limite, false));
+            if ($antes >= 1) {
+                $espera = min($espera, $antes);
+            }
+        }
+        $hasta = now()->addMinutes($espera);
+        if ($hasta->gt($origen->copy()->addHours(self::HORAS_SEGUIMIENTO))) {
+            return;
+        }
+        $ttl = $hasta->copy()->addHours(RecolectarLote::HORAS_DE_ESPERA)->addMinutes(10);
+        if (! Cache::add(self::claveSeguimiento('portal', $casoId), $hasta->getTimestamp(), $ttl)) {
+            return; // ya tiene un seguimiento del portal pendiente
+        }
+        $seg = new RecolectarLote([$casoId], ['portal'], $origen->getTimestamp(), $hasta->getTimestamp());
+        $seg->onQueue(BarridoMatutino::enVentana($hasta) ? RecolectarLote::colaPortalVentana() : RecolectarLote::colaPortal());
+        dispatch($seg->delay($hasta));
+    }
+
+    /**
      * Lote de seguimiento con una sola fuente, disponible desde $hasta. Sin duplicados: un caso
      * que ya tiene un seguimiento pendiente de esa fuente (y de esa cola) no se vuelve a encolar.
      * Si $hasta pasa de HORAS_SEGUIMIENTO desde el despacho original, se abandona: report()
      * (warning) y una revisión 'error'/'omitido' por caso. El de un lote prioritario va a la cola
      * prioritaria (y al correr resuelve las filas de estado del caso); el de un lote de la cola
-     * portal ($lote), a la cola portal; el de un lote ligero, ligero.
+     * portal ($lote), a la cola portal (el de un lote de portal-ventana, a portal-ventana si $hasta
+     * cae aún dentro de la ventana); el de un lote ligero, ligero.
      *
      * @param  list<int>  $casoIds
      */

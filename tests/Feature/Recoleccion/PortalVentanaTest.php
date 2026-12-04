@@ -3,6 +3,7 @@
 namespace Tests\Feature\Recoleccion;
 
 use App\Enums\Rol;
+use App\Fuentes\Cpnu\ClienteCpnu;
 use App\Fuentes\Cpnu\ErrorFuente;
 use App\Fuentes\Portal\ClientePortal;
 use App\Jobs\RecolectarLote;
@@ -175,5 +176,96 @@ class PortalVentanaTest extends TestCase
 
         Queue::assertPushedOn('portal-ventana', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [7]);
         Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [8]);
+    }
+
+    private function cortar(string ...$radicados): PortalFalso
+    {
+        $portal = new PortalFalso;
+        foreach ($radicados as $r) {
+            $portal->resultados[$r] = new ErrorFuente(ErrorFuente::RED, 'cURL error 28: timeout', 'portal');
+        }
+        $this->app->instance(ClientePortal::class, $portal);
+
+        return $portal;
+    }
+
+    public function test_el_reintento_de_un_lote_prioritario_va_a_la_cola_del_portal_y_no_a_la_prioritaria(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 09:21'));
+        $this->cortar('05001310300120240000100');
+        $this->app->instance(ClienteCpnu::class, new CpnuFalso);
+
+        app(PlanificadorRecoleccion::class)->recolectarLote([$this->casos[0]], ['cpnu', 'portal'], prioritaria: true);
+
+        Queue::assertPushedOn('portal-ventana', RecolectarLote::class, fn (RecolectarLote $j) => $j->esSeguimiento()
+            && $j->fuentes === ['portal'] && ! $j->prioritaria && $j->casoIds === [$this->casos[0]]);
+        Queue::assertPushed(RecolectarLote::class, 1);
+    }
+
+    public function test_fuera_de_la_ventana_el_reintento_va_a_la_cola_portal_a_los_5_minutos(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 12:10'));
+        $this->cortar('05001310300120240000100');
+
+        RecolectarLote::portal([$this->casos[0]])->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        Queue::assertPushedOn('portal', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$this->casos[0]]
+            && $j->disponibleDesde === $this->bogota('2026-12-03 12:15')->getTimestamp());
+        Queue::assertPushed(RecolectarLote::class, 1);
+    }
+
+    public function test_un_corte_a_las_0945_se_reintenta_antes_de_las_0948(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 09:45'));
+        $this->cortar('05001310300120240000100');
+
+        RecolectarLote::portal([$this->casos[0]], ventana: true)->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        Queue::assertPushedOn('portal-ventana', RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$this->casos[0]]
+            && $j->disponibleDesde === $this->bogota('2026-12-03 09:48')->getTimestamp());
+    }
+
+    public function test_con_un_segundo_corte_en_el_lote_el_portal_se_trata_como_con_falla(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 09:21'));
+        $portal = $this->cortar('05001310300120240000100', '05001310300120240000200');
+        [$a, $b, $c] = $this->casos;
+
+        RecolectarLote::portal($this->casos, ventana: true)->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        // El tercero ya no se busca: el portal queda como con falla en este lote.
+        $this->assertCount(2, $portal->llamadas);
+        // El primero, su reintento a los 5 min; el segundo y el tercero, al seguimiento del incidente (10 min).
+        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$a]
+            && $j->disponibleDesde === $this->bogota('2026-12-03 09:26')->getTimestamp());
+        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$b, $c]
+            && $j->disponibleDesde === $this->bogota('2026-12-03 09:31')->getTimestamp());
+        Queue::assertPushed(RecolectarLote::class, 2);
+    }
+
+    public function test_un_4xx_no_se_reintenta_y_un_5xx_si(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 12:10'));
+        $portal = new PortalFalso;
+        $portal->resultados['05001310300120240000100'] = new ErrorFuente(ErrorFuente::HTTP, 'HTTP 404', 'portal', httpStatus: 404);
+        $portal->resultados['05001310300120240000200'] = new ErrorFuente(ErrorFuente::HTTP, 'HTTP 503', 'portal', httpStatus: 503);
+        $this->app->instance(ClientePortal::class, $portal);
+
+        RecolectarLote::portal([$this->casos[0], $this->casos[1]])->withFakeQueueInteractions()->handle(app(PlanificadorRecoleccion::class));
+
+        Queue::assertPushed(RecolectarLote::class, fn (RecolectarLote $j) => $j->casoIds === [$this->casos[1]]);
+        Queue::assertPushed(RecolectarLote::class, 1);
+    }
+
+    public function test_si_el_reintento_pasaria_del_tope_de_6_horas_se_omite_sin_abandono(): void
+    {
+        Carbon::setTestNow($this->bogota('2026-12-03 15:58'));
+        $this->cortar('05001310300120240000100');
+        $origen = $this->bogota('2026-12-03 10:00'); // tope: 16:00; el reintento caería a las 16:03
+
+        app(PlanificadorRecoleccion::class)->recolectarLote([$this->casos[0]], ['portal'], $origen);
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, Revision::where('error_tipo', PlanificadorRecoleccion::OMITIDO)->count());
     }
 }
