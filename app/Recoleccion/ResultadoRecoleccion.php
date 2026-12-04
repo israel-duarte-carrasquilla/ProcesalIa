@@ -45,6 +45,14 @@ final class ResultadoRecoleccion
      */
     public array $fuentesConFalla = [];
 
+    /**
+     * Fuentes cuya consulta de ESTE caso falló por la fuente (red, timeout, 5xx) sin bloquear el
+     * lote (el portal: una búsqueda lenta no es el portal caído): el caso se reintenta una vez.
+     *
+     * @var array<string, true>
+     */
+    public array $reintentar = [];
+
     public function error(string $fuente, string $tipo, string $mensaje): void
     {
         $this->errores[$fuente][] = ['tipo' => $tipo, 'mensaje' => $mensaje];

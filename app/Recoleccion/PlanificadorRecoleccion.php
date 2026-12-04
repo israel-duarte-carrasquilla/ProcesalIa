@@ -43,6 +43,9 @@ class PlanificadorRecoleccion
     /** Espera del seguimiento de una fuente con incidente abierto. */
     public const ESPERA_INCIDENTE_MIN = 10;
 
+    /** Espera del reintento único de un caso cuya búsqueda del portal se cortó (red, timeout, 5xx). */
+    public const ESPERA_REINTENTO_MIN = 5;
+
     /** error_tipo de la revisión que deja un seguimiento abandonado. */
     public const OMITIDO = 'omitido';
 
@@ -212,6 +215,8 @@ class PlanificadorRecoleccion
         $casos = Caso::whereIn('id', $casoIds)->orderBy('id')->get()->values();
         /** @var array<string, array<int, true>> $pendientes fuente => casos para el seguimiento */
         $pendientes = [];
+        /** @var array<string, array<int, true>> $reintentos fuente => casos con un corte puntual (una vez) */
+        $reintentos = [];
         /** @var list<int> $tomados casos prioritarios que otra corrida tenía tomados */
         $tomados = [];
         $inicio = now();
@@ -272,6 +277,15 @@ class PlanificadorRecoleccion
                     $sanas = array_values(array_diff($sanas, [$f]));
                 }
             }
+            // Corte puntual de una búsqueda (sin bloquear el lote): ese caso, una sola vez (un
+            // seguimiento no se reintenta de nuevo).
+            if (! $seguimiento) {
+                foreach (array_keys($r->reintentar) as $f) {
+                    if (! isset($pendientes[$f][$id])) {
+                        $reintentos[$f][$id] = true;
+                    }
+                }
+            }
             if (in_array('cpnu', $deCaso, true) && ! $r->tieneErrores('cpnu')) {
                 $this->resolverFilasPendientes($id);
             }
@@ -281,6 +295,12 @@ class PlanificadorRecoleccion
         foreach ($pendientes as $fuente => $ids) {
             if ($ids !== []) {
                 $this->despacharSeguimiento(array_keys($ids), $fuente, $bloqueos[$fuente], $origen, $prioritaria, $lote);
+            }
+        }
+        foreach ($reintentos as $fuente => $ids) {
+            $ids = array_values(array_diff(array_keys($ids), array_keys($pendientes[$fuente] ?? [])));
+            if ($ids !== []) {
+                $this->despacharSeguimiento($ids, $fuente, now()->addMinutes(self::ESPERA_REINTENTO_MIN), $origen, $prioritaria, $lote);
             }
         }
         if ($tomados !== []) {
@@ -346,7 +366,10 @@ class PlanificadorRecoleccion
             $seg->prioritaria = true;
             $seg->onQueue(RecolectarLote::COLA_PRIORITARIA);
         } elseif ($lote?->enColaPortal()) {
-            $seg->onQueue(RecolectarLote::colaPortal());
+            // El de un lote de la ventana (08:00-09:50) que corre todavía dentro de ella vuelve a
+            // portal-ventana: el worker del portal lo atiende antes que lo que sobró de las 07:00.
+            $seg->onQueue($lote->queue === RecolectarLote::colaPortalVentana() && BarridoMatutino::enVentana($hasta)
+                ? RecolectarLote::colaPortalVentana() : RecolectarLote::colaPortal());
         }
         dispatch($seg->delay($hasta));
         Log::info("Lote de seguimiento de {$fuente} encolado.", ['casos' => count($nuevos), 'disponible_desde' => $hasta->toIso8601String(), 'prioritaria' => $prioritaria]);

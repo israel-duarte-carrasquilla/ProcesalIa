@@ -56,6 +56,9 @@ final class ReconciliadorPortal
             $resultados = $portal->buscar($radicado);
         } catch (ErrorFuente $e) {
             $r->error('portal', $e->tipo, "{$radicado}: {$e->getMessage()}");
+            if ($e->esFallaDeFuente()) {
+                $r->reintentar['portal'] = true;
+            }
 
             return;
         }
